@@ -6,7 +6,7 @@
 import type { Venue, VenueField, VenueRoom } from "@/types";
 
 /** Where the source venue's own sign pack goes: the target venue, one of the rooms, or nowhere. */
-export type SourcePackDestination = "venue" | "discard" | { roomId: string };
+export type SourcePackDestination = "venue" | "discard" | { roomId: string; /** Which venue the room is in now. */ from?: "source" | "target" };
 
 const key = (s: string) => s.trim().toLowerCase();
 
@@ -27,23 +27,39 @@ function combineText(a: string | undefined, b: string | undefined): string | und
   return `${a}\n\n${b}`;
 }
 
-export function mergeVenues(target: Venue, source: Venue, packTo: SourcePackDestination): Venue {
+/**
+ * `packTo` may be left out only when it can't lose anything: the source has no sign pack, or the
+ * target has none for it to replace.
+ */
+export function mergeVenues(target: Venue, source: Venue, packTo?: SourcePackDestination): Venue {
   if (target.id === source.id) throw new Error("A venue can't be merged into itself.");
   const names = new Set(target.rooms.map((r) => key(r.name)));
   const ids = new Set(target.rooms.map((r) => r.id));
-  const incoming: VenueRoom[] = source.rooms.map((room) => ({
-    ...room,
-    // Two rooms with the same name stay apart, named so you can tell them apart.
-    name: names.has(key(room.name)) ? `${room.name} (${source.name})` : room.name,
-    ...(ids.has(room.id) ? { id: crypto.randomUUID() } : {})
-  }));
+  // A source room whose id the target already uses gets a new one; remember it for `packTo`.
+  const renamedIds = new Map<string, string>();
+  const incoming: VenueRoom[] = source.rooms.map((room) => {
+    const id = ids.has(room.id) ? crypto.randomUUID() : room.id;
+    if (id !== room.id) renamedIds.set(room.id, id);
+    return {
+      ...room,
+      // Two rooms with the same name stay apart, named so you can tell them apart.
+      name: names.has(key(room.name)) ? `${room.name} (${source.name})` : room.name,
+      id
+    };
+  });
   let rooms = [...target.rooms, ...incoming];
   let signage = target.signage;
 
   if (source.signage) {
-    if (packTo === "venue") signage = source.signage;
-    else if (packTo !== "discard") {
-      const room = rooms.find((r) => r.id === packTo.roomId);
+    if (!packTo && target.signage) {
+      throw new Error(`Choose where ${source.name}'s sign pack goes: ${target.name} already has one.`);
+    }
+    const to = packTo ?? "venue";
+    if (to === "venue") signage = source.signage;
+    else if (to !== "discard") {
+      // A source room may have been given a new id above; a target room keeps its own.
+      const roomId = to.from === "source" ? (renamedIds.get(to.roomId) ?? to.roomId) : to.roomId;
+      const room = rooms.find((r) => r.id === roomId);
       if (!room) throw new Error("The room chosen for the sign pack isn't in either venue.");
       rooms = rooms.map((r) => (r.id === room.id ? { ...r, signage: source.signage } : r));
     }

@@ -929,7 +929,6 @@ function layoutDualSideBySide(
   const gapVenueDate = mmToPt(5);
 
   const innerBottom = margin + INNER_BORDER_INSET;
-  const innerTop = margin + borderH - INNER_BORDER_INSET;
 
   const hasArrow = leftArrow !== "none" || rightArrow !== "none";
   const minDim = Math.min(pageWidth, pageHeight);
@@ -952,7 +951,6 @@ function layoutDualSideBySide(
     const rightTitleLines = wrap.title(nameR, measure, titleMaxWCol);
     const nL = leftTitleLines.length;
     const nR = rightTitleLines.length;
-    const nRows = Math.max(nL, nR);
     const { capH, desc, lineHeight } = titleMetricsAtSize(titleSize);
 
     const venueSize = Math.min(40, Math.max(20, Math.round(titleSize * 0.52)));
@@ -2017,7 +2015,6 @@ export async function renderSignagePdf(
         const tx = d.textX;
         for (let i = 0; i < layout.leftTitleLines.length; i++) {
           const line = layout.leftTitleLines[i]!;
-          const lw = title.widthOfTextAtSize(line, layout.titleSize);
           page.drawText(line, {
             x: tx,
             y: d.event1FirstLineY - i * lh,
@@ -2055,7 +2052,6 @@ export async function renderSignagePdf(
         });
         for (let i = 0; i < layout.rightTitleLines.length; i++) {
           const line = layout.rightTitleLines[i]!;
-          const lw = title.widthOfTextAtSize(line, layout.titleSize);
           page.drawText(line, {
             x: tx,
             y: d.event2FirstLineY - i * lh,

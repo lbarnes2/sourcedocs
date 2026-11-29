@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { embedRasterBytes } from "@/lib/pdf/imageFormat";
 import path from "node:path";
-import { PDFDocument, type PDFFont, type PDFImage, type PDFPage, radians, rgb } from "pdf-lib";
+import { PDFDocument, type PDFFont, type PDFImage, radians, rgb } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import {
   ALLERGENS,

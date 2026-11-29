@@ -78,4 +78,6 @@ export interface Venue extends VenueDetails {
 /** Saving a venue's details: its rooms' details in order. A room id not stored yet adds a room. */
 export interface VenueDetailsUpdate extends Omit<VenueDetails, "id"> {
   rooms: Array<VenueRoomDetails & { /** New rooms only: copy this room's tool sections. */ copyOf?: string }>;
+  /** Rooms the user removed. Stored rooms neither listed in `rooms` nor here are kept. */
+  removedRoomIds?: string[];
 }

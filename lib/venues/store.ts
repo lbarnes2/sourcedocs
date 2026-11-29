@@ -9,6 +9,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { assertSafeProfileId, isSafeProfileId } from "@/lib/profiles/profileId";
 import { normalizeSignagePack } from "@/lib/signage/venuePack";
+import { withKeyLock } from "@/lib/storage/keyedLock";
 import { isR2Configured, r2DeleteObject, r2GetObjectUtf8, r2ListObjectKeys, r2PutObjectUtf8 } from "@/lib/storage/r2";
 import { migrateLegacyVenues } from "@/lib/venues/migrate";
 import type { Venue, VenueField, VenueRoom } from "@/types";
@@ -161,15 +162,19 @@ export async function createVenue(fields: { name: string; logoKey?: string | nul
 
 /** Read the stored venue, change it, and save the result. Throws when the venue doesn't exist. */
 export async function updateVenue(id: string, change: (venue: Venue) => Venue): Promise<Venue> {
-  const venue = await getVenue(id);
-  if (!venue) throw new Error("Venue not found.");
-  const next = change(venue);
-  if (next.id !== venue.id) throw new Error("A venue's id can't change.");
-  return writeVenue(next);
+  return withKeyLock(`venue:${id}`, async () => {
+    const venue = await getVenue(id);
+    if (!venue) throw new Error("Venue not found.");
+    const next = change(venue);
+    if (next.id !== venue.id) throw new Error("A venue's id can't change.");
+    return writeVenue(next);
+  });
 }
 
 export async function deleteVenue(id: string): Promise<void> {
   assertSafeProfileId(id);
-  if (isR2Configured()) await r2DeleteObject(`${PREFIX}${id}.json`);
-  else await fs.rm(path.join(DIR, `${id}.json`), { force: true });
+  await withKeyLock(`venue:${id}`, async () => {
+    if (isR2Configured()) await r2DeleteObject(`${PREFIX}${id}.json`);
+    else await fs.rm(path.join(DIR, `${id}.json`), { force: true });
+  });
 }

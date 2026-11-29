@@ -55,3 +55,9 @@ and enable the logo library.
 
 Without R2 the app still works: projects, profiles, venue signage profiles, floorplans, buffet menus,
 sign templates and settings are saved as JSON under `data/` on the server. Only the logo library needs R2.
+
+## Sign-in
+
+The app has no accounts. To keep a hosted copy private, either put it behind your host's access
+protection, or set `APP_USERNAME` and `APP_PASSWORD` (see `.env.example`): every page and API then asks
+for that username and password.

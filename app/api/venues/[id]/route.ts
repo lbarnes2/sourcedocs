@@ -19,8 +19,9 @@ export async function GET(_request: Request, context: Ctx) {
 
 /**
  * Save a venue's details and its rooms' details (name, notes, custom fields, order). Each tool's own
- * section (sign pack, floor plans) is kept as stored. Rooms left out are removed; a new room with
- * `copyOf` starts with a copy of that room's tool sections.
+ * section (sign pack, floor plans) is kept as stored. Only rooms named in `removedRoomIds` are removed:
+ * a stored room the page didn't know about (added by another tool since it loaded) is kept, after the
+ * others. A new room with `copyOf` starts with a copy of that room's tool sections.
  */
 export async function PATCH(request: Request, context: Ctx) {
   const { id } = await context.params;
@@ -28,19 +29,24 @@ export async function PATCH(request: Request, context: Ctx) {
   if (!parsed.success) {
     return NextResponse.json({ error: `Invalid venue — ${errorMessage(parsed.error, "check the fields")}` }, { status: 400 });
   }
-  const { rooms, ...details } = parsed.data;
+  const { rooms, removedRoomIds, ...details } = parsed.data;
   if (new Set(rooms.map((r) => r.id)).size !== rooms.length) {
     return NextResponse.json({ error: "Two rooms share an id." }, { status: 400 });
   }
   try {
+    const removed = new Set(removedRoomIds);
+    const listed = new Set(rooms.map((r) => r.id));
     const venue = await updateVenue(id, (stored) => ({
       ...stored,
       ...details,
       logoKey: details.logoKey ?? null,
-      rooms: rooms.map(({ copyOf, ...room }): VenueRoom => {
-        const base = stored.rooms.find((r) => r.id === room.id) ?? (copyOf ? stored.rooms.find((r) => r.id === copyOf) : undefined);
-        return { ...base, ...room };
-      })
+      rooms: [
+        ...rooms.map(({ copyOf, ...room }): VenueRoom => {
+          const base = stored.rooms.find((r) => r.id === room.id) ?? (copyOf ? stored.rooms.find((r) => r.id === copyOf) : undefined);
+          return { ...base, ...room };
+        }),
+        ...stored.rooms.filter((r) => !listed.has(r.id) && !removed.has(r.id))
+      ]
     }));
     return NextResponse.json({ venue });
   } catch (error) {

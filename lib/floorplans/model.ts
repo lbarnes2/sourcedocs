@@ -6,7 +6,6 @@ import {
   roundTableRadius,
   type RoundTableSize,
   objectPrintBounds,
-  recommendedRadius,
   recommendedRectSize
 } from "@/lib/floorplans/geometry";
 import { defaultFloorplanCanvasSettings, defaultFloorplanMetadata, defaultFloorplanSettings, defaultThemeSettings } from "@/lib/defaults";

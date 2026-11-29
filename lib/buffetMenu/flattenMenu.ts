@@ -1,4 +1,4 @@
-import type { BuffetMenuCategory, BuffetMenuItem, BuffetMenuState } from "@/types/buffetMenu";
+import type { BuffetMenuItem, BuffetMenuState } from "@/types/buffetMenu";
 
 export type DisplayLine =
   | { kind: "category"; title: string }

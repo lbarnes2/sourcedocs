@@ -20,7 +20,7 @@ import { catSortableId, parseSortableId } from "@/app/buffet-menu/dndTypes";
 import { readResponseError } from "@/lib/http/readError";
 import { downloadBlob } from "@/lib/pdf/pdfToPngExport";
 import { LogoPicker } from "@/app/components/LogoPicker";
-import { Callout, Field, Modal, PageHeader, Section, Toasts } from "@/app/components/ui";
+import { Callout, Modal, PageHeader, Section, Toasts } from "@/app/components/ui";
 import {
   ALLERGENS,
   ALLERGENS_BY_ID,

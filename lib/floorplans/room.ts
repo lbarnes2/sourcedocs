@@ -8,6 +8,14 @@ export type Point = { x: number; y: number };
 
 const EPS = 1e-6;
 
+/** A locked room, or a fixture (pillar, bar, keep-clear zone…) of one: it can't be moved or deleted. */
+export function isLockedObject(o: FloorplanCanvasObject, objects: FloorplanCanvasObject[]): boolean {
+  if (o.type === "room") return Boolean(o.locked);
+  if (!o.roomId) return false;
+  const room = objects.find((r) => r.id === o.roomId);
+  return room?.type === "room" && Boolean(room.locked);
+}
+
 /** Corners on the plan (the room's corners are stored relative to its x/y). */
 export function roomWorldPoints(room: FloorplanRoomObject): Point[] {
   return room.points.map((p) => ({ x: room.x + p.x, y: room.y + p.y }));
