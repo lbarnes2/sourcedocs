@@ -106,4 +106,4 @@ Phases 1 and 2 are needed before templates are worth saving. Phase 4 can start a
 ## Deferred / open
 - Polygon keep-clear zones, curved walls (arcs), and multi-level rooms.
 - Whether a template should carry the venue's own capacity figures to show beside the plan's measurements. These would be the venue's numbers, not the tool's.
-- Linking venues to the existing signage venue profiles (`lib/signageVenues`). They could share a venue ID later, but are kept separate for now.
+- ~~Linking venues to the signage venue profiles.~~ Done: both now use the shared venues (see `docs/venues.md`).

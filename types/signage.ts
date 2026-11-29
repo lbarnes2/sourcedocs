@@ -47,9 +47,16 @@ export interface SignageThemeColors {
   textColor: string;
 }
 
+/** A sign pack as the generator prints it: a venue's own pack, or one of its rooms'. */
 export interface VenueSignageProfile {
+  /** Unique per pack: the venue id, or `<venueId>/<roomId>` for a room's pack. */
   id: string;
+  /** Venue name, or "Venue › Room" for a room's pack. */
   name: string;
+  venueId: string;
+  venueName: string;
+  roomId?: string;
+  roomName?: string;
   slots: VenueSignageSlot[];
   theme: SignageThemeColors;
   /** Shown below the event name on signs (Open Sans bold); optional default for pack generation. */

@@ -105,6 +105,22 @@ export function sameTemplateContent(a: Pick<FloorplanRoomTemplate, "room" | "fix
   return key(a) === key(b);
 }
 
+/**
+ * The venue and template a plan's room came from. Looked up by the venue first, then by the template
+ * alone (room ids are unique), so rooms still find their template after their venue is merged into another.
+ */
+export function findRoomSource(
+  venues: FloorplanVenue[],
+  source: FloorplanRoomObject["source"]
+): { venue: FloorplanVenue; template: FloorplanRoomTemplate } | null {
+  if (!source) return null;
+  const inVenue = (venue: FloorplanVenue | undefined) => {
+    const template = venue?.rooms.find((r) => r.id === source.templateId);
+    return venue && template ? { venue, template } : null;
+  };
+  return inVenue(venues.find((v) => v.id === source.venueId)) ?? venues.map(inVenue).find((hit) => hit != null) ?? null;
+}
+
 /** A room on a plan whose template has a newer version the plan hasn't taken or skipped. */
 export type RoomUpdate = { room: FloorplanRoomObject; venue: FloorplanVenue; template: FloorplanRoomTemplate };
 
@@ -112,9 +128,9 @@ export function pendingRoomUpdates(objects: FloorplanCanvasObject[], venues: Flo
   const out: RoomUpdate[] = [];
   for (const o of objects) {
     if (o.type !== "room" || !o.source) continue;
-    const venue = venues.find((v) => v.id === o.source?.venueId);
-    const template = venue?.rooms.find((r) => r.id === o.source?.templateId);
-    if (!venue || !template) continue;
+    const found = findRoomSource(venues, o.source);
+    if (!found) continue;
+    const { venue, template } = found;
     if (template.version > o.source.version && template.version !== o.source.skippedVersion) out.push({ room: o, venue, template });
   }
   return out;

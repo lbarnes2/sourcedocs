@@ -4,7 +4,8 @@ import { z } from "zod";
 import { PAPER_SIZE_VALUES, paperSizeFileSuffix } from "@/lib/paperSizes";
 import { renderSignagePdf, type SignagePageInput } from "@/lib/pdf/signageRender";
 import { loadLogoBytesFromKey, parseDataUrlImage } from "@/lib/signage/loadLogoBytes";
-import { getVenueSignageProfile } from "@/lib/signageVenues/store";
+import { signageProfileOf } from "@/lib/signage/venuePack";
+import { getVenue } from "@/lib/venues/store";
 import { isR2Configured } from "@/lib/storage/r2";
 import { profileIdSchema } from "@/lib/validation/layoutSchemas";
 import * as limits from "@/lib/validation/limits";
@@ -58,6 +59,8 @@ const adhocSchema = z.object({
 const packSchema = z.object({
   mode: z.literal("pack"),
   venueProfileId: profileIdSchema,
+  /** Print this room's pack rather than the venue's own. */
+  roomId: z.string().min(1).max(100).optional(),
   eventName: z.string().min(1).max(limits.MAX_EVENT_NAME_CHARS),
   themeOverride: signageThemeSchema.partial().optional(),
   venueLogoKey: signageLogoKeyField,
@@ -141,9 +144,10 @@ export async function POST(request: Request) {
       venueBytes = await resolveVenueLogo(body.venueLogoKey, body.venueLogoDataUrl, undefined);
       clientBytes = await resolveClientLogo(body.clientLogoKey, body.clientLogoDataUrl, undefined);
     } else {
-      const profile = await getVenueSignageProfile(body.venueProfileId);
+      const venue = await getVenue(body.venueProfileId);
+      const profile = venue ? signageProfileOf(venue, body.roomId) : null;
       if (!profile) {
-        return NextResponse.json({ error: "Venue profile not found." }, { status: 404 });
+        return NextResponse.json({ error: body.roomId ? "That room has no sign pack." : "That venue has no sign pack." }, { status: 404 });
       }
       const theme = {
         primaryColor: body.themeOverride?.primaryColor ?? profile.theme.primaryColor,

@@ -1,4 +1,4 @@
-import { Images, LayoutGrid, Salad, Signpost, UtensilsCrossed } from "lucide-react";
+import { Building2, Images, LayoutGrid, Salad, Signpost, UtensilsCrossed } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 export type NavTool = {
@@ -42,6 +42,14 @@ export const NAV_TOOLS: NavTool[] = [
     description: "Lay out tables, shapes and labels, then print.",
     icon: LayoutGrid,
     color: "#b45309"
+  },
+  {
+    href: "/venues",
+    name: "Venues",
+    shortName: "Venues",
+    description: "Venues and their rooms: addresses, contacts and notes, sign packs and floor plans.",
+    icon: Building2,
+    color: "#4d7c0f"
   },
   {
     href: "/logo-library",

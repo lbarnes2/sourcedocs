@@ -1,0 +1,51 @@
+/**
+ * The Floorplans tool's section of a venue: each room's floor plan template. Turns shared venues into
+ * the venue → room template view the plan editor works with, and saves a template back into its room.
+ */
+import { sameTemplateContent } from "@/lib/floorplans/roomTemplates";
+import type { FloorplanRoomTemplate, FloorplanVenue, Venue, VenueRoom } from "@/types";
+
+/** A room's floor plan template, or null while the room has no floor plan. */
+export function templateOf(room: VenueRoom): FloorplanRoomTemplate | null {
+  if (!room.floorplan) return null;
+  const { version, updatedAt, room: shape, fixtures } = room.floorplan;
+  return { id: room.id, name: room.name, notes: room.notes, version, updatedAt, room: shape, fixtures };
+}
+
+/** A venue as the plan editor sees it: only the rooms that have a floor plan. */
+export function floorplanVenueOf(venue: Venue): FloorplanVenue {
+  return {
+    id: venue.id,
+    name: venue.name,
+    logoKey: venue.logoKey ?? null,
+    updatedAt: venue.updatedAt,
+    rooms: venue.rooms.map(templateOf).filter((t): t is FloorplanRoomTemplate => t != null)
+  };
+}
+
+/**
+ * Put a template into its room (adding the room if it's new). Versions are worked out here, not taken
+ * from the client: a new floor plan starts at 1, and one whose walls or fixtures changed goes up by one.
+ * The room's name and notes follow the template; its custom fields and other tools' sections are kept.
+ */
+export function withRoomTemplate(venue: Venue, template: FloorplanRoomTemplate): Venue {
+  const now = new Date().toISOString();
+  const stored = venue.rooms.find((r) => r.id === template.id);
+  const before = stored?.floorplan;
+  const content = { room: template.room, fixtures: template.fixtures };
+  const floorplan = !before
+    ? { version: 1, updatedAt: now, ...content }
+    : sameTemplateContent(before, content)
+      ? { version: before.version, updatedAt: before.updatedAt, ...content }
+      : { version: before.version + 1, updatedAt: now, ...content };
+  const room: VenueRoom = {
+    ...(stored ?? { id: template.id, fields: [] }),
+    name: template.name,
+    notes: template.notes?.trim() || undefined,
+    floorplan
+  };
+  return {
+    ...venue,
+    rooms: stored ? venue.rooms.map((r) => (r.id === room.id ? room : r)) : [...venue.rooms, room]
+  };
+}

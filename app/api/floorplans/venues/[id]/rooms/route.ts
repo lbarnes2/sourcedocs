@@ -1,11 +1,15 @@
 import { NextResponse } from "next/server";
 import { errorMessage } from "@/lib/http/errorMessage";
-import { saveRoomTemplate } from "@/lib/floorplans/venueStore";
+import { floorplanVenueOf, withRoomTemplate } from "@/lib/floorplans/venueRooms";
 import { floorplanRoomTemplateSchema } from "@/lib/validation/floorplanSchemas";
+import { updateVenue } from "@/lib/venues/store";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-/** Add or replace one room template in a venue. Returns the whole venue, with the room's new version. */
+/**
+ * Save one room's floor plan template, adding the room to the venue if it's new. Returns the venue as
+ * the plan editor sees it, with the room's new version.
+ */
 export async function PUT(request: Request, context: Ctx) {
   const { id } = await context.params;
   const parsed = floorplanRoomTemplateSchema.safeParse(await request.json().catch(() => null));
@@ -13,7 +17,8 @@ export async function PUT(request: Request, context: Ctx) {
     return NextResponse.json({ error: `Invalid room — ${errorMessage(parsed.error, "check the fields")}` }, { status: 400 });
   }
   try {
-    return NextResponse.json({ venue: await saveRoomTemplate(id, parsed.data) });
+    const venue = await updateVenue(id, (stored) => withRoomTemplate(stored, parsed.data));
+    return NextResponse.json({ venue: floorplanVenueOf(venue) });
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Failed to save the room.") }, { status: 400 });
   }

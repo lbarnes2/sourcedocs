@@ -4364,3 +4364,267 @@ a.btn:hover {
   gap: 8px;
   flex-wrap: wrap;
 }
+
+/* ==========================================================================
+   Venues
+   ========================================================================== */
+
+.venue-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 1080px) {
+  .venue-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.venue-search {
+  max-width: 360px;
+}
+
+.venue-card-main {
+  min-height: 0;
+  align-items: flex-start;
+}
+
+.venue-card-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.venue-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.venue-card-tags:empty {
+  display: none;
+}
+
+.venue-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.venue-field-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.8fr) minmax(0, 1.4fr) auto;
+  gap: 6px;
+  align-items: start;
+}
+
+.venue-field-label {
+  font-weight: 550;
+}
+
+.venue-field-value {
+  min-height: 0;
+  resize: vertical;
+  field-sizing: content;
+}
+
+@media (max-width: 560px) {
+  .venue-field-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .venue-field-value {
+    grid-column: 1 / 2;
+  }
+}
+
+.venue-field-add {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+button.chip--suggest {
+  gap: 3px;
+  border-style: dashed;
+}
+
+.venue-rooms {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.venue-room {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.venue-room-head {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.venue-room-name {
+  flex: 1 1 auto;
+  font-weight: 600;
+}
+
+.venue-room-plan {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px;
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--surface-2);
+}
+
+.venue-room-noplan {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.venue-room-plan-btn {
+  margin-left: auto;
+}
+
+.venue-room-pack {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px;
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--surface-2);
+}
+
+.venue-room-pack-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.venue-room-pack-body {
+  padding: 4px 2px 0;
+}
+
+/* Linked sections land clear of the top bar. */
+.venue-room,
+#sign-pack {
+  scroll-margin-top: 72px;
+}
+
+/* Moving sign packs between the venue and its rooms */
+.pack-mover {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pack-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--ink-muted);
+  cursor: grab;
+}
+
+.pack-drag-handle:hover {
+  background: var(--surface-3);
+  color: var(--ink);
+}
+
+.pack-drag-handle:active {
+  cursor: grabbing;
+}
+
+select.pack-move-select {
+  flex: none;
+  width: auto;
+  max-width: 150px;
+  height: 28px;
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: 0.8rem;
+}
+
+.pack-drop {
+  border-radius: calc(var(--radius) - 2px);
+  transition: box-shadow 0.12s ease, background 0.12s ease;
+}
+
+.pack-drop[data-drop="ready"] {
+  box-shadow: 0 0 0 2px var(--border-strong);
+}
+
+.pack-drop[data-drop="over"] {
+  box-shadow: 0 0 0 2px var(--accent);
+  background: var(--accent-ring);
+}
+
+/* Collapsed rooms: one line each */
+.venue-room--closed {
+  padding: 6px 8px;
+  gap: 0;
+}
+
+.venue-room-head .card-chevron {
+  transform: rotate(-90deg);
+  transition: transform 0.12s ease;
+}
+
+.venue-room-head .card-chevron--open {
+  transform: none;
+}
+
+button.venue-room-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--ink);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.venue-room-badges {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.badge--pack {
+  padding-left: 0;
+}
+
+.badge--pack .pack-drag-handle {
+  width: 18px;
+  height: 22px;
+}
