@@ -34,6 +34,11 @@ async function r2GetObjectUtf8(key: string): Promise<string | null> {
   }
 }
 
+/** Read several saved menus side by side rather than one after another. */
+function readAll(keys: string[]): Promise<Array<{ key: string; raw: string | null }>> {
+  return Promise.all(keys.map(async (key) => ({ key, raw: await r2GetObjectUtf8(key) })));
+}
+
 async function r2PutObjectUtf8(key: string, body: string): Promise<void> {
   if (isR2Configured()) return r2Put(key, body);
   await fs.mkdir(FS_DIR, { recursive: true });
@@ -132,8 +137,7 @@ export async function deleteSavedBuffetMenu(keyOrId: string): Promise<void> {
 /** Rewrites `venueLogoKey` in every saved buffet menu when a venue library logo is renamed. */
 export async function replaceVenueLogoKeyInAllBuffetMenus(oldKey: string, newKey: string): Promise<void> {
   const keys = (await r2ListObjectKeys(BUFFET_MENU_PREFIX)).filter((k) => k.endsWith(".json"));
-  for (const key of keys) {
-    const raw = await r2GetObjectUtf8(key);
+  for (const { key, raw } of await readAll(keys)) {
     if (!raw) continue;
     let data: BuffetMenuSavedFile;
     try {
@@ -155,8 +159,7 @@ export async function replaceVenueLogoKeyInAllBuffetMenus(oldKey: string, newKey
 export async function listBuffetMenusUsingLogoKey(key: string): Promise<string[]> {
   const keys = (await r2ListObjectKeys(BUFFET_MENU_PREFIX)).filter((k) => k.endsWith(".json"));
   const names: string[] = [];
-  for (const objectKey of keys) {
-    const raw = await r2GetObjectUtf8(objectKey);
+  for (const { raw } of await readAll(keys)) {
     if (!raw) continue;
     try {
       const doc = buffetMenuSavedFileSchema.safeParse(JSON.parse(raw) as unknown);

@@ -74,24 +74,8 @@ const packSchema = z.object({
 
 const generateSchema = z.discriminatedUnion("mode", [adhocSchema, packSchema]);
 
-async function resolveVenueLogo(
-  explicitKey: string | null | undefined,
-  dataUrl: string | undefined,
-  defaultKey: string | undefined
-): Promise<{ bytes: Uint8Array; contentType?: string } | null> {
-  if (dataUrl?.trim()) {
-    const parsed = parseDataUrlImage(dataUrl);
-    if (parsed) return parsed;
-  }
-  if (explicitKey === null) return null;
-  const key = explicitKey ?? defaultKey;
-  if (key?.trim() && isR2Configured()) {
-    return loadLogoBytesFromKey(key.trim());
-  }
-  return null;
-}
-
-async function resolveClientLogo(
+/** A logo for one slot: an inline image first, else the library key given, else the pack's default. */
+async function resolveLogo(
   explicitKey: string | null | undefined,
   dataUrl: string | undefined,
   defaultKey: string | undefined
@@ -114,8 +98,8 @@ export async function POST(request: Request) {
     const body = generateSchema.parse(json);
 
     let pages: SignagePageInput[];
-    let venueBytes: Awaited<ReturnType<typeof resolveVenueLogo>>;
-    let clientBytes: Awaited<ReturnType<typeof resolveClientLogo>>;
+    let venueBytes: Awaited<ReturnType<typeof resolveLogo>>;
+    let clientBytes: Awaited<ReturnType<typeof resolveLogo>>;
 
     if (body.mode === "adhoc") {
       // Without this the sign would print the placeholder word "Event" for the second event.
@@ -141,8 +125,10 @@ export async function POST(request: Request) {
           theme: body.theme
         }
       ];
-      venueBytes = await resolveVenueLogo(body.venueLogoKey, body.venueLogoDataUrl, undefined);
-      clientBytes = await resolveClientLogo(body.clientLogoKey, body.clientLogoDataUrl, undefined);
+      [venueBytes, clientBytes] = await Promise.all([
+        resolveLogo(body.venueLogoKey, body.venueLogoDataUrl, undefined),
+        resolveLogo(body.clientLogoKey, body.clientLogoDataUrl, undefined)
+      ]);
     } else {
       const venue = await getVenue(body.venueProfileId);
       const profile = venue ? signageProfileOf(venue, body.roomId) : null;
@@ -182,16 +168,10 @@ export async function POST(request: Request) {
           { status: 400 }
         );
       }
-      venueBytes = await resolveVenueLogo(
-        body.venueLogoKey,
-        body.venueLogoDataUrl,
-        profile.defaultVenueLogoKey
-      );
-      clientBytes = await resolveClientLogo(
-        body.clientLogoKey,
-        body.clientLogoDataUrl,
-        profile.defaultClientLogoKey
-      );
+      [venueBytes, clientBytes] = await Promise.all([
+        resolveLogo(body.venueLogoKey, body.venueLogoDataUrl, profile.defaultVenueLogoKey),
+        resolveLogo(body.clientLogoKey, body.clientLogoDataUrl, profile.defaultClientLogoKey)
+      ]);
 
       const logoOpts = { venueBytes, clientBytes };
       const pdfs = await Promise.all(

@@ -158,3 +158,20 @@ export async function r2ListObjectKeys(prefix: string): Promise<string[]> {
   } while (continuationToken);
   return keys;
 }
+
+/**
+ * Read several objects as text, a few at a time rather than one after another, in the order given.
+ * Missing objects come back as null.
+ */
+export async function r2GetManyUtf8(keys: string[], concurrency = 8): Promise<Array<{ key: string; raw: string | null }>> {
+  const out: Array<{ key: string; raw: string | null }> = new Array(keys.length);
+  let next = 0;
+  async function worker() {
+    while (next < keys.length) {
+      const i = next++;
+      out[i] = { key: keys[i], raw: await r2GetObjectUtf8(keys[i]) };
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, keys.length) }, worker));
+  return out;
+}

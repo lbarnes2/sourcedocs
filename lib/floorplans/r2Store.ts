@@ -11,6 +11,7 @@ import {
 import {
   r2DeleteObject,
   r2GetObjectUtf8,
+  r2GetManyUtf8,
   r2ListObjectKeys,
   r2PutObjectUtf8
 } from "@/lib/storage/r2";
@@ -54,8 +55,7 @@ function manifestMatchesObjectIds(manifest: FloorplanListItem[], objectIds: Set<
 async function rebuildManifestFromObjects(): Promise<FloorplanListItem[]> {
   const keys = (await r2ListObjectKeys(FLOORPLAN_PREFIX)).filter(isFloorplanDataKey);
   const entries: FloorplanListItem[] = [];
-  for (const key of keys) {
-    const raw = await r2GetObjectUtf8(key);
+  for (const { raw } of await r2GetManyUtf8(keys)) {
     if (!raw) continue;
     try {
       const data = JSON.parse(raw) as FloorplanDocument;
@@ -115,8 +115,7 @@ export async function deleteFloorplanR2(id: string): Promise<void> {
 
 export async function replaceVenueLogoKeyInAllFloorplansR2(oldKey: string, newKey: string): Promise<void> {
   const keys = (await r2ListObjectKeys(FLOORPLAN_PREFIX)).filter(isFloorplanDataKey);
-  for (const key of keys) {
-    const raw = await r2GetObjectUtf8(key);
+  for (const { key, raw } of await r2GetManyUtf8(keys)) {
     if (!raw) continue;
     let data: FloorplanDocument;
     try {
@@ -133,8 +132,7 @@ export async function replaceVenueLogoKeyInAllFloorplansR2(oldKey: string, newKe
 
 export async function replaceClientLogoKeyInAllFloorplansR2(oldKey: string, newKey: string): Promise<void> {
   const keys = (await r2ListObjectKeys(FLOORPLAN_PREFIX)).filter(isFloorplanDataKey);
-  for (const key of keys) {
-    const raw = await r2GetObjectUtf8(key);
+  for (const { key, raw } of await r2GetManyUtf8(keys)) {
     if (!raw) continue;
     let data: FloorplanDocument;
     try {
@@ -153,8 +151,7 @@ export async function replaceClientLogoKeyInAllFloorplansR2(oldKey: string, newK
 export async function listFloorplanLogoUsageR2(): Promise<Array<{ name: string; venueKey: string | null; clientKey: string | null }>> {
   const keys = (await r2ListObjectKeys(FLOORPLAN_PREFIX)).filter(isFloorplanDataKey);
   const out: Array<{ name: string; venueKey: string | null; clientKey: string | null }> = [];
-  for (const key of keys) {
-    const raw = await r2GetObjectUtf8(key);
+  for (const { raw } of await r2GetManyUtf8(keys)) {
     if (!raw) continue;
     try {
       const data = JSON.parse(raw) as FloorplanDocument;

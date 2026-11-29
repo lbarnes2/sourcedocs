@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlignCenterHorizontal,
@@ -217,6 +217,21 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
+/**
+ * The autosave copy leaves out logo images the logo library can supply again: they can run to megabytes,
+ * more than the browser keeps, and copying them every second makes editing stutter.
+ */
+function withoutLibraryLogos(doc: FloorplanDocument): FloorplanDocument {
+  return {
+    ...doc,
+    themeSnapshot: {
+      ...doc.themeSnapshot,
+      venueLogoDataUrl: doc.selectedVenueLogoKey ? undefined : doc.themeSnapshot.venueLogoDataUrl,
+      clientLogoDataUrl: doc.selectedClientLogoKey ? undefined : doc.themeSnapshot.clientLogoDataUrl
+    }
+  };
+}
+
 function formatTime(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "earlier" : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -366,9 +381,14 @@ export default function FloorplansPage() {
   }, [objects, draft.canvas.paperSize, draft.canvas.orientation, print.legend, wantedScale]);
   const frame: Bounds | null = showFrame && fit ? fit.frame : null;
 
+  // The checks and measurements compare every table with every other, so they follow a drag a moment
+  // behind rather than on every frame of it, keeping the drag itself smooth.
+  const settledObjects = useDeferredValue(objects);
+  const planIssues = useMemo(() => buildPlanIssues(settledObjects, tableGuests), [settledObjects, tableGuests]);
+  const tooBigToPrint = Boolean(fit && wantedScale != null && !fit.fits);
   const issues = useMemo(() => {
-    const list: PlanIssue[] = buildPlanIssues(objects, tableGuests);
-    if (fit && wantedScale != null && !fit.fits) {
+    const list: PlanIssue[] = [...planIssues];
+    if (tooBigToPrint) {
       list.unshift({
         id: "scale-fit",
         severity: "warning",
@@ -377,7 +397,7 @@ export default function FloorplansPage() {
       });
     }
     return list;
-  }, [objects, tableGuests, fit, wantedScale, print.fixedScale, draft.canvas.paperSize, draft.canvas.orientation]);
+  }, [planIssues, tooBigToPrint, print.fixedScale, draft.canvas.paperSize, draft.canvas.orientation]);
 
   const guestTableNumbers = useMemo(
     () => (tableGuests ? Object.keys(tableGuests).sort(naturalTableCompare) : []),
@@ -389,8 +409,8 @@ export default function FloorplansPage() {
   const gridOverflow = growGridToFit(plannedCount, draft.autoLayout.rows, draft.autoLayout.columns);
 
   const measurements = useMemo(
-    () => buildMeasurements(objects, unitsPerMetre, draft.limits),
-    [objects, unitsPerMetre, draft.limits]
+    () => buildMeasurements(settledObjects, unitsPerMetre, draft.limits),
+    [settledObjects, unitsPerMetre, draft.limits]
   );
   // Looked up by id each render, so the highlight follows the plan as it's edited.
   const activeMeasurement = measurements.find((item) => item.id === highlightId && item.highlight) ?? null;
@@ -1296,6 +1316,34 @@ export default function FloorplansPage() {
     }
   }
 
+  /** Open the autosaved plan, then fetch the logo images the autosave left out from the logo library. */
+  async function restoreAutosave(saved: Autosave) {
+    loadDocument(saved.doc, true);
+    setRecovered(null);
+    fitSoon();
+    const wanted = [
+      { field: "venueLogoDataUrl", key: saved.doc.selectedVenueLogoKey, kind: "venue" },
+      { field: "clientLogoDataUrl", key: saved.doc.selectedClientLogoKey, kind: "client" }
+    ] as const;
+    for (const { field, key, kind } of wanted) {
+      if (!key || saved.doc.themeSnapshot[field]) continue;
+      const keyField = field === "venueLogoDataUrl" ? "selectedVenueLogoKey" : "selectedClientLogoKey";
+      try {
+        const response = await fetch(`/api/logos/${kind}/asset?key=${encodeURIComponent(key)}`);
+        if (!response.ok) throw new Error("missing");
+        const dataUrl = await blobToDataUrl(await response.blob());
+        // Every copy of the plan with this logo chosen gets its image, undo steps included.
+        const withImage = (doc: FloorplanDocument) =>
+          doc[keyField] === key && !doc.themeSnapshot[field] ? { ...doc, themeSnapshot: { ...doc.themeSnapshot, [field]: dataUrl } } : doc;
+        pastRef.current = pastRef.current.map(withImage);
+        futureRef.current = futureRef.current.map(withImage);
+        setDoc(withImage(draftRef.current));
+      } catch {
+        setNotice(`The ${kind} logo couldn't be loaded from the logo library. Choose it again in Print and export.`);
+      }
+    }
+  }
+
   /* ---------- server I/O ---------- */
 
   async function refreshList() {
@@ -1451,6 +1499,15 @@ export default function FloorplansPage() {
 
   const hasPreviewRef = useRef(false);
   hasPreviewRef.current = previewUrl != null;
+  // Leaving the page with Print and export open still lets go of its preview.
+  const previewUrlRef = useRef<string | null>(null);
+  previewUrlRef.current = previewUrl;
+  useEffect(
+    () => () => {
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    },
+    []
+  );
   // While Print and export is open, redraw its preview shortly after each change.
   useEffect(() => {
     if (!printOpen) return;
@@ -1549,7 +1606,7 @@ export default function FloorplansPage() {
     if (!dirty) return;
     const timer = window.setTimeout(() => {
       try {
-        const payload: Autosave = { doc: draftRef.current, at: new Date().toISOString() };
+        const payload: Autosave = { doc: withoutLibraryLogos(draftRef.current), at: new Date().toISOString() };
         window.localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(payload));
       } catch {
         /* quota or private mode: autosave is best-effort */
@@ -1833,11 +1890,7 @@ export default function FloorplansPage() {
             <button
               type="button"
               className="btn-sm"
-              onClick={() => {
-                loadDocument(recovered.doc, true);
-                setRecovered(null);
-                fitSoon();
-              }}
+              onClick={() => void restoreAutosave(recovered)}
             >
               Restore
             </button>

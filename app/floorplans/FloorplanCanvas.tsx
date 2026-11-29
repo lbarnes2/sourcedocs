@@ -936,6 +936,22 @@ export function FloorplanCanvas(props: Props) {
   }, [single, unitsPerMetre]);
   const handleSize = 10 * inv;
 
+  /**
+   * Each object's drawing is kept and reused until the object or something it's drawn with changes, so
+   * dragging one table, panning or hovering a tool redraws only what moved rather than every chair on
+   * the plan. Handlers inside a drawing read live state through `latest`, so reusing one is safe.
+   */
+  const drawings = useRef(new WeakMap<FloorplanCanvasObject, { deps: unknown[]; node: ReactNode }>());
+  function drawObject(obj: FloorplanCanvasObject): ReactNode {
+    const editing = obj.type === "seating" && props.seatEdit?.id === obj.id ? props.seatEdit : null;
+    const deps = [selectedSet.has(obj.id), inv, unitsPerMetre, tableGuests, colorByOccupancy, editing];
+    const kept = drawings.current.get(obj);
+    if (kept && kept.deps.every((d, i) => d === deps[i])) return kept.node;
+    const node = renderObject(obj);
+    drawings.current.set(obj, { deps, node });
+    return node;
+  }
+
   function renderObject(obj: FloorplanCanvasObject) {
     const box = objectBox(obj);
     const selected = selectedSet.has(obj.id);
@@ -954,7 +970,9 @@ export function FloorplanCanvas(props: Props) {
       onKeyDown: (event: React.KeyboardEvent) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          latest.current.onSelect(event.shiftKey ? Array.from(new Set([...selectedIds, obj.id])) : [obj.id]);
+          // Read at the time of the key press: this drawing may be reused from an earlier render.
+          const current = latest.current.selectedIds;
+          latest.current.onSelect(event.shiftKey ? Array.from(new Set([...current, obj.id])) : [obj.id]);
         }
       }
     };
@@ -1574,7 +1592,7 @@ export function FloorplanCanvas(props: Props) {
             </span>
           </div>
         ) : null}
-        {objects.map(renderObject)}
+        {objects.map(drawObject)}
         {props.highlight ? (
           <svg className="fp-highlight" width={1} height={1} aria-hidden="true">
             {props.highlight.polygons.map((poly, i) => (

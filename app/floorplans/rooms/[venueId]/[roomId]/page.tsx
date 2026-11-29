@@ -260,7 +260,8 @@ export default function RoomTemplateEditorPage() {
   /* ---------- save ---------- */
 
   async function save() {
-    const roomName = name.trim();
+    // Named here, or on the room itself while it was selected: either counts.
+    const roomName = name.trim() || room?.name?.trim() || "";
     if (!roomName) {
       setError("Give the room a name first.");
       return;
@@ -292,14 +293,24 @@ export default function RoomTemplateEditorPage() {
       const saved = savedVenue.rooms.find((r) => r.id === next.id) ?? next;
       setVenue(savedVenue);
       setTemplate(saved);
+      setName(roomName);
       setDirty(false);
       setNotice(
         template && saved.version > template.version
           ? `Saved as version ${saved.version}. Plans using this room will offer the update.`
           : "Saved."
       );
-      // The room moved to 0,0 when saved; show it as stored so a second save compares equal.
+      // The room moved to 0,0 when saved; show it as stored so a second save compares equal. The view and
+      // the undo steps move with it, so the room stays where it was on screen and Undo doesn't jump it back.
       const ids = new Set(validSelected);
+      const dx = saved.room.x - room.x;
+      const dy = saved.room.y - room.y;
+      if (dx || dy) {
+        const shift = (list: FloorplanCanvasObject[]) => list.map((o) => ({ ...o, x: o.x + dx, y: o.y + dy }) as FloorplanCanvasObject);
+        pastRef.current = pastRef.current.map(shift);
+        futureRef.current = futureRef.current.map(shift);
+        setView((v) => ({ ...v, pan: { x: v.pan.x - dx * v.zoom, y: v.pan.y - dy * v.zoom } }));
+      }
       setObjects(objectsOf(saved));
       setSelectedIds([...ids]);
       if (params.roomId === "new") router.replace(`/floorplans/rooms/${venueId}/${saved.id}`);
