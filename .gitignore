@@ -18,3 +18,5 @@ data/backgrounds/
 data/general-sign-templates.json
 data/buffet-menus/*.json
 data/venues/*.json
+data/bar-menu/
+data/bar-menus/*.json

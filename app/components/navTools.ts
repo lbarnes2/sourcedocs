@@ -1,4 +1,4 @@
-import { Building2, Images, LayoutGrid, Salad, Signpost, UtensilsCrossed } from "lucide-react";
+import { Building2, Images, LayoutGrid, Salad, Signpost, UtensilsCrossed, Wine } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 export type NavTool = {
@@ -26,6 +26,14 @@ export const NAV_TOOLS: NavTool[] = [
     description: "Display menu, allergen matrix and buffet labels.",
     icon: Salad,
     color: "#4553a0"
+  },
+  {
+    href: "/bar-menu",
+    name: "Bar menus",
+    shortName: "Bar menus",
+    description: "One-page A4 bar menus from your product bank, at any price tier.",
+    icon: Wine,
+    color: "#7c3aed"
   },
   {
     href: "/signage",
