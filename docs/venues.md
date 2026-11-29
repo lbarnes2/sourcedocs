@@ -32,6 +32,8 @@ The first time venues are read, the older stores are brought in once (`lib/venue
 | Merge another venue in | `POST /api/venues/[id]/merge` | moves the other venue's rooms (with their sections) in, fills details this venue lacks, combines notes and custom fields, puts the other venue's own sign pack where asked, then deletes the other venue |
 | A room's floor plan | `PUT /api/floorplans/venues/[id]/rooms` | `room.floorplan` (plus the room's name and notes), with versioning |
 
+With `as: "room"` the other venue becomes **one of this venue's rooms** instead (`room: "new"` or `{ roomId }` to fold it into an existing room): its notes and custom fields go onto the room, its address, phone and email become custom fields, and its venue sign pack becomes the room's pack (`keepRoomPack` keeps the existing room's own pack instead). A single room of its own is folded into the same room unless both would bring a floor plan or a sign pack; otherwise its rooms join as rooms named "<venue> – <room>". Its logo isn't kept. See `mergeVenueAsRoom` in `lib/venues/merge.ts`.
+
 Rooms keep their ids when venues merge, and plans look a room's template up by its id if its venue has gone (`findRoomSource`), so plans made from a merged venue's rooms still offer their updates.
 
 Each route reads the stored venue, changes its own part and writes it back (`updateVenue`), so one tool never overwrites another's section with a stale copy.

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { venueIdSchema } from "@/lib/validation/venueSchemas";
-import { mergeVenues } from "@/lib/venues/merge";
+import { mergeVenueAsRoom, mergeVenues } from "@/lib/venues/merge";
 import { deleteVenue, getVenue, updateVenue } from "@/lib/venues/store";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -10,7 +10,15 @@ type Ctx = { params: Promise<{ id: string }> };
 const mergeSchema = z.object({
   sourceId: venueIdSchema,
   /** Where the source venue's own sign pack goes; ignored when it has none. */
-  sourcePackTo: z.union([z.literal("venue"), z.literal("discard"), z.object({ roomId: z.string().min(1).max(100) })])
+  sourcePackTo: z
+    .union([z.literal("venue"), z.literal("discard"), z.object({ roomId: z.string().min(1).max(100) })])
+    .default("venue"),
+  /** "room": the source becomes one of this venue's rooms instead of handing over its rooms. */
+  as: z.enum(["venue", "room"]).default("venue"),
+  /** With as "room": a new room, or one this venue already has. */
+  room: z.union([z.literal("new"), z.object({ roomId: z.string().min(1).max(100) })]).default("new"),
+  /** With as "room" into a room that already has a sign pack: keep that one rather than the source's. */
+  keepRoomPack: z.boolean().default(false)
 });
 
 /** Merge another venue into this one, then delete it. Returns the merged venue. */
@@ -23,7 +31,10 @@ export async function POST(request: Request, context: Ctx) {
   try {
     const source = await getVenue(parsed.data.sourceId);
     if (!source) return NextResponse.json({ error: "The venue to merge in wasn't found." }, { status: 404 });
-    const venue = await updateVenue(id, (target) => mergeVenues(target, source, parsed.data.sourcePackTo));
+    const { as, room, keepRoomPack, sourcePackTo } = parsed.data;
+    const venue = await updateVenue(id, (target) =>
+      as === "room" ? mergeVenueAsRoom(target, source, room, keepRoomPack) : mergeVenues(target, source, sourcePackTo)
+    );
     // Only once the merged venue is safely written.
     await deleteVenue(source.id);
     return NextResponse.json({ venue });
