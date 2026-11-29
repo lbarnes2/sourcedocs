@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Download, Plus, Signpost, Trash2, X } from "lucide-react";
-import { ArrowGlyph, ArrowSymbolPicker } from "./ArrowSymbolPicker";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { Download, Plus, Signpost, X } from "lucide-react";
+import { ArrowSymbolPicker } from "./ArrowSymbolPicker";
 import { GeneralSignTab } from "./GeneralSignTab";
+import { PackSummary } from "./SignPackEditor";
 import { LogoPicker } from "@/app/components/LogoPicker";
 import {
   Callout,
@@ -28,8 +30,7 @@ import type {
   SignageArrowDirection,
   SignageDualEventArrangement,
   SignageThemeColors,
-  VenueSignageProfile,
-  VenueSignageSlot
+  VenueSignageProfile
 } from "@/types";
 
 function signageLogoKeyForApi(key: string): string | null | undefined {
@@ -38,41 +39,10 @@ function signageLogoKeyForApi(key: string): string | null | undefined {
   return t ? t : undefined;
 }
 
-function newVenueId(): string {
-  if (typeof crypto !== "undefined" && crypto.randomUUID) {
-    return crypto.randomUUID().replace(/-/g, "").slice(0, 20);
-  }
-  return `venue-${Date.now()}`;
-}
-
-function emptySlot(): VenueSignageSlot {
-  return { count: 1, paperSize: "A4", orientation: "portrait", arrow: "up" };
-}
-
-function defaultProfile(): VenueSignageProfile {
-  return {
-    id: newVenueId(),
-    name: "New venue profile",
-    slots: [emptySlot()],
-    theme: { ...defaultSignageTheme },
-    defaultVenueLabel: undefined,
-    defaultSubVenueLabel: undefined
-  };
-}
-
-/** Key-order-insensitive JSON for dirty checks (undefined fields are dropped, as on save). */
-function stableStringify(value: unknown): string {
-  return JSON.stringify(value, (_key, v) =>
-    v && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
-      : v
-  );
-}
-
 type LogoItem = { key: string; label: string; assetUrl: string };
 type Orientation = "portrait" | "landscape";
 type OutputFormat = "pdf" | "png";
-type SignageTab = "pack" | "single" | "general" | "profiles";
+type SignageTab = "pack" | "single" | "general";
 
 const PAPER_OPTIONS = PAPER_SIZE_OPTIONS.map((o) => ({ value: o.value, label: o.value }));
 const ORIENTATION_OPTIONS = [
@@ -105,11 +75,6 @@ function pdfBase64ToBlob(base64: string): Blob {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return new Blob([bytes], { type: "application/pdf" });
-}
-
-/** Optional text input that stores `undefined` when cleared. */
-function optional(value: string): string | undefined {
-  return value ? value : undefined;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -222,139 +187,6 @@ function AddSecondEventButton({ onClick, disabled }: { onClick: () => void; disa
 }
 
 /* -------------------------------------------------------------------------- */
-/* Profile sign slot row                                                       */
-/* -------------------------------------------------------------------------- */
-
-function SlotEditor({
-  slot,
-  index,
-  canRemove,
-  busy,
-  onChange,
-  onRemove
-}: {
-  slot: VenueSignageSlot;
-  index: number;
-  canRemove: boolean;
-  busy: boolean;
-  onChange: (patch: Partial<VenueSignageSlot>) => void;
-  onRemove: () => void;
-}) {
-  const [open, setOpen] = useState(() => Boolean(slot.message));
-  return (
-    <div className={`slot${open ? " slot--open" : ""}`}>
-      <div className="slot-row">
-        <span className="slot-index">{index + 1}</span>
-        <label className="slot-count" title="Number of copies">
-          <input
-            type="number"
-            min={1}
-            max={500}
-            value={slot.count}
-            aria-label={`Copies of sign ${index + 1}`}
-            onChange={(e) => onChange({ count: Math.max(1, Math.min(500, Math.round(Number(e.target.value)) || 1)) })}
-          />
-          <span aria-hidden>×</span>
-        </label>
-        <select
-          className="slot-paper"
-          value={slot.paperSize}
-          aria-label={`Paper size for sign ${index + 1}`}
-          onChange={(e) => onChange({ paperSize: e.target.value as PaperSize })}
-        >
-          {PAPER_SIZE_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-        <Segmented
-          size="sm"
-          value={slot.orientation}
-          options={ORIENTATION_OPTIONS}
-          onChange={(orientation) => onChange({ orientation })}
-          aria-label={`Orientation for sign ${index + 1}`}
-        />
-        <ArrowSymbolPicker
-          compact
-          value={slot.arrow}
-          onChange={(arrow) => onChange({ arrow })}
-          disabled={busy}
-          aria-label={`Arrow for sign ${index + 1}`}
-        />
-        <span className="slot-tags">
-          {slot.message ? <span className="badge">Message</span> : null}
-        </span>
-        <span className="slot-actions">
-        <button
-          type="button"
-          className="icon-btn icon-btn--sm"
-          aria-expanded={open}
-          aria-label={open ? "Hide sign message" : "Add or edit sign message"}
-          title={open ? "Hide message" : "Sign message"}
-          onClick={() => setOpen((o) => !o)}
-        >
-          <ChevronDown size={16} className={`card-chevron${open ? " card-chevron--open" : ""}`} />
-        </button>
-        <button
-          type="button"
-          className="icon-btn icon-btn--sm btn-danger"
-          aria-label={`Remove sign ${index + 1}`}
-          title="Remove sign"
-          disabled={!canRemove}
-          onClick={onRemove}
-        >
-          <Trash2 size={15} />
-        </button>
-        </span>
-      </div>
-      {open ? (
-        <div className="slot-body">
-          <Field label={<>Sign message <span className="optional">(optional)</span></>} hint="Printed above the arrow on this sign for every event.">
-            <textarea
-              rows={2}
-              value={slot.message ?? ""}
-              maxLength={limits.MAX_SIGNAGE_MESSAGE_CHARS}
-              placeholder="e.g. Please use the left hand entrance"
-              onChange={(e) => onChange({ message: optional(e.target.value) })}
-            />
-          </Field>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-/** One-line summary of what a profile prints, e.g. "3 × A4 portrait ↑". */
-function PackSummary({ profile }: { profile: VenueSignageProfile }) {
-  const total = profile.slots.reduce((sum, slot) => sum + slot.count, 0);
-  const paperSizes = Array.from(new Set(profile.slots.map((slot) => slot.paperSize)));
-  return (
-    <div className="pack-summary">
-      <div className="pack-summary-head">
-        <span>
-          <strong>{total}</strong> sign{total === 1 ? "" : "s"} · {paperSizes.length} PDF{paperSizes.length === 1 ? "" : "s"} (
-          {paperSizes.join(", ")})
-        </span>
-      </div>
-      <ul className="pack-summary-list">
-        {profile.slots.map((slot, index) => (
-          <li key={index}>
-            <span className="pack-summary-glyph" aria-hidden>
-              <ArrowGlyph value={slot.arrow} size={16} />
-            </span>
-            <span>
-              {slot.count} × {slot.paperSize} {slot.orientation}
-            </span>
-            {slot.message ? <span className="text-muted pack-summary-msg">“{slot.message}”</span> : null}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
 /* Page                                                                       */
 /* -------------------------------------------------------------------------- */
 
@@ -366,9 +198,6 @@ export default function SignagePage() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const [draft, setDraft] = useState<VenueSignageProfile>(() => defaultProfile());
-  /** Snapshot of the draft as last opened/saved, for unsaved-changes checks. */
-  const [baseline, setBaseline] = useState(() => stableStringify(draft));
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const [venueLogos, setVenueLogos] = useState<LogoItem[]>([]);
@@ -409,7 +238,6 @@ export default function SignagePage() {
   const adhocDual = adhocSecondaryArrow !== "none";
 
   const savedProfile = useMemo(() => profiles.find((p) => p.id === selectedId) ?? null, [profiles, selectedId]);
-  const draftDirty = stableStringify(draft) !== baseline;
 
   const loadProfiles = useCallback(async () => {
     setError("");
@@ -420,7 +248,7 @@ export default function SignagePage() {
       setProfiles(data.profiles);
       return data.profiles;
     } catch {
-      setError("Failed to load venue profiles.");
+      setError("Failed to load venue sign packs.");
       return undefined;
     }
   }, []);
@@ -438,10 +266,6 @@ export default function SignagePage() {
     }
   }, []);
 
-  /** Stable React keys for the sign rows, so an expanded row stays with its sign when another is removed. */
-  const slotKeysRef = useRef<string[]>([]);
-  const nextSlotKeyRef = useRef(0);
-  const newSlotKey = () => `slot-${(nextSlotKeyRef.current += 1)}`;
   /** The general sign tab mounts on first visit and then stays mounted, so its form survives tab switches. */
   const [generalVisited, setGeneralVisited] = useState(false);
   useEffect(() => {
@@ -460,115 +284,20 @@ export default function SignagePage() {
   useEffect(() => {
     if (loading || didInitialPick || !profiles.length) return;
     setDidInitialPick(true);
-    setSelectedId(profiles[0].id);
-    openDraft(profiles[0]);
+    // The Venues page links here with ?venue=<id> to print that venue's pack.
+    const wanted = new URLSearchParams(window.location.search).get("venue");
+    selectProfile(profiles.find((p) => p.id === wanted)?.id ?? profiles[0].id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, didInitialPick, profiles]);
-
-  /** Loads a profile into the editor and records it as the unchanged baseline. */
-  function openDraft(p: VenueSignageProfile) {
-    const copy = { ...p, slots: p.slots.map((s) => ({ ...s })), theme: { ...p.theme } };
-    slotKeysRef.current = copy.slots.map(() => newSlotKey());
-    setDraft(copy);
-    setBaseline(stableStringify(copy));
-  }
-
-  /** Asks before discarding unsaved profile edits. */
-  function confirmDiscardDraft(): boolean {
-    if (!draftDirty) return true;
-    return window.confirm(`Discard unsaved changes to “${draft.name || "this profile"}”?`);
-  }
 
   function selectProfile(id: string) {
     const p = profiles.find((x) => x.id === id);
     if (!p) return;
-    if (id !== selectedId && !confirmDiscardDraft()) return;
     setSelectedId(id);
-    openDraft({ ...p, slots: p.slots.length ? p.slots : [emptySlot()] });
     setPackOverrideTheme(false);
     setPackPrimary(p.theme.primaryColor);
     setPackAccent(p.theme.accentColor);
     setPackText(p.theme.textColor);
-  }
-
-  async function saveDraft() {
-    // A new profile whose ID matches a saved one would silently overwrite it.
-    if (!selectedId && profiles.some((p) => p.id === draft.id.trim())) {
-      setError("That profile ID is already used by another venue. Change it under Advanced before saving.");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      const r = await fetch("/api/signage/venues", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(draft)
-      });
-      if (!r.ok) {
-        throw new Error(await readResponseError(r, "Save failed."));
-      }
-      const fresh = await loadProfiles();
-      setSelectedId(draft.id);
-      // The server trims and normalises fields; adopt its copy so the editor doesn't stay "unsaved".
-      const saved = fresh?.find((p) => p.id === draft.id);
-      openDraft(saved ?? draft);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Save failed.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function deleteSelected() {
-    if (!selectedId) return;
-    if (!window.confirm("Delete this venue profile?")) return;
-    setBusy(true);
-    setError("");
-    try {
-      const r = await fetch(`/api/signage/venues?id=${encodeURIComponent(selectedId)}`, {
-        method: "DELETE"
-      });
-      if (!r.ok) throw new Error(await readResponseError(r, "Delete failed."));
-      setSelectedId(null);
-      openDraft(defaultProfile());
-      await loadProfiles();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Delete failed.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function newProfile() {
-    if (!confirmDiscardDraft()) return;
-    const p = defaultProfile();
-    setSelectedId(null);
-    openDraft(p);
-    setPackPrimary(p.theme.primaryColor);
-    setPackAccent(p.theme.accentColor);
-    setPackText(p.theme.textColor);
-    setPackOverrideTheme(false);
-    setTab("profiles");
-  }
-
-  function updateSlot(index: number, patch: Partial<VenueSignageSlot>) {
-    setDraft((d) => {
-      const slots = d.slots.map((s, i) => (i === index ? { ...s, ...patch } : s));
-      return { ...d, slots };
-    });
-  }
-
-  function addSlot() {
-    slotKeysRef.current = [...slotKeysRef.current, newSlotKey()];
-    setDraft((d) => ({ ...d, slots: [...d.slots, emptySlot()] }));
-  }
-
-  function removeSlot(index: number) {
-    if (draft.slots.length > 1) slotKeysRef.current = slotKeysRef.current.filter((_, i) => i !== index);
-    setDraft((d) => ({
-      ...d,
-      slots: d.slots.length > 1 ? d.slots.filter((_, i) => i !== index) : d.slots
-    }));
   }
 
   function removeAdhocSecondEvent() {
@@ -582,7 +311,7 @@ export default function SignagePage() {
 
   async function generatePack() {
     if (!selectedId) {
-      setError("Select or save a venue profile first.");
+      setError("Choose a venue first.");
       return;
     }
     if (!packEventName.trim()) {
@@ -751,27 +480,29 @@ export default function SignagePage() {
           <Signpost size={20} aria-hidden />
         </span>
         <div>
-          <strong>No venue profiles yet</strong>
-          <div>A venue profile lists the signs a venue needs. Set one up once, then print a pack for any event.</div>
+          <strong>No sign packs yet</strong>
+          <div>A venue&apos;s sign pack lists the signs it needs. Set one up once in Venues, then print it for any event.</div>
         </div>
-        <button type="button" className="btn-primary" onClick={newProfile}>
-          <Plus size={16} aria-hidden /> Create a venue profile
-        </button>
+        <Link href="/venues" className="btn btn-primary">
+          Go to Venues
+        </Link>
       </div>
     </Section>
   ) : (
     <Section
       title="Print a sign pack"
-      description="Every sign in the venue profile, branded for this event. You get one PDF per paper size, ready for tray selection."
+      description="Every sign in the venue's sign pack, branded for this event. You get one PDF per paper size, ready for tray selection."
     >
       <div className="stack">
         <div className="form-grid">
-          <Field label="Venue profile" as="div" className="span-all field--half">
+          <Field label="Venue" as="div" className="span-all field--half">
             <div className="row" style={{ flexWrap: "nowrap" }}>
               {profileSelect}
-              <button type="button" className="btn-ghost" onClick={() => setTab("profiles")} disabled={!selectedId}>
-                Edit
-              </button>
+              {selectedId ? (
+                <Link className="btn btn-ghost" href={`/venues/${encodeURIComponent(selectedId)}#sign-pack`}>
+                  Edit pack
+                </Link>
+              ) : null}
             </div>
           </Field>
           <Field label="Event name">
@@ -787,16 +518,7 @@ export default function SignagePage() {
           </Field>
         </div>
 
-        {savedProfile ? <PackSummary profile={savedProfile} /> : null}
-        {savedProfile && draftDirty ? (
-          <Callout tone="warning">
-            This profile has unsaved edits. The pack prints the saved version —{" "}
-            <button type="button" className="text-button" onClick={() => setTab("profiles")}>
-              review and save
-            </button>{" "}
-            to include them.
-          </Callout>
-        ) : null}
+        {savedProfile ? <PackSummary slots={savedProfile.slots} /> : null}
 
         <Disclosure label="Customise venue lines, colours and logos for this event">
           <div className="stack">
@@ -806,7 +528,7 @@ export default function SignagePage() {
                   value={packVenueOverride}
                   maxLength={limits.MAX_SIGNAGE_VENUE_LABEL_CHARS}
                   onChange={(e) => setPackVenueOverride(e.target.value)}
-                  placeholder={savedProfile?.defaultVenueLabel ? `Profile: ${savedProfile.defaultVenueLabel}` : "Profile default (none)"}
+                  placeholder={savedProfile?.defaultVenueLabel ? `Pack: ${savedProfile.defaultVenueLabel}` : "Pack default (none)"}
                 />
               </Field>
               <Field label="Sub-venue line">
@@ -815,7 +537,7 @@ export default function SignagePage() {
                   maxLength={limits.MAX_SIGNAGE_VENUE_LABEL_CHARS}
                   onChange={(e) => setPackSubVenueOverride(e.target.value)}
                   placeholder={
-                    savedProfile?.defaultSubVenueLabel ? `Profile: ${savedProfile.defaultSubVenueLabel}` : "Profile default (none)"
+                    savedProfile?.defaultSubVenueLabel ? `Pack: ${savedProfile.defaultSubVenueLabel}` : "Pack default (none)"
                   }
                 />
               </Field>
@@ -847,7 +569,7 @@ export default function SignagePage() {
                 items={venueLogos}
                 value={packVenueKey}
                 onChange={setPackVenueKey}
-                emptyOption={{ label: "Profile default", value: "" }}
+                emptyOption={{ label: "Venue default", value: "" }}
                 secondaryEmptyOption={{ label: "No logo", value: SIGNAGE_LOGO_NONE_SENTINEL }}
                 disabled={!logosConfigured || busy}
               />
@@ -856,7 +578,7 @@ export default function SignagePage() {
                 items={clientLogos}
                 value={packClientKey}
                 onChange={setPackClientKey}
-                emptyOption={{ label: "Profile default", value: "" }}
+                emptyOption={{ label: "Venue default", value: "" }}
                 secondaryEmptyOption={{ label: "No logo", value: SIGNAGE_LOGO_NONE_SENTINEL }}
                 disabled={!logosConfigured || busy}
               />
@@ -1006,193 +728,11 @@ export default function SignagePage() {
     </>
   );
 
-  /* --------------------------- Venue profiles tab --------------------------- */
-  const profilesTab = (
-    <div className="split">
-      <aside className="split-aside">
-        <div className="row row--between" style={{ marginBottom: 8 }}>
-          <span className="subhead" style={{ margin: 0 }}>
-            Venues
-          </span>
-          <button type="button" className="btn-sm" onClick={newProfile}>
-            <Plus size={14} aria-hidden /> New
-          </button>
-        </div>
-        {profiles.length || !selectedId ? (
-          <ul className="nav-list">
-            {!selectedId ? (
-              <li>
-                <button type="button" className="nav-list-item nav-list-item--active">
-                  {draft.name || "Untitled"} <span className="badge badge--warning">Unsaved</span>
-                </button>
-              </li>
-            ) : null}
-            {profiles.map((p) => (
-              <li key={p.id}>
-                <button
-                  type="button"
-                  className={p.id === selectedId ? "nav-list-item nav-list-item--active" : "nav-list-item"}
-                  onClick={() => selectProfile(p.id)}
-                >
-                  <span className="nav-list-item-text">{p.name}</span>
-                  <span className="nav-list-item-meta">
-                    {p.slots.reduce((sum, s) => sum + s.count, 0)}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </aside>
-
-      <Section
-        className="split-main"
-        title={draft.name || "Untitled profile"}
-        description={selectedId ? undefined : "New profile — not saved yet."}
-        actions={
-          <>
-            {selectedId ? (
-              <button type="button" className="btn-ghost btn-danger btn-sm" disabled={busy} onClick={() => void deleteSelected()}>
-                <Trash2 size={14} aria-hidden /> Delete
-              </button>
-            ) : null}
-            <button type="button" className="btn-primary btn-sm" disabled={busy || (Boolean(selectedId) && !draftDirty)} onClick={() => void saveDraft()}>
-              {busy ? "Saving…" : !selectedId || draftDirty ? "Save profile" : "Saved"}
-            </button>
-          </>
-        }
-      >
-        <div className="stack">
-          <div className="split-switcher row" style={{ flexWrap: "nowrap" }}>
-            <select
-              value={selectedId ?? ""}
-              aria-label="Venue profile"
-              onChange={(e) => {
-                if (e.target.value) selectProfile(e.target.value);
-              }}
-            >
-              {!selectedId ? <option value="">{draft.name || "Untitled"} (unsaved)</option> : null}
-              {profiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-            <button type="button" onClick={newProfile}>
-              <Plus size={14} aria-hidden /> New
-            </button>
-          </div>
-          <div className="form-grid">
-            <Field label="Profile name" className="span-all">
-              <input value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} />
-            </Field>
-            <Field label="Venue line" hint="Bold, below the event name. Can be changed per event.">
-              <input
-                value={draft.defaultVenueLabel ?? ""}
-                maxLength={limits.MAX_SIGNAGE_VENUE_LABEL_CHARS}
-                onChange={(e) => setDraft((d) => ({ ...d, defaultVenueLabel: optional(e.target.value) }))}
-                placeholder="e.g. The Grand Hotel"
-              />
-            </Field>
-            <Field label={<>Sub-venue line <span className="optional">(optional)</span></>} hint="Regular weight, under the venue line.">
-              <input
-                value={draft.defaultSubVenueLabel ?? ""}
-                maxLength={limits.MAX_SIGNAGE_VENUE_LABEL_CHARS}
-                onChange={(e) => setDraft((d) => ({ ...d, defaultSubVenueLabel: optional(e.target.value) }))}
-                placeholder="e.g. Oak Room"
-              />
-            </Field>
-          </div>
-
-          <div>
-            <h3 className="subhead">Signs in this pack</h3>
-            <p className="field-hint" style={{ margin: "-4px 0 10px" }}>
-              Printed in this order, one event per sign. Expand a sign to add a fixed message.
-            </p>
-            <div className="stack stack--sm">
-              {draft.slots.map((slot, index) => (
-                <SlotEditor
-                  key={slotKeysRef.current[index] ?? `${selectedId ?? "new"}-${index}`}
-                  slot={slot}
-                  index={index}
-                  canRemove={draft.slots.length > 1}
-                  busy={busy}
-                  onChange={(patch) => updateSlot(index, patch)}
-                  onRemove={() => removeSlot(index)}
-                />
-              ))}
-              <button type="button" className="btn-dashed" onClick={addSlot}>
-                <Plus size={15} aria-hidden /> Add sign
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <h3 className="subhead">Branding</h3>
-            <div className="stack">
-              <div className="color-row">
-                <ColorField
-                  label="Primary"
-                  value={draft.theme.primaryColor}
-                  onChange={(v) => setDraft((d) => ({ ...d, theme: { ...d.theme, primaryColor: v } }))}
-                />
-                <ColorField
-                  label="Accent"
-                  value={draft.theme.accentColor}
-                  onChange={(v) => setDraft((d) => ({ ...d, theme: { ...d.theme, accentColor: v } }))}
-                />
-                <ColorField
-                  label="Text"
-                  value={draft.theme.textColor}
-                  onChange={(v) => setDraft((d) => ({ ...d, theme: { ...d.theme, textColor: v } }))}
-                />
-              </div>
-              <div className="form-grid">
-                <LogoPicker
-                  title="Default venue logo"
-                  items={venueLogos}
-                  value={draft.defaultVenueLogoKey ?? ""}
-                  onChange={(key) => setDraft((d) => ({ ...d, defaultVenueLogoKey: key || undefined }))}
-                  emptyOption={{ label: "None", value: "" }}
-                  disabled={!logosConfigured || busy}
-                />
-                <LogoPicker
-                  title="Default client logo"
-                  items={clientLogos}
-                  value={draft.defaultClientLogoKey ?? ""}
-                  onChange={(key) => setDraft((d) => ({ ...d, defaultClientLogoKey: key || undefined }))}
-                  emptyOption={{ label: "None", value: "" }}
-                  disabled={!logosConfigured || busy}
-                />
-              </div>
-            </div>
-          </div>
-
-          <hr className="divider" style={{ margin: "4px 0" }} />
-
-          <Disclosure label="Advanced">
-            <Field
-              label="Profile ID"
-              hint={selectedId ? "Fixed once saved. Create a new profile to use a different ID." : "Filename-safe. Can't be changed after saving."}
-            >
-              <input
-                className="mono"
-                value={draft.id}
-                onChange={(e) => setDraft((d) => ({ ...d, id: e.target.value }))}
-                disabled={Boolean(selectedId)}
-              />
-            </Field>
-          </Disclosure>
-        </div>
-      </Section>
-    </div>
-  );
-
   return (
     <main className="page">
       <PageHeader
         title="Event signage"
-        description="Print a venue's full sign pack in one go, or make a one-off sign."
+        description={<>Print a venue&apos;s full sign pack in one go, or make a one-off sign. Sign packs are set up in <Link className="text-link" href="/venues">Venues</Link>.</>}
       />
 
       {/* Errors float bottom-right, as on the other tools, so they are seen wherever the page is scrolled. */}
@@ -1220,8 +760,7 @@ export default function SignagePage() {
         tabs={[
           { value: "pack", label: "Sign pack" },
           { value: "single", label: "Single sign" },
-          { value: "general", label: "General sign" },
-          { value: "profiles", label: "Venue profiles", badge: loading ? undefined : profiles.length }
+          { value: "general", label: "General sign" }
         ]}
       />
 
@@ -1231,8 +770,6 @@ export default function SignagePage() {
         packTab
       ) : tab === "single" ? (
         singleTab
-      ) : tab === "profiles" ? (
-        profilesTab
       ) : null}
       {!loading && generalVisited ? (
         <div hidden={tab !== "general"}>

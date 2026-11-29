@@ -17,3 +17,4 @@ data/app-settings.json
 data/backgrounds/
 data/general-sign-templates.json
 data/buffet-menus/*.json
+data/venues/*.json

@@ -13,7 +13,8 @@ import { objectsPrintBounds } from "@/lib/floorplans/geometry";
 import { polygonArea, roomFromWorldPoints, roomLocalBounds } from "@/lib/floorplans/room";
 import { ROOM_TEMPLATE_UNITS_PER_METRE, isFixtureType, templateContentFromPlan } from "@/lib/floorplans/roomTemplates";
 import { readResponseError } from "@/lib/http/readError";
-import type { FloorplanCanvasObject, FloorplanRoomObject, FloorplanRoomTemplate, FloorplanVenue } from "@/types";
+import { floorplanVenueOf, templateOf } from "@/lib/floorplans/venueRooms";
+import type { FloorplanCanvasObject, FloorplanRoomObject, FloorplanRoomTemplate, FloorplanVenue, Venue } from "@/types";
 
 const UPM = ROOM_TEMPLATE_UNITS_PER_METRE;
 const GRID = UPM / 2;
@@ -36,7 +37,8 @@ export default function RoomTemplateEditorPage() {
   const params = useParams<{ venueId: string; roomId: string }>();
   const router = useRouter();
   const venueId = params.venueId;
-  const isNew = params.roomId === "new";
+  /** "new" adds a room; a room on the Venues page that has no floor plan yet also starts empty. */
+  const [isNew, setIsNew] = useState(params.roomId === "new");
 
   const [venue, setVenue] = useState<FloorplanVenue | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -154,21 +156,23 @@ export default function RoomTemplateEditorPage() {
     let cancelled = false;
     void (async () => {
       try {
-        const res = await fetch(`/api/floorplans/venues/${encodeURIComponent(venueId)}`);
+        const res = await fetch(`/api/venues/${encodeURIComponent(venueId)}`);
         if (!res.ok) throw new Error(await readResponseError(res, "Could not load the venue."));
-        const loaded = ((await res.json()) as { venue: FloorplanVenue }).venue;
+        const shared = ((await res.json()) as { venue: Venue }).venue;
         if (cancelled) return;
-        setVenue(loaded);
-        if (isNew) {
+        setVenue(floorplanVenueOf(shared));
+        if (params.roomId === "new") {
           setName("");
           setObjects([]);
         } else {
-          const t = loaded.rooms.find((r) => r.id === params.roomId);
-          if (!t) throw new Error("That room isn't in this venue any more.");
+          const room = shared.rooms.find((r) => r.id === params.roomId);
+          if (!room) throw new Error("That room isn't in this venue any more.");
+          const t = templateOf(room);
           setTemplate(t);
-          setName(t.name);
-          setNotes(t.notes ?? "");
-          setObjects(objectsOf(t));
+          setIsNew(!t);
+          setName(room.name);
+          setNotes(room.notes ?? "");
+          setObjects(t ? objectsOf(t) : []);
         }
         requestAnimationFrame(() => zoomToFit());
       } catch (err) {
@@ -178,7 +182,7 @@ export default function RoomTemplateEditorPage() {
     return () => {
       cancelled = true;
     };
-  }, [venueId, params.roomId, isNew, setObjects, zoomToFit]);
+  }, [venueId, params.roomId, setObjects, zoomToFit]);
 
   // Leaving with unsaved changes asks first.
   useEffect(() => {
@@ -266,7 +270,7 @@ export default function RoomTemplateEditorPage() {
     const fixtures = objectsRef.current.filter((o) => o.id !== room.id && isFixtureType(o));
     const content = templateContentFromPlan({ ...room, name: roomName }, fixtures, UPM);
     const next: FloorplanRoomTemplate = {
-      id: template?.id ?? crypto.randomUUID(),
+      id: template?.id ?? (params.roomId === "new" ? crypto.randomUUID() : params.roomId),
       name: roomName,
       version: template?.version ?? 1,
       updatedAt: new Date().toISOString(),
@@ -296,7 +300,8 @@ export default function RoomTemplateEditorPage() {
       const ids = new Set(validSelected);
       setObjects(objectsOf(saved));
       setSelectedIds([...ids]);
-      if (isNew) router.replace(`/floorplans/rooms/${venueId}/${saved.id}`);
+      if (params.roomId === "new") router.replace(`/floorplans/rooms/${venueId}/${saved.id}`);
+      setIsNew(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the room.");
     } finally {
@@ -398,8 +403,8 @@ export default function RoomTemplateEditorPage() {
       <main className="page">
         <Callout tone="error">{loadError}</Callout>
         <p>
-          <Link className="text-link" href="/floorplans/rooms">
-            Back to venues & rooms
+          <Link className="text-link" href={`/venues/${encodeURIComponent(venueId)}`}>
+            Back to the venue
           </Link>
         </p>
       </main>
@@ -420,15 +425,19 @@ export default function RoomTemplateEditorPage() {
       <header className="page-header">
         <div className="page-header-text">
           <p className="field-hint" style={{ margin: 0 }}>
-            <Link className="text-link" href="/floorplans/rooms">
-              Venues & rooms
+            <Link className="text-link" href="/venues">
+              Venues
             </Link>{" "}
-            › {venue?.name ?? "…"}
+            ›{" "}
+            <Link className="text-link" href={`/venues/${encodeURIComponent(venueId)}`}>
+              {venue?.name ?? "…"}
+            </Link>{" "}
+            › Floor plan
           </p>
           <h1>{name.trim() || (isNew ? "New room" : "Room")}</h1>
         </div>
         <div className="page-header-actions">
-          <Link href="/floorplans/rooms" className="btn">
+          <Link href={`/venues/${encodeURIComponent(venueId)}`} className="btn">
             <ArrowLeft size={15} aria-hidden /> Back
           </Link>
           <button type="button" className="btn-primary" disabled={saving || !venue} onClick={() => void save()} title="Save the room (⌘S)">

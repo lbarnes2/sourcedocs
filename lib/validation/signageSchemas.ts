@@ -60,29 +60,6 @@ export const signageThemeSchema = z.object({
   textColor: hexColorStringSchema
 });
 
-/** R2 object key fragment — allow empty to clear */
-const optionalLogoKeySchema = z
-  .string()
-  .max(512)
-  .optional()
-  .transform((s) => (s && s.trim() ? s.trim() : undefined));
-
-export const venueSignageProfileSchema = z.object({
-  id: profileIdSchema,
-  name: z.string().min(1).max(200),
-  slots: z.array(venueSignageSlotSchema).min(1).max(200),
-  theme: signageThemeSchema,
-  defaultVenueLabel: optionalSignageVenueLabelField,
-  defaultSubVenueLabel: optionalSignageVenueLabelField,
-  defaultVenueLogoKey: optionalLogoKeySchema,
-  defaultClientLogoKey: optionalLogoKeySchema
-}).refine(
-  (profile) => profile.slots.reduce((sum, slot) => sum + slot.count, 0) <= limits.MAX_SIGNAGE_PAGES_PER_REQUEST,
-  {
-    message: `A venue pack can contain at most ${limits.MAX_SIGNAGE_PAGES_PER_REQUEST} signs in total.`,
-    path: ["slots"]
-  }
-);
 
 export const generalSignToneSchema = z.enum(["plain", "info", "caution", "prohibition"]);
 

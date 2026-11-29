@@ -131,9 +131,11 @@ import type {
   FloorplanRoomTemplate,
   FloorplanTableObject,
   FloorplanVenue,
+  Venue,
   GuestRecord,
   ProjectListItem
 } from "@/types";
+import { floorplanVenueOf } from "@/lib/floorplans/venueRooms";
 
 const PAPER_OPTIONS = PAPER_SIZE_OPTIONS.map((o) => ({ value: o.value, label: o.value }));
 const ORIENTATION_OPTIONS = [
@@ -732,13 +734,13 @@ export default function FloorplansPage() {
       if (!venue) {
         const venueName = form.newVenueName.trim();
         if (!venueName) throw new Error("Name the new venue first.");
-        const res = await fetch("/api/floorplans/venues", {
+        const res = await fetch("/api/venues", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: crypto.randomUUID(), name: venueName, logoKey: draftRef.current.selectedVenueLogoKey ?? null, updatedAt: new Date().toISOString(), rooms: [] })
+          body: JSON.stringify({ name: venueName, logoKey: draftRef.current.selectedVenueLogoKey ?? null })
         });
         if (!res.ok) throw new Error(await readResponseError(res, "Could not add the venue."));
-        venue = ((await res.json()) as { venue: FloorplanVenue }).venue;
+        venue = floorplanVenueOf(((await res.json()) as { venue: Venue }).venue);
       }
       const existing = form.replace && room.source?.venueId === venue.id ? venue.rooms.find((r) => r.id === room.source?.templateId) : undefined;
       const fixtures = form.withFixtures ? fixturesInside(room, draftRef.current.objects) : [];
@@ -1753,8 +1755,8 @@ export default function FloorplansPage() {
                 Duplicate floorplan
               </MenuItem>
               <MenuSeparator />
-              <MenuItem icon={<Building2 size={15} />} hint="Rooms you can start a plan from" onSelect={() => router.push("/floorplans/rooms")}>
-                Venues & rooms
+              <MenuItem icon={<Building2 size={15} />} hint="Rooms you can start a plan from" onSelect={() => router.push("/venues")}>
+                Venues
               </MenuItem>
               <MenuSeparator />
               <MenuItem icon={<Trash2 size={15} />} danger disabled={busy} onSelect={() => void deleteCurrent()}>
@@ -2404,8 +2406,8 @@ export default function FloorplansPage() {
             onClose={() => setTemplatePicker(null)}
             footer={
               <>
-                <button type="button" className="btn-ghost" onClick={() => router.push("/floorplans/rooms")}>
-                  <Building2 size={15} aria-hidden /> Venues & rooms
+                <button type="button" className="btn-ghost" onClick={() => router.push("/venues")}>
+                  <Building2 size={15} aria-hidden /> Venues
                 </button>
                 <span className="spacer" />
                 <button type="button" onClick={() => setTemplatePicker(null)}>
@@ -2424,7 +2426,7 @@ export default function FloorplansPage() {
           >
             {venues.length === 0 ? (
               <p className="field-hint" style={{ margin: 0 }}>
-                No rooms saved yet. Set them up in Venues & rooms, or select a room on a plan and use Save as room template.
+                No rooms saved yet. Set them up in Venues, or select a room on a plan and use Save as room template.
               </p>
             ) : (
               <div className="stack">
@@ -2612,8 +2614,8 @@ export default function FloorplansPage() {
                 <MenuSeparator />
                 {ROOM_PRESET_IDS.map((id) => presetItem(id))}
                 <MenuSeparator />
-                <MenuItem icon={<Building2 size={15} />} onSelect={() => router.push("/floorplans/rooms")}>
-                  Venues & rooms…
+                <MenuItem icon={<Building2 size={15} />} onSelect={() => router.push("/venues")}>
+                  Venues…
                 </MenuItem>
               </MenuButton>
               <button type="button" className="toolbar-btn" onClick={() => addPreset("text")} title="Add a text label">

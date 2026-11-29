@@ -4,7 +4,8 @@ import { z } from "zod";
 import { PAPER_SIZE_VALUES, paperSizeFileSuffix } from "@/lib/paperSizes";
 import { renderSignagePdf, type SignagePageInput } from "@/lib/pdf/signageRender";
 import { loadLogoBytesFromKey, parseDataUrlImage } from "@/lib/signage/loadLogoBytes";
-import { getVenueSignageProfile } from "@/lib/signageVenues/store";
+import { signageProfileOf } from "@/lib/signage/venuePack";
+import { getVenue } from "@/lib/venues/store";
 import { isR2Configured } from "@/lib/storage/r2";
 import { profileIdSchema } from "@/lib/validation/layoutSchemas";
 import * as limits from "@/lib/validation/limits";
@@ -141,9 +142,10 @@ export async function POST(request: Request) {
       venueBytes = await resolveVenueLogo(body.venueLogoKey, body.venueLogoDataUrl, undefined);
       clientBytes = await resolveClientLogo(body.clientLogoKey, body.clientLogoDataUrl, undefined);
     } else {
-      const profile = await getVenueSignageProfile(body.venueProfileId);
+      const venue = await getVenue(body.venueProfileId);
+      const profile = venue ? signageProfileOf(venue) : null;
       if (!profile) {
-        return NextResponse.json({ error: "Venue profile not found." }, { status: 404 });
+        return NextResponse.json({ error: "That venue has no sign pack." }, { status: 404 });
       }
       const theme = {
         primaryColor: body.themeOverride?.primaryColor ?? profile.theme.primaryColor,

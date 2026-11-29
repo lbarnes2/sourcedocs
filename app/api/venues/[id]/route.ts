@@ -1,0 +1,60 @@
+import { NextResponse } from "next/server";
+import { errorMessage } from "@/lib/http/errorMessage";
+import { venueDetailsUpdateSchema } from "@/lib/validation/venueSchemas";
+import { deleteVenue, getVenue, updateVenue } from "@/lib/venues/store";
+import type { VenueRoom } from "@/types";
+
+type Ctx = { params: Promise<{ id: string }> };
+
+export async function GET(_request: Request, context: Ctx) {
+  try {
+    const { id } = await context.params;
+    const venue = await getVenue(id);
+    if (!venue) return NextResponse.json({ error: "Venue not found." }, { status: 404 });
+    return NextResponse.json({ venue });
+  } catch (error) {
+    return NextResponse.json({ error: errorMessage(error, "Failed to load the venue.") }, { status: 400 });
+  }
+}
+
+/**
+ * Save a venue's details and its rooms' details (name, notes, custom fields, order). Each tool's own
+ * section (sign pack, floor plans) is kept as stored. Rooms left out are removed; a new room with
+ * `copyOf` starts with a copy of that room's tool sections.
+ */
+export async function PATCH(request: Request, context: Ctx) {
+  const { id } = await context.params;
+  const parsed = venueDetailsUpdateSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json({ error: `Invalid venue — ${errorMessage(parsed.error, "check the fields")}` }, { status: 400 });
+  }
+  const { rooms, ...details } = parsed.data;
+  if (new Set(rooms.map((r) => r.id)).size !== rooms.length) {
+    return NextResponse.json({ error: "Two rooms share an id." }, { status: 400 });
+  }
+  try {
+    const venue = await updateVenue(id, (stored) => ({
+      ...stored,
+      ...details,
+      logoKey: details.logoKey ?? null,
+      rooms: rooms.map(({ copyOf, ...room }): VenueRoom => {
+        const base = stored.rooms.find((r) => r.id === room.id) ?? (copyOf ? stored.rooms.find((r) => r.id === copyOf) : undefined);
+        return { ...base, ...room };
+      })
+    }));
+    return NextResponse.json({ venue });
+  } catch (error) {
+    const message = errorMessage(error, "Failed to save the venue.");
+    return NextResponse.json({ error: message }, { status: message === "Venue not found." ? 404 : 400 });
+  }
+}
+
+export async function DELETE(_request: Request, context: Ctx) {
+  try {
+    const { id } = await context.params;
+    await deleteVenue(id);
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    return NextResponse.json({ error: errorMessage(error, "Failed to delete the venue.") }, { status: 400 });
+  }
+}

@@ -1,0 +1,66 @@
+import { z } from "zod";
+import { profileIdSchema } from "@/lib/validation/layoutSchemas";
+import { optionalSignageVenueLabelField, signageThemeSchema, venueSignageSlotSchema } from "@/lib/validation/signageSchemas";
+import * as limits from "@/lib/validation/limits";
+
+/** Venue ids: filename- and key-safe. New venues get a UUID; venues from older signage profiles keep theirs. */
+export const venueIdSchema = profileIdSchema;
+
+const optionalText = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .optional()
+    .transform((s) => (s && s.trim() ? s.trim() : undefined));
+
+export const venueFieldSchema = z.object({
+  id: z.string().min(1).max(100),
+  label: z.string().trim().max(100),
+  value: z.string().max(2_000)
+});
+
+/** Rows with neither a label nor a value are dropped; nothing is mandatory. */
+const venueFieldsSchema = z
+  .array(venueFieldSchema)
+  .max(100)
+  .transform((fields) => fields.filter((f) => f.label.trim() || f.value.trim()).map((f) => ({ ...f, value: f.value.trim() })));
+
+export const venueRoomDetailsSchema = z.object({
+  id: z.string().min(1).max(100),
+  name: z.string().trim().min(1, "Give every room a name.").max(200),
+  notes: optionalText(5_000),
+  fields: venueFieldsSchema,
+  copyOf: z.string().max(100).optional()
+});
+
+export const venueDetailsUpdateSchema = z.object({
+  name: z.string().trim().min(1, "Give the venue a name.").max(200),
+  logoKey: z.string().max(500).nullable().optional(),
+  address: optionalText(1_000),
+  phone: optionalText(100),
+  email: optionalText(200),
+  website: optionalText(500),
+  notes: optionalText(10_000),
+  fields: venueFieldsSchema,
+  rooms: z.array(venueRoomDetailsSchema).max(200)
+});
+
+export const venueCreateSchema = z.object({
+  name: z.string().trim().min(1, "Give the venue a name.").max(200),
+  logoKey: z.string().max(500).nullable().optional()
+});
+
+const optionalLogoKey = optionalText(512);
+
+export const venueSignagePackSchema = z
+  .object({
+    slots: z.array(venueSignageSlotSchema).min(1).max(200),
+    theme: signageThemeSchema,
+    venueLabel: optionalSignageVenueLabelField,
+    subVenueLabel: optionalSignageVenueLabelField,
+    clientLogoKey: optionalLogoKey
+  })
+  .refine((pack) => pack.slots.reduce((sum, slot) => sum + slot.count, 0) <= limits.MAX_SIGNAGE_PAGES_PER_REQUEST, {
+    message: `A sign pack can contain at most ${limits.MAX_SIGNAGE_PAGES_PER_REQUEST} signs in total.`,
+    path: ["slots"]
+  });

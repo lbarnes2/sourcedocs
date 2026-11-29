@@ -270,10 +270,3 @@ export const floorplanRoomTemplateSchema = z.object({
   fixtures: z.array(floorplanCanvasObjectSchema).max(500)
 });
 
-export const floorplanVenueSchema = z.object({
-  id: venueIdSchema,
-  name: z.string().trim().min(1, "Give the venue a name.").max(200),
-  logoKey: z.string().max(500).nullable().optional(),
-  updatedAt: z.string().max(100),
-  rooms: z.array(floorplanRoomTemplateSchema).max(200)
-});
