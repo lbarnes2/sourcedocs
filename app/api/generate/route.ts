@@ -183,18 +183,20 @@ export async function POST(request: Request) {
     const theme = { ...parsed.request.theme };
     const warnings: string[] = [];
     // A logo that was chosen but can't be loaded (deleted or renamed in the library) must not vanish silently.
-    for (const [field, key, label] of [
+    // Both logos are fetched side by side.
+    const logos = [
       ["clientLogoDataUrl", parsed.request.clientLogoKey, "client"],
       ["venueLogoDataUrl", parsed.request.venueLogoKey, "venue"]
-    ] as const) {
-      if (theme[field]) continue;
-      theme[field] = await logoDataUrlFromKey(key);
+    ] as const;
+    const loaded = await Promise.all(logos.map(([field, key]) => (theme[field] ? theme[field] : logoDataUrlFromKey(key))));
+    logos.forEach(([field, key, label], i) => {
+      theme[field] = loaded[i];
       if (key?.trim() && !theme[field]) {
         warnings.push(
           `The ${label} logo could not be loaded from the logo library, so these documents were made without it. Re-select it under Logos.`
         );
       }
-    }
+    });
     warnings.push(...(await findUndrawableText(model)));
     const eventBase = sanitizeFilename(parsed.request.theme.eventName || "") || "event-docs";
 

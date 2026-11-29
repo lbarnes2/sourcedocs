@@ -11,6 +11,7 @@ import {
 import {
   r2DeleteObject,
   r2GetObjectUtf8,
+  r2GetManyUtf8,
   r2ListObjectKeys,
   r2PutObjectUtf8
 } from "@/lib/storage/r2";
@@ -54,8 +55,7 @@ function manifestMatchesObjectIds(manifest: ProjectListItem[], objectIds: Set<st
 async function rebuildManifestFromObjects(): Promise<ProjectListItem[]> {
   const keys = (await r2ListObjectKeys("projects/")).filter(isProjectDataKey);
   const entries: ProjectListItem[] = [];
-  for (const key of keys) {
-    const raw = await r2GetObjectUtf8(key);
+  for (const { raw } of await r2GetManyUtf8(keys)) {
     if (!raw) continue;
     try {
       const data = JSON.parse(raw) as EventProjectFile;
@@ -115,8 +115,7 @@ export async function deleteProjectR2(id: string): Promise<void> {
 
 export async function replaceVenueLogoKeyInAllProjectsR2(oldKey: string, newKey: string): Promise<void> {
   const keys = (await r2ListObjectKeys(PROJECT_PREFIX)).filter(isProjectDataKey);
-  for (const key of keys) {
-    const raw = await r2GetObjectUtf8(key);
+  for (const { key, raw } of await r2GetManyUtf8(keys)) {
     if (!raw) continue;
     let data: EventProjectFile;
     try {
@@ -133,8 +132,7 @@ export async function replaceVenueLogoKeyInAllProjectsR2(oldKey: string, newKey:
 
 export async function replaceClientLogoKeyInAllProjectsR2(oldKey: string, newKey: string): Promise<void> {
   const keys = (await r2ListObjectKeys(PROJECT_PREFIX)).filter(isProjectDataKey);
-  for (const key of keys) {
-    const raw = await r2GetObjectUtf8(key);
+  for (const { key, raw } of await r2GetManyUtf8(keys)) {
     if (!raw) continue;
     let data: EventProjectFile;
     try {
@@ -153,8 +151,7 @@ export async function replaceClientLogoKeyInAllProjectsR2(oldKey: string, newKey
 export async function listProjectLogoUsageR2(): Promise<Array<{ name: string; venueKey: string | null; clientKey: string | null }>> {
   const keys = (await r2ListObjectKeys(PROJECT_PREFIX)).filter(isProjectDataKey);
   const out: Array<{ name: string; venueKey: string | null; clientKey: string | null }> = [];
-  for (const key of keys) {
-    const raw = await r2GetObjectUtf8(key);
+  for (const { raw } of await r2GetManyUtf8(keys)) {
     if (!raw) continue;
     try {
       const data = JSON.parse(raw) as EventProjectFile;

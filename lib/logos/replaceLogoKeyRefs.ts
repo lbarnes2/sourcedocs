@@ -36,18 +36,25 @@ export async function replaceClientLogoKeyAfterRename(oldKey: string, newKey: st
 /** Human-readable list of saved items that still point at a library logo key. */
 export async function findLogoKeyReferences(key: string): Promise<string[]> {
   const refs: string[] = [];
-  for (const v of await listVenues()) {
+  // Each kind of saved item is read side by side rather than one after another.
+  const [venues, projects, floorplans, buffetMenus] = await Promise.all([
+    listVenues(),
+    listProjectLogoUsage(),
+    listFloorplanLogoUsage(),
+    listBuffetMenusUsingLogoKey(key)
+  ]);
+  for (const v of venues) {
     if (v.logoKey === key || v.signage?.clientLogoKey === key) refs.push(`Venue “${v.name}”`);
     for (const r of v.rooms) {
       if (r.signage?.clientLogoKey === key) refs.push(`Sign pack for “${v.name} › ${r.name}”`);
     }
   }
-  for (const item of await listProjectLogoUsage()) {
+  for (const item of projects) {
     if (item.venueKey === key || item.clientKey === key) refs.push(`Banqueting project “${item.name}”`);
   }
-  for (const item of await listFloorplanLogoUsage()) {
+  for (const item of floorplans) {
     if (item.venueKey === key || item.clientKey === key) refs.push(`Floorplan “${item.name}”`);
   }
-  for (const name of await listBuffetMenusUsingLogoKey(key)) refs.push(`Buffet menu “${name}”`);
+  for (const name of buffetMenus) refs.push(`Buffet menu “${name}”`);
   return refs;
 }

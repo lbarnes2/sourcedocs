@@ -20,7 +20,9 @@ export function middleware(request: NextRequest) {
   const header = request.headers.get("authorization") ?? "";
   if (header.startsWith("Basic ")) {
     try {
-      const decoded = atob(header.slice("Basic ".length));
+      // Browsers send the name and password as UTF-8 (the realm asks for it), so accents and symbols match.
+      const bytes = Uint8Array.from(atob(header.slice("Basic ".length)), (c) => c.charCodeAt(0));
+      const decoded = new TextDecoder().decode(bytes);
       const at = decoded.indexOf(":");
       if (at >= 0 && timingSafeEqual(decoded.slice(0, at), username) && timingSafeEqual(decoded.slice(at + 1), password)) {
         return NextResponse.next();
