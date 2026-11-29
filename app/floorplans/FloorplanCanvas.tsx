@@ -47,6 +47,7 @@ import {
   remapOpenings,
   roomOpenings,
   roomWalls,
+  wallDimensions,
   wallLabelOffsets,
   wallRunsPath,
   wallThickness,
@@ -85,7 +86,9 @@ type Interaction =
   | { kind: "corner"; id: string; index: number; startObj: FloorplanRoomObject; moved: boolean }
   /** Sliding a door or window along the walls. */
   | { kind: "opening"; id: string; openingId: string; startObj: FloorplanRoomObject; startClient: Point; moved: boolean }
-  | { kind: "pinch"; startDistance: number; startMid: Point; startView: CanvasView };
+  | { kind: "pinch"; startDistance: number; startMid: Point; startView: CanvasView }
+  /** Measuring between two points with the tape. */
+  | { kind: "measure"; start: Point };
 
 const DRAG_THRESHOLD_PX = 3;
 const GUIDE_THRESHOLD_PX = 6;
@@ -128,6 +131,8 @@ interface Props {
   /** The door or window selected in the selected room, if any. */
   openingId?: string | null;
   onSelectOpening?: (openingId: string | null) => void;
+  /** Measuring: drags measure between two points instead of selecting. */
+  measureMode?: boolean;
   /** Double-click on a seating block. */
   onEditSeats?: (id: string) => void;
   /** Set chair positions in a block; `stroke` is the same for every call in one press-and-drag. */
@@ -175,6 +180,63 @@ function formatLength(units: number, upm: number | null): string {
   return `${m >= 100 ? m.toFixed(0) : m.toFixed(2).replace(/\.?0+$/, "")} m`;
 }
 
+/** A measurement with the tape: its ends, and whether each end caught a corner, edge or wall. */
+type Tape = { a: Point; b: Point; snapA: boolean; snapB: boolean };
+type TapeSnap = { p: Point; snapped: boolean };
+
+/** Screen pixels within which the tape catches a corner, door edge or object, or a wall. */
+const TAPE_SNAP_PX = 10;
+
+/** Points worth measuring from: room corners, door and window edges, shape corners and centres. */
+function tapePoints(objects: FloorplanCanvasObject[]): Point[] {
+  const out: Point[] = [];
+  for (const o of objects) {
+    if (o.type === "room") {
+      out.push(...roomWorldPoints(o));
+      for (const g of roomOpenings(o)) out.push(g.start, g.end);
+      continue;
+    }
+    if (o.type === "seating" || o.type === "text") continue;
+    const b = objectBox(o);
+    out.push({ x: b.cx, y: b.cy });
+    if (b.round) continue;
+    const rad = (b.rotation * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    for (const [sx, sy] of [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1]
+    ]) {
+      const x = (sx * b.w) / 2;
+      const y = (sy * b.h) / 2;
+      out.push({ x: b.cx + x * cos - y * sin, y: b.cy + x * sin + y * cos });
+    }
+  }
+  return out;
+}
+
+/** The nearest point on a room's walls to `p`, and how far away it is. */
+function nearestOnWalls(objects: FloorplanCanvasObject[], p: Point): { p: Point; d: number } | null {
+  let best: { p: Point; d: number } | null = null;
+  for (const o of objects) {
+    if (o.type !== "room") continue;
+    const pts = roomWorldPoints(o);
+    pts.forEach((a, i) => {
+      const b = pts[(i + 1) % pts.length];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = dx * dx + dy * dy;
+      const t = len ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len)) : 0;
+      const q = { x: a.x + t * dx, y: a.y + t * dy };
+      const d = Math.hypot(p.x - q.x, p.y - q.y);
+      if (!best || d < best.d) best = { p: q, d };
+    });
+  }
+  return best;
+}
+
 /** A room being drawn: the corners so far, where the next one would go, and a length being typed. */
 type RoomSketch = { points: Point[]; hover: Point | null; typed: string };
 
@@ -196,6 +258,44 @@ export function FloorplanCanvas(props: Props) {
     setSketchState(next);
   };
   const lastPointer = useRef<{ client: Point; shift: boolean } | null>(null);
+  const [tape, setTape] = useState<Tape | null>(null);
+  const [tapeHover, setTapeHover] = useState<TapeSnap | null>(null);
+
+  // Putting the tape away clears the last measurement.
+  useEffect(() => {
+    if (!props.measureMode) {
+      setTape(null);
+      setTapeHover(null);
+    }
+  }, [props.measureMode]);
+
+  /**
+   * Where the tape's end goes for the pointer at `pt`: a nearby corner, door edge or object first, then
+   * a nearby wall. With `from` and Shift held, the tape stays level or upright.
+   */
+  function tapeSnap(pt: Point, lock: boolean, from: Point | null, free = false): TapeSnap {
+    const p = latest.current;
+    const r = TAPE_SNAP_PX / p.view.zoom;
+    const straight = (q: Point): Point =>
+      lock && from ? (Math.abs(q.x - from.x) >= Math.abs(q.y - from.y) ? { x: q.x, y: from.y } : { x: from.x, y: q.y }) : q;
+    const q = straight(pt);
+    if (free) return { p: q, snapped: false };
+    let best: Point | null = null;
+    let bd = r;
+    for (const c of tapePoints(p.objects)) {
+      const d = Math.hypot(c.x - q.x, c.y - q.y);
+      if (d < bd) {
+        bd = d;
+        best = c;
+      }
+    }
+    if (best) return { p: straight(best), snapped: true };
+    if (!lock) {
+      const wall = nearestOnWalls(p.objects, q);
+      if (wall && wall.d < r * 0.8) return { p: wall.p, snapped: true };
+    }
+    return { p: q, snapped: false };
+  }
 
   // Leaving the room tool (from the toolbar or a shortcut) throws away a half-drawn room.
   useEffect(() => {
@@ -362,6 +462,16 @@ export function FloorplanCanvas(props: Props) {
         pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
       }
       const act = interaction.current;
+      if (latest.current.measureMode && (!act || act.kind === "measure")) {
+        const pt = toCanvas(event.clientX, event.clientY);
+        if (act?.kind === "measure") {
+          const end = tapeSnap(pt, event.shiftKey, act.start, event.altKey);
+          setTape((t) => (t ? { ...t, b: end.p, snapB: end.snapped } : t));
+          setTapeHover(end);
+          return;
+        }
+        setTapeHover(tapeSnap(pt, false, null, event.altKey));
+      }
       if (latest.current.roomDraw && !act) {
         lastPointer.current = { client: { x: event.clientX, y: event.clientY }, shift: event.shiftKey };
         const cur = sketchRef.current;
@@ -588,6 +698,10 @@ export function FloorplanCanvas(props: Props) {
         if (pointers.current.size < 2) interaction.current = null;
         return;
       }
+      if (act.kind === "measure") {
+        // A click without a drag leaves no measurement.
+        setTape((t) => (t && Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y) * latest.current.view.zoom < 3 ? null : t));
+      }
       if (act.kind === "drag" && !act.moved && act.collapseTo) latest.current.onSelect([act.collapseTo]);
       if (act.kind === "marquee" && !act.moved && !act.additive) latest.current.onSelect([]);
       if (act.kind === "draw" && act.moved) {
@@ -622,6 +736,7 @@ export function FloorplanCanvas(props: Props) {
       }
       if (act.kind === "marquee") latest.current.onSelect(act.base);
       if (act.kind === "draw") latest.current.onDrawArea?.({ minX: 0, minY: 0, maxX: 0, maxY: 0 });
+      if (act.kind === "measure") setTape(null);
       interaction.current = null;
       setGuides([]);
       setMarquee(null);
@@ -687,6 +802,15 @@ export function FloorplanCanvas(props: Props) {
 
   function onViewportPointerDownCapture(event: ReactPointerEvent<HTMLDivElement>) {
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    // Measuring: every press starts a new measurement, whatever it lands on (nothing gets moved).
+    const p = latest.current;
+    if (p.measureMode && pointers.current.size === 1 && event.button === 0 && !p.panActive && !interaction.current) {
+      const start = tapeSnap(toCanvas(event.clientX, event.clientY), false, null, event.altKey);
+      interaction.current = { kind: "measure", start: start.p };
+      setTape({ a: start.p, b: start.p, snapA: start.snapped, snapB: start.snapped });
+      event.stopPropagation();
+      return;
+    }
     if (pointers.current.size === 2) {
       const pts = Array.from(pointers.current.values());
       interaction.current = {
@@ -1090,6 +1214,124 @@ export function FloorplanCanvas(props: Props) {
     );
   }
 
+  /** The tape: the line measured, its ends, its length, and the catch under the pointer. */
+  function renderTape() {
+    if (!props.measureMode) return null;
+    const ring = tapeHover?.snapped ? tapeHover.p : null;
+    const len = tape ? Math.hypot(tape.b.x - tape.a.x, tape.b.y - tape.a.y) : 0;
+    const dx = tape ? Math.abs(tape.b.x - tape.a.x) : 0;
+    const dy = tape ? Math.abs(tape.b.y - tape.a.y) : 0;
+    // Both ways round, when the tape runs at an angle.
+    const slanted = tape && dx > len * 0.02 && dy > len * 0.02;
+    const mid = tape ? { x: (tape.a.x + tape.b.x) / 2, y: (tape.a.y + tape.b.y) / 2 } : null;
+    return (
+      <>
+        <svg className="fp-tape" width={1} height={1} aria-hidden="true">
+          {tape && len > 0 ? (
+            <>
+              <line x1={tape.a.x} y1={tape.a.y} x2={tape.b.x} y2={tape.b.y} strokeWidth={2 * inv} />
+              {[
+                [tape.a, tape.snapA],
+                [tape.b, tape.snapB]
+              ].map(([q, caught], i) => (
+                <circle
+                  key={i}
+                  className={caught ? "fp-tape-end fp-tape-end--caught" : "fp-tape-end"}
+                  cx={(q as Point).x}
+                  cy={(q as Point).y}
+                  r={3.5 * inv}
+                  strokeWidth={1.5 * inv}
+                />
+              ))}
+            </>
+          ) : null}
+          {ring ? <circle className="fp-tape-catch" cx={ring.x} cy={ring.y} r={7 * inv} strokeWidth={1.5 * inv} /> : null}
+        </svg>
+        {tape && mid && len * view.zoom >= 3 ? (
+          <div
+            className="fp-tape-label"
+            style={{ left: mid.x, top: mid.y, transform: `translate(-50%, -130%) scale(${inv})`, transformOrigin: "bottom center" }}
+          >
+            <strong>{formatLength(len, unitsPerMetre)}</strong>
+            {slanted ? (
+              <span>
+                {" "}
+                · {formatLength(dx, unitsPerMetre)} across, {formatLength(dy, unitsPerMetre)} down
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+      </>
+    );
+  }
+
+  /**
+   * Measured strings outside each wall with doors or windows: corner to opening, opening to opening and
+   * opening to corner, with each opening's width, like the dimension lines on an architect's plan.
+   */
+  function renderWallDimensions(room: FloorplanRoomObject) {
+    const walls = roomWalls(room);
+    const dims = wallDimensions(room);
+    const geo = roomOpenings(room, walls);
+    const thick = wallThickness(unitsPerMetre ?? 24);
+    const lines: ReactNode[] = [];
+    const labels: ReactNode[] = [];
+    dims.forEach((stretches, i) => {
+      const w = walls[i];
+      if (!stretches.length || !w) return;
+      // Clear of doors that open outwards and of the openings' own labels.
+      const onWall = geo.filter((g) => g.opening.wall === i);
+      const reach = Math.max(0, ...onWall.map(outsideReach));
+      const labelled = onWall.some((g) => g.opening.label?.trim() || g.opening.exit);
+      const d = thick / 2 + reach + (labelled ? 30 : 22) * inv;
+      // Outward is against the wall's inward normal.
+      const at = (t: number, off: number): Point => ({ x: w.a.x + w.ux * t - w.nx * off, y: w.a.y + w.uy * t - w.ny * off });
+      const breaks = [0, ...stretches.map((s) => s.to)];
+      const a = at(0, d);
+      const b = at(w.len, d);
+      lines.push(<line key={`dl-${i}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="fp-dim-line" strokeWidth={inv} />);
+      breaks.forEach((t, j) => {
+        const from = at(t, thick / 2 + 3 * inv);
+        const to = at(t, d + 4 * inv);
+        // A short slash across the line marks each break.
+        const c = at(t, d);
+        const sx = (w.ux - w.nx) * 3.5 * inv;
+        const sy = (w.uy - w.ny) * 3.5 * inv;
+        lines.push(
+          <g key={`dt-${i}-${j}`}>
+            <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} className="fp-dim-ext" strokeWidth={0.75 * inv} />
+            <line x1={c.x - sx} y1={c.y - sy} x2={c.x + sx} y2={c.y + sy} className="fp-dim-line" strokeWidth={1.25 * inv} />
+          </g>
+        );
+      });
+      stretches.forEach((st, j) => {
+        const span = st.to - st.from;
+        // Too short to read at this zoom: leave the number off (zoom in, or see the Inspector).
+        if (span * view.zoom < 30) return;
+        // Labels read across: on an upright wall they need more room to clear the line.
+        const m = at((st.from + st.to) / 2, d + (7 + 16 * Math.abs(w.nx)) * inv);
+        labels.push(
+          <div
+            key={`dv-${i}-${j}`}
+            className={st.opening ? "fp-dim-label fp-dim-label--opening" : "fp-dim-label"}
+            style={{ left: m.x, top: m.y, transform: `translate(-50%, -50%) scale(${inv})` }}
+          >
+            {formatLength(span, unitsPerMetre)}
+          </div>
+        );
+      });
+    });
+    if (!lines.length) return null;
+    return (
+      <>
+        <svg className="fp-dims" width={1} height={1} aria-hidden="true">
+          {lines}
+        </svg>
+        {labels}
+      </>
+    );
+  }
+
   function renderRoomOverlay(room: FloorplanRoomObject) {
     const world = roomWorldPoints(room);
     const lengths = wallLengths(world);
@@ -1101,6 +1343,7 @@ export function FloorplanCanvas(props: Props) {
         <svg className="fp-room-overlay" width={1} height={1} aria-hidden="true">
           <path d={`M ${world.map((p) => `${p.x} ${p.y}`).join(" L ")} Z`} strokeWidth={1.5 * inv} />
         </svg>
+        {renderWallDimensions(room)}
         {roomWalls(room).map((w, i) => {
           // Clear of any doors and windows on the wall, so neither hides the other.
           const along = labelOffsets[i];
@@ -1310,7 +1553,7 @@ export function FloorplanCanvas(props: Props) {
   return (
     <div
       ref={viewportRef}
-      className={`editor-canvas${props.panActive ? " editor-canvas--pan" : ""}${props.drawMode || props.roomDraw ? " editor-canvas--draw" : ""}`}
+      className={`editor-canvas${props.panActive ? " editor-canvas--pan" : ""}${props.drawMode || props.roomDraw || props.measureMode ? " editor-canvas--draw" : ""}`}
       style={{
         backgroundSize: `${gridSize * view.zoom}px ${gridSize * view.zoom}px`,
         backgroundPosition: `${view.pan.x}px ${view.pan.y}px`
@@ -1371,6 +1614,7 @@ export function FloorplanCanvas(props: Props) {
         ) : null}
         {renderOverlay()}
         {renderSketch()}
+        {renderTape()}
         {sizeChip ? (
           <div
             className="fp-size-chip"
@@ -1403,7 +1647,12 @@ export function FloorplanCanvas(props: Props) {
           style={{ left: marquee.x0, top: marquee.y0, width: marquee.x1 - marquee.x0, height: marquee.y1 - marquee.y0 }}
         />
       ) : null}
-      {props.roomDraw ? (
+      {props.measureMode ? (
+        <div className="fp-draw-hint">
+          Drag between two points to measure · catches corners, door and window edges, walls and furniture · Shift keeps it level
+          · Alt for no catching · Esc puts the tape away
+        </div>
+      ) : props.roomDraw ? (
         <div className="fp-draw-hint">
           {sketch.points.length === 0
             ? "Click to place the first corner of the room"
