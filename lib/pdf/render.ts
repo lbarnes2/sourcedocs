@@ -375,7 +375,7 @@ export async function renderTablePlanByTablePdf(
   settings: TablePlanSettings,
   theme: ThemeSettings
 ): Promise<Uint8Array> {
-  const { doc, body: font, bodyBold: bold, title, titleBold } = await createDocWithFonts();
+  const { doc, body: font, bodyBold: bold, title } = await createDocWithFonts();
   const [width, height] = pageDimensions(settings);
   const titleColor = inkOnWhite(theme.primaryColor, "#012f43");
   const data = buildByTableDocument(model);
@@ -523,7 +523,7 @@ export async function renderTablePlanByPersonPdf(
   settings: TablePlanSettings,
   theme: ThemeSettings
 ): Promise<Uint8Array> {
-  const { doc, body: font, bodyBold: bold, title, titleBold } = await createDocWithFonts();
+  const { doc, body: font, bodyBold: bold, title } = await createDocWithFonts();
   const [width, height] = pageDimensions(settings);
   const headerBandHeight = 96;
   const tableMargin = 24;
@@ -571,7 +571,6 @@ export async function renderTablePlanByPersonPdf(
   const tableWidth = Math.round(width - tableMargin * 2);
   const tableHeight = Math.round(manualRows ? headerRowHeight + rowsPerColumn * rowHeight : usableTableHeight);
   const tableRight = tableX + tableWidth;
-  const tableColSplitFull = Math.round(tableX + tableWidth * 0.78);
   const gridColor = rgb(0.72, 0.76, 0.84);
   const borderColor = rgb(0.65, 0.7, 0.8);
 
@@ -795,7 +794,7 @@ export async function renderPlaceCardsPdf(
   theme: ThemeSettings,
   options: { warnings?: string[] } = {}
 ): Promise<Uint8Array> {
-  const { doc, body: font, bodyBold: bold, title, titleBold } = await createDocWithFonts();
+  const { doc, body: font, bodyBold: bold } = await createDocWithFonts();
   const pageWidth = PLACE_CARD_STOCK.pageWidthPt;
   const pageHeight = PLACE_CARD_STOCK.pageHeightPt;
   const cardWidth = PLACE_CARD_STOCK.cardWidthPt;
@@ -1507,7 +1506,7 @@ export async function renderMenuBookletPdf(
 }
 
 export async function renderServicePlanPdf(model: EventModel, theme: ThemeSettings): Promise<Uint8Array> {
-  const { doc, body: font, bodyBold: bold, title, titleBold } = await createDocWithFonts();
+  const { doc, body: font, bodyBold: bold, titleBold } = await createDocWithFonts();
   // Kitchen copy: always portrait A4 for clipboard use.
   const width = mmToPt(210);
   const height = mmToPt(297);
@@ -1553,12 +1552,6 @@ export async function renderServicePlanPdf(model: EventModel, theme: ThemeSettin
     color: rgb(0.1, 0.12, 0.17)
   });
   y -= 16;
-
-  const ensureSpace = (required: number) => {
-    if (y - required > 20) return;
-    page = doc.addPage([width, height]);
-    y = height - 28;
-  };
 
   const checkboxPitch = 62;
   const checkboxLabels = data.coursesOnPlan.map((key) => SERVICE_COURSE_LABEL[key]);

@@ -166,7 +166,6 @@ export function PreviewPanel({
         {!on ? (
           <p className="text-muted text-sm">Preview paused.</p>
         ) : imageUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
           <img src={imageUrl} alt={`Preview of ${documents.find((d) => d.id === documentType)?.label ?? "document"}, page ${pageNumber}`} />
         ) : (
           <p className="text-muted text-sm">{error ? "No preview." : "Rendering…"}</p>

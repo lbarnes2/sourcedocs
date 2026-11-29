@@ -69,7 +69,7 @@ import { OBJECT_PRESETS } from "@/app/floorplans/presets";
 import { buildPlanIssues, planTotals, type PlanIssue } from "@/lib/floorplans/checks";
 import { findFreeCentre, seatsBlocked, seatsOnWalls, seatsOutsideRoom } from "@/lib/floorplans/collision";
 import { BANQUET_DEFAULTS, fillAreaWithTables, type BanquetFillSettings } from "@/lib/floorplans/banquet";
-import { migrateRoomOutlines, pointInPolygon, roomFromWorldPoints, roomLocalBounds, roomWorldPoints } from "@/lib/floorplans/room";
+import { isLockedObject, migrateRoomOutlines, pointInPolygon, roomFromWorldPoints, roomLocalBounds, roomWorldPoints } from "@/lib/floorplans/room";
 import {
   ROOM_TEMPLATE_UNITS_PER_METRE,
   applyRoomUpdate,
@@ -106,11 +106,8 @@ import {
   printFit,
   printLayout,
   rotatePoint,
-  recommendedRadius,
-  recommendedRectSize,
   resolvePrintOptions,
   tableSeatCount,
-  tableShape,
   withCentre,
   type Bounds
 } from "@/lib/floorplans/geometry";
@@ -754,7 +751,11 @@ export default function FloorplansPage() {
           body: JSON.stringify({ name: venueName, logoKey: draftRef.current.selectedVenueLogoKey ?? null })
         });
         if (!res.ok) throw new Error(await readResponseError(res, "Could not add the venue."));
-        venue = floorplanVenueOf(((await res.json()) as { venue: Venue }).venue);
+        const created = floorplanVenueOf(((await res.json()) as { venue: Venue }).venue);
+        venue = created;
+        // Keep the new venue even if saving the room fails, so trying again doesn't add it twice.
+        setVenues((list) => [...list, created].sort((a, b) => a.name.localeCompare(b.name)));
+        setSaveTemplate((f) => (f ? { ...f, venueId: created.id, newVenueName: "" } : f));
       }
       const existing = form.replace ? venue.rooms.find((r) => r.id === room.source?.templateId) : undefined;
       const fixtures = form.withFixtures ? fixturesInside(room, draftRef.current.objects) : [];
@@ -910,11 +911,33 @@ export default function FloorplansPage() {
     setSelectedIds([obj.id]);
   }
 
+  /** The selected ids that can be moved: everything but locked rooms and their fixtures. */
+  function movableSelected(): string[] {
+    const list = draftRef.current.objects;
+    return validSelected.filter((id) => {
+      const o = list.find((x) => x.id === id);
+      return o != null && !isLockedObject(o, list);
+    });
+  }
+
+  /** Delete the selection. Locked rooms and their fixtures stay; a deleted room takes its fixtures with it. */
   function deleteSelection() {
     if (!validSelected.length) return;
-    const gone = new Set(validSelected);
-    commitObjects((list) => list.filter((o) => !gone.has(o.id)));
-    setSelectedIds([]);
+    const list = draftRef.current.objects;
+    const deletable = movableSelected();
+    const lockedCount = validSelected.length - deletable.length;
+    if (lockedCount) {
+      setNotice(
+        deletable.length
+          ? `${lockedCount} locked item${lockedCount === 1 ? " was" : "s were"} left in place. Unlock the room to delete it.`
+          : "That's locked. Unlock the room to delete it."
+      );
+    }
+    if (!deletable.length) return;
+    const gone = new Set(deletable);
+    const goneRooms = new Set(list.filter((o) => o.type === "room" && gone.has(o.id)).map((o) => o.id));
+    commitObjects((objs) => objs.filter((o) => !gone.has(o.id) && !(o.roomId && goneRooms.has(o.roomId))));
+    setSelectedIds(validSelected.filter((id) => !gone.has(id)));
   }
 
   function clearCanvas() {
@@ -935,10 +958,17 @@ export default function FloorplansPage() {
     clip.pastes += 1;
     const shift = draft.canvas.gridSize * (offsetFromSelection ? 1 : clip.pastes);
     const created: FloorplanCanvasObject[] = [];
+    // Copied rooms get new ids; fixtures copied with their room follow it, and others stand alone.
+    const newIds = new Map(clip.objects.map((o) => [o.id, crypto.randomUUID()]));
     commitObjects((list) => {
       const working = [...list];
       for (const src of clip.objects) {
-        const copy = { ...structuredClone(src), id: crypto.randomUUID(), x: src.x + shift, y: src.y + shift } as FloorplanCanvasObject;
+        const copy = { ...structuredClone(src), id: newIds.get(src.id)!, x: src.x + shift, y: src.y + shift } as FloorplanCanvasObject;
+        if (copy.roomId) {
+          const room = newIds.get(copy.roomId);
+          if (room) copy.roomId = room;
+          else delete copy.roomId;
+        }
         if (copy.type === "table") {
           copy.tableNumber = nextTableNumber(working);
           if (src.type === "table" && src.label && !/^table\b/i.test(src.label)) copy.label = src.label;
@@ -961,8 +991,8 @@ export default function FloorplansPage() {
   }
 
   function nudge(dx: number, dy: number) {
-    if (!validSelected.length) return;
-    const ids = new Set(validSelected);
+    const ids = new Set(movableSelected());
+    if (!ids.size) return;
     commitObjects(
       (list) => list.map((o) => (ids.has(o.id) ? ({ ...o, x: o.x + dx, y: o.y + dy } as FloorplanCanvasObject) : o)),
       "nudge"
@@ -986,7 +1016,8 @@ export default function FloorplansPage() {
   }
 
   function alignSelected(mode: "left" | "hcenter" | "right" | "top" | "vcenter" | "bottom") {
-    const picked = objects.filter((o) => validSelected.includes(o.id));
+    const movable = movableSelected();
+    const picked = objects.filter((o) => movable.includes(o.id));
     if (picked.length < 2) return;
     const bounds = picked.map(objectBodyBounds);
     const group = {
@@ -1015,7 +1046,8 @@ export default function FloorplansPage() {
   }
 
   function distributeSelected(axis: "horizontal" | "vertical") {
-    const picked = objects.filter((o) => validSelected.includes(o.id));
+    const movable = movableSelected();
+    const picked = objects.filter((o) => movable.includes(o.id));
     if (picked.length < 3) return;
     const centres = picked
       .map((o) => ({ o, c: objectBox(o) }))
@@ -1480,7 +1512,6 @@ export default function FloorplansPage() {
     } catch {
       /* ignore unreadable autosave */
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Load the linked project's guest list whenever the link changes.
@@ -1604,6 +1635,10 @@ export default function FloorplansPage() {
       // A door or window is selected: take that out, not the room.
       if (openingId && primary?.type === "room") {
         event.preventDefault();
+        if (primary.locked) {
+          setNotice("The room is locked. Unlock it to remove a door or window.");
+          return;
+        }
         const id = openingId;
         patchSelected((o) => (o.type === "room" ? { ...o, openings: o.openings?.filter((x) => x.id !== id) } : o));
         setOpeningId(null);
@@ -2407,7 +2442,8 @@ export default function FloorplansPage() {
           <div className="fp-update-banner">
             <span>
               {update.room.name?.trim() || update.template.name} has a newer version in {update.venue.name} (version {update.room.source?.version} → {update.template.version}).
-              {update.room.locked ? "" : " Updating replaces its walls, doors and fixtures; tables and seating stay where they are."}
+              {" Updating replaces its walls, doors and fixtures; tables and seating stay where they are."}
+              {update.room.locked ? " The room stays locked." : ""}
             </span>
             <button type="button" className="btn-sm" onClick={() => updateRoom(update)}>
               Update room

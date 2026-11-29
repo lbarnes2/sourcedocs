@@ -98,11 +98,32 @@ export function fixturesInside(room: FloorplanRoomObject, objects: FloorplanCanv
  * saved back from a plan carries the plan's ids, which says nothing about whether it changed).
  */
 export function sameTemplateContent(a: Pick<FloorplanRoomTemplate, "room" | "fixtures">, b: Pick<FloorplanRoomTemplate, "room" | "fixtures">): boolean {
-  const key = (t: Pick<FloorplanRoomTemplate, "room" | "fixtures">) => {
+  const comparable = (t: Pick<FloorplanRoomTemplate, "room" | "fixtures">) => {
     const { id: _roomId, name: _name, ...room } = t.room;
-    return JSON.stringify([room, t.fixtures.map(({ id: _id, ...rest }) => rest)]);
+    // Round-trips through JSON so keys left undefined compare the same as keys left out.
+    return JSON.parse(JSON.stringify([room, t.fixtures.map(({ id: _id, ...rest }) => rest)])) as unknown;
   };
-  return key(a) === key(b);
+  return nearlyEqual(comparable(a), comparable(b));
+}
+
+/**
+ * Template coordinates go to a plan's scale and back, rounding each way, so a room saved unchanged
+ * can be a few thousandths of a unit off. Anything this close is the same (0.01 units is under a millimetre).
+ */
+const SAME_POSITION_TOLERANCE = 0.01;
+
+function nearlyEqual(a: unknown, b: unknown): boolean {
+  if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) <= SAME_POSITION_TOLERANCE;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => nearlyEqual(x, b[i]));
+  }
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    const ao = a as Record<string, unknown>;
+    const bo = b as Record<string, unknown>;
+    const keys = new Set([...Object.keys(ao), ...Object.keys(bo)]);
+    return [...keys].every((k) => nearlyEqual(ao[k], bo[k]));
+  }
+  return a === b;
 }
 
 /**

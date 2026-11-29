@@ -3,7 +3,7 @@ import { embedRasterDataUrl } from "@/lib/pdf/imageFormat";
 import path from "node:path";
 import { PDFDocument, degrees, rgb } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
-import type { FloorplanCanvasObject, FloorplanDocument } from "@/types";
+import type { FloorplanDocument } from "@/types";
 import { pdfPageDimensions } from "@/lib/paperSizes";
 import { fitTextToFont, titleFontFor } from "@/lib/pdf/fontText";
 import { hexToRgb } from "@/lib/pdf/color";

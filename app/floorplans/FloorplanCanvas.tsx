@@ -31,6 +31,7 @@ import {
 } from "@/lib/floorplans/seating";
 import {
   insertCorner,
+  isLockedObject,
   normaliseRoom,
   pointAlong,
   polygonArea,
@@ -161,14 +162,6 @@ function WheelchairMark({ cx, cy, size }: { cx: number; cy: number; size: number
 
 function snapTo(value: number, step: number): number {
   return Math.round(value / step) * step;
-}
-
-/** A locked room, or a fixture (pillar, bar, keep-clear zone…) of one. */
-function isLockedObject(o: FloorplanCanvasObject, objects: FloorplanCanvasObject[]): boolean {
-  if (o.type === "room") return Boolean(o.locked);
-  if (!o.roomId) return false;
-  const room = objects.find((r) => r.id === o.roomId);
-  return room?.type === "room" && Boolean(room.locked);
 }
 
 /** Screen pixels within which a corner snaps into line with its neighbours, or closes the room. */

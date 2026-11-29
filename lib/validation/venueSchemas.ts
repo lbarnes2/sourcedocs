@@ -41,7 +41,12 @@ export const venueDetailsUpdateSchema = z.object({
   email: optionalText(200),
   notes: optionalText(10_000),
   fields: venueFieldsSchema,
-  rooms: z.array(venueRoomDetailsSchema).max(200)
+  rooms: z.array(venueRoomDetailsSchema).max(200),
+  /**
+   * Rooms the user removed. Only these are deleted: a stored room missing from `rooms` for any other
+   * reason (say, one another tool added after the page loaded) is kept.
+   */
+  removedRoomIds: z.array(z.string().min(1).max(100)).max(200).default([])
 });
 
 export const venueCreateSchema = z.object({

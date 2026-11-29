@@ -9,7 +9,6 @@ import {
   replaceClientLogoKeyInAllProjects,
   replaceVenueLogoKeyInAllProjects
 } from "@/lib/projects/replaceVenueLogoInProjects";
-import { isR2Configured } from "@/lib/storage/r2";
 import { listVenues, updateVenue } from "@/lib/venues/store";
 import type { VenueSignagePack } from "@/types";
 
@@ -49,8 +48,6 @@ export async function findLogoKeyReferences(key: string): Promise<string[]> {
   for (const item of await listFloorplanLogoUsage()) {
     if (item.venueKey === key || item.clientKey === key) refs.push(`Floorplan “${item.name}”`);
   }
-  if (isR2Configured()) {
-    for (const name of await listBuffetMenusUsingLogoKey(key)) refs.push(`Buffet menu “${name}”`);
-  }
+  for (const name of await listBuffetMenusUsingLogoKey(key)) refs.push(`Buffet menu “${name}”`);
   return refs;
 }

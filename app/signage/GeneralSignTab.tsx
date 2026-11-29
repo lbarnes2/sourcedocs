@@ -153,7 +153,6 @@ export function GeneralSignTab({
       cancelled = true;
     };
     // Load once; applyTemplate only calls state setters.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** The form as template content (no id / label). */

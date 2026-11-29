@@ -172,7 +172,11 @@ export default function VenueDetailPage() {
     setError("");
     try {
       let saved = venue;
-      if (detailsDirty) saved = await saveVenueDetails(venue.id, draft);
+      if (detailsDirty) {
+        const kept = new Set(draft.rooms.map((r) => r.id));
+        const removedRoomIds = venue.rooms.filter((r) => !kept.has(r.id)).map((r) => r.id);
+        saved = await saveVenueDetails(venue.id, { ...draft, removedRoomIds });
+      }
       if (packDirty) {
         const res = await fetch(`/api/signage/venues/${encodeURIComponent(venue.id)}`, {
           method: pack ? "PUT" : "DELETE",
@@ -411,8 +415,9 @@ export default function VenueDetailPage() {
   /** Rooms the source venue's own pack could go to: rooms in either venue without a pack. */
   function packHomes(source: Venue): { value: string; label: string }[] {
     return [
-      ...venue!.rooms.filter((r) => !r.signage).map((r) => ({ value: r.id, label: r.name })),
-      ...source.rooms.filter((r) => !r.signage).map((r) => ({ value: r.id, label: `${r.name} (from ${source.name})` }))
+      // Tagged with the venue each room is in: rooms in different venues can share an id.
+      ...venue!.rooms.filter((r) => !r.signage).map((r) => ({ value: `target:${r.id}`, label: r.name })),
+      ...source.rooms.filter((r) => !r.signage).map((r) => ({ value: `source:${r.id}`, label: `${r.name} (from ${source.name})` }))
     ];
   }
 
@@ -437,7 +442,11 @@ export default function VenueDetailPage() {
 
   async function submitMerge() {
     if (!merge || !mergeSource || !venue) return;
-    const packTo = merge.packTo === VENUE_SLOT || merge.packTo === "discard" ? merge.packTo : { roomId: merge.packTo };
+    const [side, ...rest] = merge.packTo.split(":");
+    const packTo =
+      merge.packTo === VENUE_SLOT || merge.packTo === "discard"
+        ? merge.packTo
+        : { roomId: rest.join(":"), from: side === "source" ? ("source" as const) : ("target" as const) };
     const asRoom = merge.as === "room";
     const roomName = mergeRoom?.name ?? mergeSource.name;
     if (

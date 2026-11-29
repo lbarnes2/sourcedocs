@@ -1,0 +1,41 @@
+import { NextResponse, type NextRequest } from "next/server";
+
+/**
+ * Optional sign-in for the whole app (pages and API). Off unless both `APP_USERNAME` and
+ * `APP_PASSWORD` are set, so local use and deployments already behind an access gateway are unaffected.
+ * Uses HTTP Basic auth: the browser asks once and remembers it for the session.
+ */
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+export function middleware(request: NextRequest) {
+  const username = process.env.APP_USERNAME;
+  const password = process.env.APP_PASSWORD;
+  if (!username || !password) return NextResponse.next();
+
+  const header = request.headers.get("authorization") ?? "";
+  if (header.startsWith("Basic ")) {
+    try {
+      const decoded = atob(header.slice("Basic ".length));
+      const at = decoded.indexOf(":");
+      if (at >= 0 && timingSafeEqual(decoded.slice(0, at), username) && timingSafeEqual(decoded.slice(at + 1), password)) {
+        return NextResponse.next();
+      }
+    } catch {
+      /* malformed header: ask again */
+    }
+  }
+  return new NextResponse("Sign in to use Event Collateral.", {
+    status: 401,
+    headers: { "WWW-Authenticate": 'Basic realm="Event Collateral", charset="UTF-8"' }
+  });
+}
+
+export const config = {
+  // Everything except Next's own static files.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"]
+};
