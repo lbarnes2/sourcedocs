@@ -38,6 +38,7 @@ import {
   Redo2,
   Rows3,
   Ruler,
+  RulerDimensionLine,
   Save,
   SendToBack,
   Settings2,
@@ -163,7 +164,7 @@ const SHORTCUTS: Array<[string, string]> = [
   ["⌘C / ⌘V / ⌘D", "Copy / paste / duplicate"],
   ["⌘A", "Select everything"],
   ["Delete", "Delete the selection"],
-  ["V / H / F / R", "Select, hand, fill an area, draw a room"],
+  ["V / H / F / R / M", "Select, hand, fill an area, draw a room, measure"],
   ["A", "Auto layout"],
   ["⌘S / ⌘P", "Save / print and export"],
   ["Esc", "Deselect, or stop what you're doing"]
@@ -246,6 +247,18 @@ export default function FloorplansPage() {
   useEffect(() => {
     if (drawMode || panTool) setRoomDraw(false);
   }, [drawMode, panTool]);
+  /** Measuring between two points with the tape. Any other tool puts it away. */
+  const [measureMode, setMeasureMode] = useState(false);
+  useEffect(() => {
+    if (drawMode || panTool || roomDraw) setMeasureMode(false);
+  }, [drawMode, panTool, roomDraw]);
+  function startMeasure() {
+    setMeasureMode(true);
+    setDrawMode(false);
+    setPanTool(false);
+    setRoomDraw(false);
+    setSeatEdit(null);
+  }
   const [fillPrompt, setFillPrompt] = useState<{
     area: FillArea;
     marginM: number;
@@ -1580,6 +1593,10 @@ export default function FloorplansPage() {
       setDrawMode(false);
       return;
     }
+    if (event.key === "Escape" && measureMode) {
+      setMeasureMode(false);
+      return;
+    }
     if (roomDraw) return;
     if (event.key === "Delete" || event.key === "Backspace") {
       // Editing seats: the block itself isn't what's being worked on.
@@ -1612,10 +1629,14 @@ export default function FloorplansPage() {
       if (event.key === "ArrowDown") nudge(0, step);
       return;
     }
-    if (!event.altKey && !event.shiftKey && (key === "v" || key === "h" || key === "f" || key === "a" || key === "r")) {
+    if (!event.altKey && !event.shiftKey && (key === "v" || key === "h" || key === "f" || key === "a" || key === "r" || key === "m")) {
       if (key === "a") setAutoOpen(true);
       else if (key === "r") startRoomDraw();
-      else {
+      else if (key === "m") {
+        if (measureMode) setMeasureMode(false);
+        else startMeasure();
+      } else {
+        setMeasureMode(false);
         setPanTool(key === "h");
         setDrawMode(key === "f");
       }
@@ -2698,12 +2719,13 @@ export default function FloorplansPage() {
             <div className="btn-group" role="group" aria-label="Tools">
               <button
                 type="button"
-                className={`icon-btn${!panTool && !drawMode && !roomDraw ? " icon-btn--on" : ""}`}
-                aria-pressed={!panTool && !drawMode && !roomDraw}
+                className={`icon-btn${!panTool && !drawMode && !roomDraw && !measureMode ? " icon-btn--on" : ""}`}
+                aria-pressed={!panTool && !drawMode && !roomDraw && !measureMode}
                 onClick={() => {
                   setPanTool(false);
                   setDrawMode(false);
                   setRoomDraw(false);
+                  setMeasureMode(false);
                 }}
                 title="Select and move (V)"
                 aria-label="Select tool"
@@ -2777,6 +2799,7 @@ fillPrompt ? { polygons: [areaPolygon(fillPrompt.area)] } : canvasHighlight
             drawMode={drawMode}
             onDrawArea={onDrawArea}
             roomDraw={roomDraw}
+            measureMode={measureMode}
             onRoomDrawn={onRoomDrawn}
             openingId={openingId}
             onSelectOpening={setOpeningId}
@@ -2839,6 +2862,15 @@ fillPrompt ? { polygons: [areaPolygon(fillPrompt.area)] } : canvasHighlight
                 <Maximize size={16} />
               </button>
             </div>
+            <button
+              type="button"
+              className={`fp-status-btn${measureMode ? " fp-status-btn--on" : ""}`}
+              aria-pressed={measureMode}
+              onClick={() => (measureMode ? setMeasureMode(false) : startMeasure())}
+              title="Measure between two points, to check the plan against the venue's own drawings (M)"
+            >
+              <RulerDimensionLine size={14} aria-hidden /> Measure
+            </button>
             <button type="button" className="fp-status-btn" onClick={() => setSettingsOpen(true)} title="Grid and scale, in Plan settings">
               <Ruler size={13} aria-hidden />
               {metresPerSquare ? `1 square = ${Math.round(metresPerSquare * 100) / 100} m` : "No scale set"}

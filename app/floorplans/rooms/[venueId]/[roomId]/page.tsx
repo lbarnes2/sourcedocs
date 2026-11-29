@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Hand, Maximize, MousePointer2, PencilRuler, Redo2, Save, Shapes, Square, Type, Undo2 } from "lucide-react";
+import { ArrowLeft, Hand, Maximize, MousePointer2, PencilRuler, Redo2, RulerDimensionLine, Save, Shapes, Square, Type, Undo2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Callout, Field, Section, Toasts } from "@/app/components/ui";
 import { FloorplanCanvas, type CanvasView, clampZoom } from "@/app/floorplans/FloorplanCanvas";
@@ -53,6 +53,7 @@ export default function RoomTemplateEditorPage() {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [roomDraw, setRoomDraw] = useState(false);
   const [panTool, setPanTool] = useState(false);
+  const [measureMode, setMeasureMode] = useState(false);
   const [spaceDown, setSpaceDown] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -200,6 +201,7 @@ export default function RoomTemplateEditorPage() {
     if (room) return;
     setRoomDraw(true);
     setPanTool(false);
+    setMeasureMode(false);
     setSelectedIds([]);
   }
 
@@ -343,6 +345,10 @@ export default function RoomTemplateEditorPage() {
       }
       return;
     }
+    if (event.key === "Escape" && measureMode) {
+      setMeasureMode(false);
+      return;
+    }
     if (event.key === "Escape") {
       if (openingId) setOpeningId(null);
       else setSelectedIds([]);
@@ -357,10 +363,15 @@ export default function RoomTemplateEditorPage() {
       commitObjects((list) => list.map((o) => (ids.has(o.id) ? ({ ...o, x: o.x + dx, y: o.y + dy } as FloorplanCanvasObject) : o)), "nudge");
       return;
     }
-    if (!event.altKey && !event.shiftKey && (key === "v" || key === "h" || key === "r")) {
+    if (!event.altKey && !event.shiftKey && (key === "v" || key === "h" || key === "r" || key === "m")) {
       if (key === "r") startRoomDraw();
-      else {
+      else if (key === "m") {
+        setMeasureMode((v) => !v);
         setRoomDraw(false);
+        setPanTool(false);
+      } else {
+        setRoomDraw(false);
+        setMeasureMode(false);
         setPanTool(key === "h");
       }
       return;
@@ -480,11 +491,12 @@ export default function RoomTemplateEditorPage() {
             <div className="btn-group" role="group" aria-label="Tools">
               <button
                 type="button"
-                className={`icon-btn${!panTool && !roomDraw ? " icon-btn--on" : ""}`}
-                aria-pressed={!panTool && !roomDraw}
+                className={`icon-btn${!panTool && !roomDraw && !measureMode ? " icon-btn--on" : ""}`}
+                aria-pressed={!panTool && !roomDraw && !measureMode}
                 onClick={() => {
                   setPanTool(false);
                   setRoomDraw(false);
+                  setMeasureMode(false);
                 }}
                 title="Select and move (V)"
                 aria-label="Select tool"
@@ -498,6 +510,7 @@ export default function RoomTemplateEditorPage() {
                 onClick={() => {
                   setPanTool((v) => !v);
                   setRoomDraw(false);
+                  setMeasureMode(false);
                 }}
                 title="Hand: drag to pan (H, or hold Space)"
                 aria-label="Hand tool"
@@ -514,6 +527,20 @@ export default function RoomTemplateEditorPage() {
                 aria-label="Draw a room"
               >
                 <PencilRuler size={16} />
+              </button>
+              <button
+                type="button"
+                className={`icon-btn${measureMode ? " icon-btn--on" : ""}`}
+                aria-pressed={measureMode}
+                onClick={() => {
+                  setMeasureMode((v) => !v);
+                  setRoomDraw(false);
+                  setPanTool(false);
+                }}
+                title="Measure: drag between two points (M)"
+                aria-label="Measure"
+              >
+                <RulerDimensionLine size={16} />
               </button>
               <button type="button" className="icon-btn" onClick={zoomToFit} title="Zoom to fit" aria-label="Zoom to fit">
                 <Maximize size={16} />
@@ -542,6 +569,7 @@ export default function RoomTemplateEditorPage() {
               setDirty(true);
             }}
             roomDraw={roomDraw}
+            measureMode={measureMode}
             onRoomDrawn={onRoomDrawn}
             openingId={openingId}
             onSelectOpening={setOpeningId}

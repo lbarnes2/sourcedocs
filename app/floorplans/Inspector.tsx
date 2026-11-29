@@ -54,7 +54,16 @@ import {
   setWallLength,
   wallLengths
 } from "@/lib/floorplans/room";
-import { OPENING_KINDS, clampOffset, isDoor, newOpening, openingKindLabel, remapOpenings } from "@/lib/floorplans/openings";
+import {
+  OPENING_KINDS,
+  clampOffset,
+  isDoor,
+  newOpening,
+  openingKindLabel,
+  openingNeighbours,
+  remapOpenings,
+  type OpeningSide
+} from "@/lib/floorplans/openings";
 import type {
   FloorplanCanvasObject,
   FloorplanOpening,
@@ -1063,6 +1072,21 @@ function SeatingFields({
 }
 
 /** A room: its name, lock, area and each wall's length (editable). */
+/** The clear wall either side of a door or window: to the corner, or to the next opening on the wall. */
+function OpeningGaps({ room, opening, fmt }: { room: FloorplanRoomObject; opening: FloorplanOpening; fmt: (units: number) => string }) {
+  const n = openingNeighbours(room, opening.id);
+  if (!n) return null;
+  const name = (x: FloorplanOpening) => (x.label?.trim() ? `“${x.label.trim()}”` : `the ${openingKindLabel(x.kind).toLowerCase()}`);
+  const side = (s: OpeningSide, corner: string) =>
+    s.gap < -0.01 ? `overlaps ${s.to ? name(s.to) : corner}` : `${fmt(Math.max(0, s.gap))} to ${s.to ? name(s.to) : corner}`;
+  const wall = opening.wall + 1;
+  return (
+    <p className="field-hint" style={{ margin: 0 }}>
+      Clear wall: {side(n.before, `the start of wall ${wall}`)} · {side(n.after, `the end of wall ${wall}`)}
+    </p>
+  );
+}
+
 function RoomFields({
   room,
   unitsPerMetre,
@@ -1290,6 +1314,7 @@ function OpeningsFields({
                         onChange={(v) => patch(o.id, (x) => ({ ...x, offset: v + Math.min(x.width, len) / 2 }), "opening-offset")}
                       />
                     </div>
+                    <OpeningGaps room={room} opening={o} fmt={fmt} />
                     {isDoor(o) ? (
                       <div className="form-grid">
                         <Field label="Opens" as="div">

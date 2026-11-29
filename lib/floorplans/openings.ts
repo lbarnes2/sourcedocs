@@ -305,3 +305,59 @@ export function openingPolygon(g: OpeningGeometry, depth: number): Point[] {
     { x: g.start.x + n.x, y: g.start.y + n.y }
   ];
 }
+
+/** A stretch of wall between two breaks: clear wall (`opening` null) or a door or window. Distances along the wall. */
+export type WallStretch = { from: number; to: number; opening: FloorplanOpening | null };
+
+/**
+ * Each wall split at its doors and windows, corner to corner in order: clear stretches and openings.
+ * Walls with no openings give an empty list (their length says it all).
+ */
+export function wallDimensions(room: FloorplanRoomObject): WallStretch[][] {
+  const lengths = wallLengths(room.points);
+  return lengths.map((len, wall) => {
+    const spans = (room.openings ?? [])
+      .filter((o) => o.wall === wall)
+      .map((o) => {
+        const w = Math.min(o.width, len);
+        const c = clampOffset(len, w, o.offset);
+        return { from: c - w / 2, to: c + w / 2, opening: o };
+      })
+      .sort((a, b) => a.from - b.from);
+    if (!spans.length) return [];
+    const out: WallStretch[] = [];
+    let at = 0;
+    for (const s of spans) {
+      const from = Math.max(s.from, at);
+      if (from > at + 1e-6) out.push({ from: at, to: from, opening: null });
+      if (s.to > from + 1e-6) out.push({ from, to: s.to, opening: s.opening });
+      at = Math.max(at, s.to);
+    }
+    if (len > at + 1e-6) out.push({ from: at, to: len, opening: null });
+    return out;
+  });
+}
+
+/** What is either side of an opening along its wall, and the clear wall between (negative: they overlap). */
+export type OpeningSide = { gap: number; to: FloorplanOpening | null };
+
+export function openingNeighbours(room: FloorplanRoomObject, openingId: string): { before: OpeningSide; after: OpeningSide } | null {
+  const o = room.openings?.find((x) => x.id === openingId);
+  if (!o) return null;
+  const len = wallLengths(room.points)[o.wall] ?? 0;
+  const span = (x: FloorplanOpening) => {
+    const w = Math.min(x.width, len);
+    const c = clampOffset(len, w, x.offset);
+    return { from: c - w / 2, to: c + w / 2 };
+  };
+  const me = span(o);
+  const others = (room.openings ?? []).filter((x) => x.wall === o.wall && x.id !== o.id).map((x) => ({ x, ...span(x) }));
+  // The nearest neighbour each side, by centre.
+  const mid = (me.from + me.to) / 2;
+  const before = others.filter((s) => (s.from + s.to) / 2 < mid || ((s.from + s.to) / 2 === mid && s.x.id < o.id)).sort((a, b) => b.to - a.to)[0];
+  const after = others.filter((s) => s !== before && (s.from + s.to) / 2 >= mid).sort((a, b) => a.from - b.from)[0];
+  return {
+    before: before ? { gap: me.from - before.to, to: before.x } : { gap: me.from, to: null },
+    after: after ? { gap: after.from - me.to, to: after.x } : { gap: len - me.to, to: null }
+  };
+}
