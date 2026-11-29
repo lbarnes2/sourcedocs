@@ -43,3 +43,17 @@ export const MAX_GENERAL_SIGN_TEMPLATES = 100;
 export const MAX_GENERAL_SIGN_TEMPLATE_LABEL_CHARS = 60;
 /** Wi-Fi SSIDs are at most 32 bytes and WPA passphrases 63 characters; leave headroom for odd encodings. */
 export const MAX_WIFI_FIELD_CHARS = 128;
+
+/** Bar menus: product bank and saved menus. */
+export const MAX_BAR_PRODUCTS = 1000;
+export const MAX_BAR_CATEGORIES = 60;
+export const MAX_BAR_TIERS = 20;
+/** Portions per category; more columns than this won't fit across an A4 page. */
+export const MAX_BAR_PORTIONS = 5;
+export const MAX_BAR_NAME_CHARS = 120;
+export const MAX_BAR_PORTION_LABEL_CHARS = 24;
+/** Highest price accepted, in pence (£9,999.99). */
+export const MAX_BAR_PRICE_PENCE = 999_999;
+export const MAX_BAR_SAVED_NAME_CHARS = 200;
+export const MAX_BAR_HEADING_CHARS = 80;
+export const MAX_BAR_FOOTER_NOTE_CHARS = 300;

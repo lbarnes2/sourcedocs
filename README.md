@@ -6,6 +6,7 @@ Hosted Next.js tools for the print jobs every event needs.
 | --- | --- |
 | **Banqueting documents** (`/banqueting`) | Table plans (by table and A–Z by person), place cards, menu card, service plan, table tent cards and a kitchen summary from one guest list (CSV or Excel). |
 | **Buffet menus** (`/buffet-menu`) | Display menu, allergen matrix and A6 / A7 buffet labels from one menu with allergens. |
+| **Bar menus** (`/bar-menu`) | One-page A4 bar menus from a shared product bank, with price tiers (e.g. student or corporate) and portions per category. |
 | **Event signage** (`/signage`) | A venue's full directional sign pack, one-off signs (one or two events), and general signs with symbols and Wi-Fi QR codes. |
 | **Floorplans** (`/floorplans`) | Drag-and-drop table layouts with seat counts, guest-list checks and scaled printing. |
 | **Logo library** (`/logo-library`) | Venue and client logos shared by every tool. |
@@ -53,7 +54,7 @@ npm run build
 Copy `.env.example` to `.env.local` and fill in the Cloudflare R2 values to store everything in R2
 and enable the logo library.
 
-Without R2 the app still works: projects, profiles, venue signage profiles, floorplans, buffet menus,
+Without R2 the app still works: projects, profiles, venue signage profiles, floorplans, buffet menus, the bar product bank and bar menus,
 sign templates and settings are saved as JSON under `data/` on the server. Only the logo library needs R2.
 
 ## Sign-in
