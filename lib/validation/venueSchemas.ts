@@ -39,7 +39,6 @@ export const venueDetailsUpdateSchema = z.object({
   address: optionalText(1_000),
   phone: optionalText(100),
   email: optionalText(200),
-  website: optionalText(500),
   notes: optionalText(10_000),
   fields: venueFieldsSchema,
   rooms: z.array(venueRoomDetailsSchema).max(200)

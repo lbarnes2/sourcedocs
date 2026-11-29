@@ -11,6 +11,7 @@ import {
 } from "@/lib/projects/replaceVenueLogoInProjects";
 import { isR2Configured } from "@/lib/storage/r2";
 import { listVenues, updateVenue } from "@/lib/venues/store";
+import type { VenueSignagePack } from "@/types";
 
 export async function replaceVenueLogoKeyAfterRename(oldKey: string, newKey: string): Promise<void> {
   for (const v of await listVenues()) {
@@ -22,9 +23,11 @@ export async function replaceVenueLogoKeyAfterRename(oldKey: string, newKey: str
 }
 
 export async function replaceClientLogoKeyAfterRename(oldKey: string, newKey: string): Promise<void> {
+  const swap = <T extends { signage?: VenueSignagePack }>(o: T): T =>
+    o.signage?.clientLogoKey === oldKey ? { ...o, signage: { ...o.signage, clientLogoKey: newKey } } : o;
   for (const v of await listVenues()) {
-    if (v.signage?.clientLogoKey === oldKey) {
-      await updateVenue(v.id, (venue) => (venue.signage ? { ...venue, signage: { ...venue.signage, clientLogoKey: newKey } } : venue));
+    if (v.signage?.clientLogoKey === oldKey || v.rooms.some((r) => r.signage?.clientLogoKey === oldKey)) {
+      await updateVenue(v.id, (venue) => ({ ...swap(venue), rooms: venue.rooms.map(swap) }));
     }
   }
   await replaceClientLogoKeyInAllProjects(oldKey, newKey);
@@ -36,6 +39,9 @@ export async function findLogoKeyReferences(key: string): Promise<string[]> {
   const refs: string[] = [];
   for (const v of await listVenues()) {
     if (v.logoKey === key || v.signage?.clientLogoKey === key) refs.push(`Venue “${v.name}”`);
+    for (const r of v.rooms) {
+      if (r.signage?.clientLogoKey === key) refs.push(`Sign pack for “${v.name} › ${r.name}”`);
+    }
   }
   for (const item of await listProjectLogoUsage()) {
     if (item.venueKey === key || item.clientKey === key) refs.push(`Banqueting project “${item.name}”`);

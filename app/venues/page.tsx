@@ -95,6 +95,7 @@ export default function VenuesPage() {
           <ul className="room-grid venue-grid">
             {(shown ?? []).map((venue) => {
               const plans = venue.rooms.filter((r) => r.floorplan).length;
+              const packs = venue.rooms.filter((r) => r.signage).length + (venue.signage ? 1 : 0);
               const firstLine = venue.address?.split("\n")[0];
               return (
                 <li key={venue.id} className="room-card">
@@ -108,9 +109,9 @@ export default function VenuesPage() {
                       ) : null}
                       <span className="field-hint">{venue.rooms.length ? plural(venue.rooms.length, "room") : "No rooms yet"}</span>
                       <span className="venue-card-tags">
-                        {venue.signage ? (
+                        {packs ? (
                           <span className="badge">
-                            <Signpost size={11} aria-hidden /> Sign pack
+                            <Signpost size={11} aria-hidden /> {plural(packs, "sign pack")}
                           </span>
                         ) : null}
                         {plans ? (

@@ -24,9 +24,17 @@ export function emptySlot(): VenueSignageSlot {
   return { count: 1, paperSize: "A4", orientation: "portrait", arrow: "up" };
 }
 
-/** A new pack: one sign, default colours, the venue's name as the venue line. */
-export function newSignagePack(venueName: string): VenueSignagePack {
-  return { slots: [emptySlot()], theme: { ...defaultSignageTheme }, venueLabel: venueName.trim() || undefined };
+/**
+ * A new pack: one sign, with the venue's name as the venue line. A room's pack takes its colours, venue
+ * line and client logo from the venue's pack when there is one; its room line follows the room's name.
+ */
+export function newSignagePack(venueName: string, venuePack?: VenueSignagePack | null): VenueSignagePack {
+  return {
+    slots: [emptySlot()],
+    theme: { ...(venuePack?.theme ?? defaultSignageTheme) },
+    venueLabel: venuePack?.venueLabel ?? (venueName.trim() || undefined),
+    clientLogoKey: venuePack?.clientLogoKey
+  };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -163,17 +171,20 @@ export function PackSummary({ slots }: { slots: VenueSignageSlot[] }) {
 }
 
 /**
- * Edit a venue's sign pack: the venue lines, the signs in print order, colours and the default client
- * logo. (The venue logo is the venue's own, set with its details.)
+ * Edit a sign pack (a venue's or a room's): the venue and room lines, the signs in print order, colours
+ * and the default client logo. (The venue logo is the venue's own, set with its details.)
  */
 export function SignPackEditor({
   pack,
   onChange,
+  roomName,
   clientLogos,
   logosConfigured,
   busy
 }: {
   pack: VenueSignagePack;
+  /** Set for a room's pack: the room line prints this when left blank. */
+  roomName?: string;
   onChange: (fn: (pack: VenueSignagePack) => VenueSignagePack) => void;
   clientLogos: LogoPickerItem[];
   logosConfigured: boolean;
@@ -209,12 +220,15 @@ export function SignPackEditor({
             placeholder="e.g. The Grand Hotel"
           />
         </Field>
-        <Field label={<>Sub-venue line <span className="optional">(optional)</span></>} hint="Regular weight, under the venue line.">
+        <Field
+          label={roomName != null ? "Room line" : <>Room line <span className="optional">(optional)</span></>}
+          hint={roomName != null ? "Under the venue line. Leave blank to print the room's name." : "Regular weight, under the venue line."}
+        >
           <input
             value={pack.subVenueLabel ?? ""}
             maxLength={limits.MAX_SIGNAGE_VENUE_LABEL_CHARS}
             onChange={(e) => onChange((p) => ({ ...p, subVenueLabel: optional(e.target.value) }))}
-            placeholder="e.g. Oak Room"
+            placeholder={roomName != null ? roomName || "The room's name" : "e.g. Oak Room"}
           />
         </Field>
       </div>

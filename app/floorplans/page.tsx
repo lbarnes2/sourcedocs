@@ -74,6 +74,7 @@ import {
   applyRoomUpdate,
   fixturesInside,
   objectsFromTemplate,
+  findRoomSource,
   pendingRoomUpdates,
   templateContentFromPlan,
   type RoomUpdate
@@ -702,15 +703,15 @@ export default function FloorplansPage() {
 
   function roomSourceText(room: FloorplanRoomObject): string | null {
     if (!room.source) return null;
-    const venue = venues.find((v) => v.id === room.source?.venueId);
-    const template = venue?.rooms.find((r) => r.id === room.source?.templateId);
-    if (!venue || !template) return "a room template that has since been deleted";
-    return `${venue.name} › ${template.name}, version ${room.source.version}`;
+    const found = findRoomSource(venues, room.source);
+    if (!found) return "a room template that has since been deleted";
+    return `${found.venue.name} › ${found.template.name}, version ${room.source.version}`;
   }
 
   function openSaveTemplate(room: FloorplanRoomObject) {
-    const venue = venues.find((v) => v.id === room.source?.venueId);
-    const template = venue?.rooms.find((r) => r.id === room.source?.templateId);
+    const found = findRoomSource(venues, room.source);
+    const venue = found?.venue;
+    const template = found?.template;
     setSaveTemplate({
       roomId: room.id,
       venueId: venue?.id ?? venues[0]?.id ?? "new",
@@ -742,7 +743,7 @@ export default function FloorplansPage() {
         if (!res.ok) throw new Error(await readResponseError(res, "Could not add the venue."));
         venue = floorplanVenueOf(((await res.json()) as { venue: Venue }).venue);
       }
-      const existing = form.replace && room.source?.venueId === venue.id ? venue.rooms.find((r) => r.id === room.source?.templateId) : undefined;
+      const existing = form.replace ? venue.rooms.find((r) => r.id === room.source?.templateId) : undefined;
       const fixtures = form.withFixtures ? fixturesInside(room, draftRef.current.objects) : [];
       const upm = unitsPerMetre ?? DEFAULT_UNITS_PER_METRE;
       const template: FloorplanRoomTemplate = {
@@ -2482,8 +2483,9 @@ export default function FloorplansPage() {
 
       {saveTemplate ? (() => {
         const room = objects.find((o): o is FloorplanRoomObject => o.id === saveTemplate.roomId && o.type === "room");
-        const fromVenue = room?.source ? venues.find((v) => v.id === room.source?.venueId) : undefined;
-        const fromTemplate = fromVenue?.rooms.find((r) => r.id === room?.source?.templateId);
+        const fromSource = findRoomSource(venues, room?.source);
+        const fromVenue = fromSource?.venue;
+        const fromTemplate = fromSource?.template;
         const canReplace = Boolean(fromTemplate) && saveTemplate.venueId === fromVenue?.id;
         const fixtureCount = room ? fixturesInside(room, objects).length : 0;
         const isNewVenue = !venues.some((v) => v.id === saveTemplate.venueId);

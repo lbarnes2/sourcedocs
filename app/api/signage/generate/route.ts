@@ -59,6 +59,8 @@ const adhocSchema = z.object({
 const packSchema = z.object({
   mode: z.literal("pack"),
   venueProfileId: profileIdSchema,
+  /** Print this room's pack rather than the venue's own. */
+  roomId: z.string().min(1).max(100).optional(),
   eventName: z.string().min(1).max(limits.MAX_EVENT_NAME_CHARS),
   themeOverride: signageThemeSchema.partial().optional(),
   venueLogoKey: signageLogoKeyField,
@@ -143,9 +145,9 @@ export async function POST(request: Request) {
       clientBytes = await resolveClientLogo(body.clientLogoKey, body.clientLogoDataUrl, undefined);
     } else {
       const venue = await getVenue(body.venueProfileId);
-      const profile = venue ? signageProfileOf(venue) : null;
+      const profile = venue ? signageProfileOf(venue, body.roomId) : null;
       if (!profile) {
-        return NextResponse.json({ error: "That venue has no sign pack." }, { status: 404 });
+        return NextResponse.json({ error: body.roomId ? "That room has no sign pack." : "That venue has no sign pack." }, { status: 404 });
       }
       const theme = {
         primaryColor: body.themeOverride?.primaryColor ?? profile.theme.primaryColor,

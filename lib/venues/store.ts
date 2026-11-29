@@ -36,12 +36,14 @@ function normalizeRoom(raw: unknown): VenueRoom | null {
   const o = raw as Record<string, unknown>;
   if (typeof o.id !== "string" || !o.id) return null;
   const floorplan = o.floorplan && typeof o.floorplan === "object" ? (o.floorplan as VenueRoom["floorplan"]) : undefined;
+  const signage = normalizeSignagePack(o.signage);
   return {
     id: o.id,
     name: text(o.name) ?? "Untitled room",
     notes: text(o.notes),
     fields: normalizeFields(o.fields),
-    ...(floorplan ? { floorplan } : {})
+    ...(floorplan ? { floorplan } : {}),
+    ...(signage ? { signage } : {})
   };
 }
 
@@ -58,7 +60,6 @@ export function normalizeVenue(raw: unknown): Venue | null {
     address: text(o.address),
     phone: text(o.phone),
     email: text(o.email),
-    website: text(o.website),
     notes: text(o.notes),
     fields: normalizeFields(o.fields),
     updatedAt: typeof o.updatedAt === "string" ? o.updatedAt : new Date(0).toISOString(),

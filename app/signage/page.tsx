@@ -153,7 +153,7 @@ function SecondEventBlock({
               onChange={(e) => onChange({ venue: e.target.value })}
             />
           </Field>
-          <Field label="Sub-venue line">
+          <Field label="Room line">
             <input
               value={value.subVenue}
               maxLength={limits.MAX_SIGNAGE_VENUE_LABEL_CHARS}
@@ -333,7 +333,8 @@ export default function SignagePage() {
       const clientLogoKey = signageLogoKeyForApi(packClientKey);
       const body = {
         mode: "pack" as const,
-        venueProfileId: selectedId,
+        venueProfileId: savedProfile?.venueId ?? selectedId,
+        ...(savedProfile?.roomId ? { roomId: savedProfile.roomId } : {}),
         eventName: packEventName.trim(),
         themeOverride,
         ...(venueLogoKey !== undefined ? { venueLogoKey } : {}),
@@ -455,6 +456,17 @@ export default function SignagePage() {
     }
   }
 
+  /** Packs grouped by venue: the venue's own pack first, then its rooms'. */
+  const profileGroups = useMemo(() => {
+    const groups = new Map<string, { venueName: string; packs: VenueSignageProfile[] }>();
+    for (const p of profiles) {
+      const g = groups.get(p.venueId) ?? { venueName: p.venueName, packs: [] };
+      g.packs.push(p);
+      groups.set(p.venueId, g);
+    }
+    return [...groups.values()];
+  }, [profiles]);
+
   const profileSelect = (
     <select
       value={selectedId ?? ""}
@@ -463,11 +475,15 @@ export default function SignagePage() {
         if (id) selectProfile(id);
       }}
     >
-      <option value="">— Select a venue —</option>
-      {profiles.map((p) => (
-        <option key={p.id} value={p.id}>
-          {p.name}
-        </option>
+      <option value="">— Select a venue or room —</option>
+      {profileGroups.map((g) => (
+        <optgroup key={g.venueName + g.packs[0].venueId} label={g.venueName}>
+          {g.packs.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.roomName ?? `${p.venueName} (whole venue)`}
+            </option>
+          ))}
+        </optgroup>
       ))}
     </select>
   );
@@ -481,7 +497,7 @@ export default function SignagePage() {
         </span>
         <div>
           <strong>No sign packs yet</strong>
-          <div>A venue&apos;s sign pack lists the signs it needs. Set one up once in Venues, then print it for any event.</div>
+          <div>A sign pack lists the signs a venue or one of its rooms needs. Set one up once in Venues, then print it for any event.</div>
         </div>
         <Link href="/venues" className="btn btn-primary">
           Go to Venues
@@ -491,15 +507,22 @@ export default function SignagePage() {
   ) : (
     <Section
       title="Print a sign pack"
-      description="Every sign in the venue's sign pack, branded for this event. You get one PDF per paper size, ready for tray selection."
+      description="Every sign in the venue's or room's sign pack, branded for this event. You get one PDF per paper size, ready for tray selection."
     >
       <div className="stack">
         <div className="form-grid">
-          <Field label="Venue" as="div" className="span-all field--half">
+          <Field label="Sign pack" as="div" className="span-all field--half">
             <div className="row" style={{ flexWrap: "nowrap" }}>
               {profileSelect}
               {selectedId ? (
-                <Link className="btn btn-ghost" href={`/venues/${encodeURIComponent(selectedId)}#sign-pack`}>
+                <Link
+                  className="btn btn-ghost"
+                  href={
+                    savedProfile?.roomId
+                      ? `/venues/${encodeURIComponent(savedProfile.venueId)}#room-${encodeURIComponent(savedProfile.roomId)}`
+                      : `/venues/${encodeURIComponent(savedProfile?.venueId ?? selectedId)}#sign-pack`
+                  }
+                >
                   Edit pack
                 </Link>
               ) : null}
@@ -520,7 +543,7 @@ export default function SignagePage() {
 
         {savedProfile ? <PackSummary slots={savedProfile.slots} /> : null}
 
-        <Disclosure label="Customise venue lines, colours and logos for this event">
+        <Disclosure label="Customise venue and room lines, colours and logos for this event">
           <div className="stack">
             <div className="form-grid">
               <Field label="Venue line">
@@ -531,7 +554,7 @@ export default function SignagePage() {
                   placeholder={savedProfile?.defaultVenueLabel ? `Pack: ${savedProfile.defaultVenueLabel}` : "Pack default (none)"}
                 />
               </Field>
-              <Field label="Sub-venue line">
+              <Field label="Room line">
                 <input
                   value={packSubVenueOverride}
                   maxLength={limits.MAX_SIGNAGE_VENUE_LABEL_CHARS}
@@ -616,7 +639,7 @@ export default function SignagePage() {
                 placeholder="e.g. The Grand Hotel"
               />
             </Field>
-            <Field label={<>Sub-venue line <span className="optional">(optional)</span></>}>
+            <Field label={<>Room line <span className="optional">(optional)</span></>}>
               <input
                 value={adhocSubVenueLine}
                 maxLength={limits.MAX_SIGNAGE_VENUE_LABEL_CHARS}
@@ -673,7 +696,7 @@ export default function SignagePage() {
               onRemove={removeAdhocSecondEvent}
               disabled={busy}
               namePlaceholder="e.g. Evening reception"
-              fallbackHint="Blank lines repeat the first event's venue, sub-venue and date. Sign messages aren't printed on two-event signs."
+              fallbackHint="Blank lines repeat the first event's venue, room and date. Sign messages aren't printed on two-event signs."
             />
           ) : (
             <AddSecondEventButton onClick={() => setAdhocSecondaryArrow("right")} disabled={busy} />

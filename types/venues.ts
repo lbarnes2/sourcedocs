@@ -39,15 +39,17 @@ export interface VenueRoomFloorplan {
 export interface VenueRoom extends VenueRoomDetails {
   /** Floorplans tool: the room's template. Absent until a floor plan is drawn. */
   floorplan?: VenueRoomFloorplan;
+  /** Signage tool: signs that direct people to this room. Its room line defaults to the room's name. */
+  signage?: VenueSignagePack;
 }
 
-/** A venue's sign pack (Signage tool): the signs to print for every event there. */
+/** A sign pack (Signage tool): the signs to print for every event at a venue, or in one of its rooms. */
 export interface VenueSignagePack {
   slots: VenueSignageSlot[];
   theme: SignageThemeColors;
   /** Shown below the event name on signs. */
   venueLabel?: string;
-  /** Optional line under the venue line. */
+  /** Line under the venue line: the room. A room's pack prints the room's name when this is blank. */
   subVenueLabel?: string;
   /** Client logo library key printed by default. */
   clientLogoKey?: string;
@@ -62,7 +64,6 @@ export interface VenueDetails {
   address?: string;
   phone?: string;
   email?: string;
-  website?: string;
   notes?: string;
   fields: VenueField[];
 }

@@ -79,18 +79,39 @@ export function packFromLegacyProfile(raw: Record<string, unknown>): { pack: Ven
   return { pack, logoKey: text(raw.defaultVenueLogoKey) };
 }
 
-/** What the sign generator prints from: a venue that has a sign pack. */
-export function signageProfileOf(venue: Venue): VenueSignageProfile | null {
-  if (!venue.signage) return null;
-  const p = venue.signage;
-  return {
-    id: venue.id,
-    name: venue.name,
+/**
+ * What the sign generator prints from: the venue's own pack (if it has one), then each room's pack in
+ * room order. A room's pack prints the room's name on its room line unless the pack sets its own.
+ */
+export function signageProfilesOf(venue: Venue): VenueSignageProfile[] {
+  const out: VenueSignageProfile[] = [];
+  const base = (p: VenueSignagePack) => ({
+    venueId: venue.id,
+    venueName: venue.name,
     slots: p.slots,
     theme: p.theme,
     defaultVenueLabel: p.venueLabel,
-    defaultSubVenueLabel: p.subVenueLabel,
     defaultVenueLogoKey: venue.logoKey ?? undefined,
     defaultClientLogoKey: p.clientLogoKey
-  };
+  });
+  if (venue.signage) {
+    out.push({ ...base(venue.signage), id: venue.id, name: venue.name, defaultSubVenueLabel: venue.signage.subVenueLabel });
+  }
+  for (const room of venue.rooms) {
+    if (!room.signage) continue;
+    out.push({
+      ...base(room.signage),
+      id: `${venue.id}/${room.id}`,
+      name: `${venue.name} › ${room.name}`,
+      roomId: room.id,
+      roomName: room.name,
+      defaultSubVenueLabel: room.signage.subVenueLabel ?? room.name
+    });
+  }
+  return out;
+}
+
+/** One pack: the venue's own when `roomId` is absent, otherwise that room's. */
+export function signageProfileOf(venue: Venue, roomId?: string): VenueSignageProfile | null {
+  return signageProfilesOf(venue).find((p) => (roomId ? p.roomId === roomId : !p.roomId)) ?? null;
 }
