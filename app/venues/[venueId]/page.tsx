@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, ChevronDown, ChevronsDownUp, ChevronsUpDown, Combine, Copy, GripVertical, LayoutGrid, ListPlus, NotebookText, Plus, Printer, Save, Signpost, Trash2 } from "lucide-react";
 import { type DragEvent, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { LogoPicker, type LogoPickerItem } from "@/app/components/LogoPicker";
-import { Callout, Field, Modal, Section, Toasts } from "@/app/components/ui";
+import { Callout, Field, Modal, Section, Segmented, Toasts } from "@/app/components/ui";
 import { RoomThumb, templateSizeText } from "@/app/floorplans/RoomThumb";
 import { SignPackEditor, newSignagePack } from "@/app/signage/SignPackEditor";
 import { templateOf } from "@/lib/floorplans/venueRooms";
@@ -19,7 +19,7 @@ import {
   fieldLabelSuggestions,
   saveVenueDetails
 } from "@/lib/venues/client";
-import type { Venue, VenueDetailsUpdate, VenueField, VenueRoomDetails, VenueSignagePack } from "@/types";
+import type { Venue, VenueDetailsUpdate, VenueField, VenueRoom, VenueRoomDetails, VenueSignagePack } from "@/types";
 import { VenueFieldsEditor } from "../VenueFieldsEditor";
 
 type RoomDraft = VenueRoomDetails & { copyOf?: string };
@@ -45,8 +45,12 @@ const json = (value: unknown) => JSON.stringify(value ?? null);
 const VENUE_SLOT = "venue";
 const PACK_DRAG_TYPE = "application/x-venue-sign-pack";
 
-/** Picking another venue to merge into this one, and where its own sign pack should go. */
-type MergeForm = { sourceId: string; packTo: string };
+/**
+ * Picking another venue to merge into this one. As a venue, its rooms join this one and `packTo` says
+ * where its own sign pack goes; as a room, it becomes a new room or folds into `room` (a room id).
+ */
+type MergeForm = { sourceId: string; packTo: string; as: "venue" | "room"; room: string; keepRoomPack: boolean };
+const NEW_ROOM = "new";
 
 /** One venue: its details and custom fields, its rooms, and each tool's section (sign pack, floor plans). */
 export default function VenueDetailPage() {
@@ -418,18 +422,29 @@ export default function VenueDetailPage() {
     return packHomes(source)[0]?.value ?? "discard";
   }
 
+  /** A fresh form for merging `source` in. A venue named like one of this venue's rooms suggests merging it as that room. */
+  function mergeFormFor(source: Venue): MergeForm {
+    const same = venue!.rooms.find((r) => r.name.trim().toLowerCase() === source.name.trim().toLowerCase());
+    return { sourceId: source.id, packTo: defaultPackTo(source), as: same ? "room" : "venue", room: same?.id ?? NEW_ROOM, keepRoomPack: false };
+  }
+
   function openMerge() {
     const first = others[0];
-    if (!first) return;
-    setMerge({ sourceId: first.id, packTo: defaultPackTo(first) });
+    if (first) setMerge(mergeFormFor(first));
   }
+
+  const mergeRoom = merge?.as === "room" && merge.room !== NEW_ROOM ? venue?.rooms.find((r) => r.id === merge.room) ?? null : null;
 
   async function submitMerge() {
     if (!merge || !mergeSource || !venue) return;
     const packTo = merge.packTo === VENUE_SLOT || merge.packTo === "discard" ? merge.packTo : { roomId: merge.packTo };
+    const asRoom = merge.as === "room";
+    const roomName = mergeRoom?.name ?? mergeSource.name;
     if (
       !window.confirm(
-        `Merge ${mergeSource.name} into ${venue.name}? Its rooms, floor plans and sign packs move here, and ${mergeSource.name} is deleted. This can't be undone.`
+        asRoom
+          ? `Merge ${mergeSource.name} into ${venue.name} as the room “${roomName}”? ${mergeSource.name} is deleted. This can't be undone.`
+          : `Merge ${mergeSource.name} into ${venue.name}? Its rooms, floor plans and sign packs move here, and ${mergeSource.name} is deleted. This can't be undone.`
       )
     ) {
       return;
@@ -440,12 +455,29 @@ export default function VenueDetailPage() {
       const res = await fetch(`/api/venues/${encodeURIComponent(venue.id)}/merge`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sourceId: mergeSource.id, sourcePackTo: packTo })
+        body: JSON.stringify(
+          asRoom
+            ? {
+                sourceId: mergeSource.id,
+                as: "room",
+                room: mergeRoom ? { roomId: mergeRoom.id } : NEW_ROOM,
+                keepRoomPack: merge.keepRoomPack
+              }
+            : { sourceId: mergeSource.id, sourcePackTo: packTo }
+        )
       });
       if (!res.ok) throw new Error(await readResponseError(res, "Could not merge the venues."));
-      adopt(((await res.json()) as { venue: Venue }).venue);
+      const merged = ((await res.json()) as { venue: Venue }).venue;
+      adopt(merged);
       setOthers((list) => list.filter((v) => v.id !== mergeSource.id));
-      setNotice(`Merged ${mergeSource.name} into ${venue.name}.`);
+      if (asRoom) {
+        const landed = mergeRoom ?? merged.rooms.find((r) => !venue.rooms.some((t) => t.id === r.id));
+        if (landed) {
+          setOpenRooms((set) => new Set(set).add(landed.id));
+          setScrollTo(`room-${landed.id}`);
+        }
+      }
+      setNotice(asRoom ? `Merged ${mergeSource.name} into ${venue.name} as the room “${roomName}”.` : `Merged ${mergeSource.name} into ${venue.name}.`);
       setMerge(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not merge the venues.");
@@ -744,7 +776,7 @@ export default function VenueDetailPage() {
                 value={merge.sourceId}
                 onChange={(e) => {
                   const next = others.find((v) => v.id === e.target.value);
-                  if (next) setMerge({ sourceId: next.id, packTo: defaultPackTo(next) });
+                  if (next) setMerge(mergeFormFor(next));
                 }}
               >
                 {others.map((v) => (
@@ -755,6 +787,49 @@ export default function VenueDetailPage() {
               </select>
             </Field>
             {mergeSource ? (
+              <Field label={`Merge ${mergeSource.name} in as`}>
+                <Segmented
+                  value={merge.as}
+                  onChange={(as) => setMerge({ ...merge, as })}
+                  aria-label="Merge as"
+                  options={[
+                    { value: "venue", label: "Part of this venue", title: `Its rooms join ${venue.name}` },
+                    { value: "room", label: `A room of ${venue.name}`, title: `${mergeSource.name} becomes one of ${venue.name}'s rooms` }
+                  ]}
+                />
+              </Field>
+            ) : null}
+            {mergeSource && merge.as === "room" ? (
+              <>
+                <Field label="Room">
+                  <select value={merge.room} onChange={(e) => setMerge({ ...merge, room: e.target.value, keepRoomPack: false })}>
+                    <option value={NEW_ROOM}>New room: {mergeSource.name}</option>
+                    {venue.rooms.length ? (
+                      <optgroup label={`Merge into one of ${venue.name}'s rooms`}>
+                        {venue.rooms.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
+                  </select>
+                </Field>
+                {mergeSource.signage && mergeRoom?.signage ? (
+                  <Field label="Sign pack" hint={`${mergeRoom.name} already has a sign pack; the other one isn't kept.`}>
+                    <select
+                      value={merge.keepRoomPack ? "keep" : "source"}
+                      onChange={(e) => setMerge({ ...merge, keepRoomPack: e.target.value === "keep" })}
+                    >
+                      <option value="source">Use {mergeSource.name}&apos;s sign pack</option>
+                      <option value="keep">Keep {mergeRoom.name}&apos;s own sign pack</option>
+                    </select>
+                  </Field>
+                ) : null}
+                <RoomMergeSummary source={mergeSource} target={venue} room={mergeRoom} />
+              </>
+            ) : null}
+            {mergeSource && merge.as === "venue" ? (
               <>
                 <MergeSummary source={mergeSource} target={venue} />
                 {mergeSource.signage ? (
@@ -907,6 +982,44 @@ function SignPackPanel({
   );
 }
 
+/** What merging a venue in as a room will do, in a sentence or two. */
+function RoomMergeSummary({ source, target, room }: { source: Venue; target: Venue; room: VenueRoom | null }) {
+  const into = room ? `${target.name}'s room “${room.name}”` : `a new room “${source.name}” in ${target.name}`;
+  const only = source.rooms.length === 1 ? source.rooms[0] : null;
+  // Mirrors mergeVenueAsRoom: the single room folds in unless both would bring a floor plan or a sign pack.
+  const planClash = Boolean(only?.floorplan && room?.floorplan);
+  const packClash = Boolean(only?.signage && (source.signage || room?.signage));
+  const folds = only && !planClash && !packClash;
+  const what = ["notes", "extra details"];
+  const contact = [source.address && "address", source.phone && "phone", source.email && "email"].filter(Boolean) as string[];
+  return (
+    <div className="stack stack--sm">
+      <p style={{ margin: 0 }}>
+        {source.name}&apos;s {[...what, ...contact, ...(source.signage ? ["sign pack"] : [])].join(", ").replace(/, ([^,]*)$/, " and $1")} go
+        into {into}, then {source.name} is deleted.
+        {source.signage ? ` The pack's signs print ${target.name} as the venue and the room's name as the room line.` : ""}
+      </p>
+      {folds ? (
+        <p className="field-hint" style={{ margin: 0 }}>
+          Its room “{only!.name}”{only!.floorplan ? " and its floor plan" : ""} {only!.floorplan || only!.signage ? "are" : "is"} folded into the
+          same room.
+        </p>
+      ) : source.rooms.length ? (
+        <p className="field-hint" style={{ margin: 0 }}>
+          {source.rooms.length === 1 ? "Its room joins" : `Its ${source.rooms.length} rooms join`} {target.name} as{" "}
+          {source.rooms.length === 1 ? "a room" : "rooms"} of their own, named “{source.name} – …”
+          {only ? ` (both would bring a ${planClash ? "floor plan" : "sign pack"})` : ""}.
+        </p>
+      ) : null}
+      {source.logoKey && source.logoKey !== target.logoKey ? (
+        <p className="field-hint" style={{ margin: 0 }}>
+          {source.name}&apos;s logo isn&apos;t kept: rooms use {target.name}&apos;s.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /** What merging will bring across, in a sentence or two. */
 function MergeSummary({ source, target }: { source: Venue; target: Venue }) {
   const plans = source.rooms.filter((r) => r.floorplan).length;
@@ -917,7 +1030,7 @@ function MergeSummary({ source, target }: { source: Venue; target: Venue }) {
   return (
     <div className="stack stack--sm">
       <p style={{ margin: 0 }}>
-        Moves {parts.join(", ").replace(/, ([^,]*)$/, " and $1")} into {target.name}, then deletes {source.name}. Details{" "}
+        {source.rooms.length ? `Moves ${parts.join(", ").replace(/, ([^,]*)$/, " and $1")} into ${target.name}` : `Merges ${source.name} into ${target.name}`}, then deletes {source.name}. Details{" "}
         {target.name} doesn&apos;t have yet (address, phone, email, logo) are filled in from {source.name}; notes and extra details
         are added to its own. Plans made from {source.name}&apos;s rooms still offer their updates.
       </p>
