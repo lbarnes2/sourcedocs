@@ -442,8 +442,18 @@ export default function BarProductBankPage() {
                   <span className="badge">{allInCategory.length}</span>
                   <div className="bar-portions" role="group" aria-label={`${category.title} portions`}>
                     <span className="text-muted text-sm">Portions:</span>
-                    {category.portions.map((portion) => (
+                    {category.portions.map((portion, pi) => (
                       <span key={portion.id} className="bar-portion">
+                        {pi > 0 ? (
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn--sm"
+                            aria-label={`Move ${portion.label || "portion"} left`}
+                            onClick={() => updateCategory(category.id, { portions: move(category.portions, pi, -1) })}
+                          >
+                            <ChevronLeft size={12} />
+                          </button>
+                        ) : null}
                         <input
                           value={portion.label}
                           maxLength={MAX_BAR_PORTION_LABEL_CHARS}
@@ -455,6 +465,16 @@ export default function BarProductBankPage() {
                             })
                           }
                         />
+                        {pi < category.portions.length - 1 ? (
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn--sm"
+                            aria-label={`Move ${portion.label || "portion"} right`}
+                            onClick={() => updateCategory(category.id, { portions: move(category.portions, pi, 1) })}
+                          >
+                            <ChevronRight size={12} />
+                          </button>
+                        ) : null}
                         {category.portions.length > 1 ? (
                           <button type="button" className="icon-btn icon-btn--sm" aria-label={`Remove ${portion.label}`} onClick={() => removePortion(category, portion.id)}>
                             <X size={12} />
