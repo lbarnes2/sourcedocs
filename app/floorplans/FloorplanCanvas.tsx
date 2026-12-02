@@ -138,6 +138,18 @@ interface Props {
   onEditSeats?: (id: string) => void;
   /** Set chair positions in a block; `stroke` is the same for every call in one press-and-drag. */
   onSeatPaint?: (id: string, key: string, state: SeatState, stroke: number) => void;
+  /**
+   * Rooms move as whole pieces: no corner or door handles, the floor inside takes the pointer, and
+   * clicking a room's fixture picks the room (the venue map).
+   */
+  rigidRooms?: boolean;
+  /**
+   * Snapping for a drag in place of the grid and alignment guides (Shift still turns it off). Gets the
+   * objects as they were when the drag began, the pointer's move and the snap distance in plan units.
+   */
+  snapMove?: (moving: FloorplanCanvasObject[], dx: number, dy: number, threshold: number) => { dx: number; dy: number; guides: Array<{ a: Point; b: Point }> };
+  /** Drawn under the objects, in plan units (e.g. the floor below on the venue map). */
+  underlay?: ReactNode;
 }
 
 /** The lucide "accessible" wheelchair symbol, drawn in a 24-unit box. */
@@ -240,6 +252,7 @@ export function FloorplanCanvas(props: Props) {
   const interaction = useRef<Interaction | null>(null);
   const pointers = useRef(new Map<number, Point>());
   const [guides, setGuides] = useState<Guide[]>([]);
+  const [snapGuides, setSnapGuides] = useState<Array<{ a: Point; b: Point }>>([]);
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   /** Press-and-drag over chairs while editing seats: every chair passed over gets `state`. */
   const paint = useRef<{ id: string; state: SeatState; stroke: number } | null>(null);
@@ -582,6 +595,14 @@ export function FloorplanCanvas(props: Props) {
         const pt = toCanvas(event.clientX, event.clientY);
         let dx = pt.x - act.startPoint.x;
         let dy = pt.y - act.startPoint.y;
+        if (p.snapMove) {
+          const snapped = free ? { dx, dy, guides: [] } : p.snapMove(Array.from(act.start.values()), dx, dy, (GUIDE_THRESHOLD_PX * 1.5) / p.view.zoom);
+          setSnapGuides(snapped.guides);
+          const moved = new Map<string, FloorplanCanvasObject>();
+          act.start.forEach((obj, id) => moved.set(id, { ...obj, x: obj.x + snapped.dx, y: obj.y + snapped.dy } as FloorplanCanvasObject));
+          replaceObjects(moved);
+          return;
+        }
         const primary = act.start.get(act.primaryId);
         if (primary && p.snapToGrid && !free) {
           dx = snapTo(primary.x + dx, p.gridSize) - primary.x;
@@ -709,6 +730,7 @@ export function FloorplanCanvas(props: Props) {
       }
       interaction.current = null;
       setGuides([]);
+      setSnapGuides([]);
       setMarquee(null);
     }
 
@@ -732,6 +754,7 @@ export function FloorplanCanvas(props: Props) {
       if (act.kind === "measure") setTape(null);
       interaction.current = null;
       setGuides([]);
+      setSnapGuides([]);
       setMarquee(null);
     }
 
@@ -842,10 +865,13 @@ export function FloorplanCanvas(props: Props) {
     };
   }
 
-  function onObjectPointerDown(event: ReactPointerEvent<HTMLButtonElement>, id: string) {
+  function onObjectPointerDown(event: ReactPointerEvent<HTMLButtonElement>, hitId: string) {
     const p = latest.current;
     if (interaction.current) return;
     event.stopPropagation();
+    // On the venue map a fixture is part of its room: pressing it picks up the room.
+    const owner = p.rigidRooms ? p.objects.find((o) => o.id === hitId)?.roomId : undefined;
+    const id = owner ?? hitId;
     // While its seats are being edited, a block stays put; chairs handle their own clicks.
     if (p.seatEdit?.id === id) return;
     if (p.roomDraw && event.button === 0 && !p.panActive) {
@@ -877,6 +903,10 @@ export function FloorplanCanvas(props: Props) {
     p.objects.forEach((o) => {
       // A locked room, and its fixtures, stay put, even when dragged along with other things.
       if (ids.includes(o.id) && !isLockedObject(o, p.objects)) start.set(o.id, o);
+    });
+    // A room's pillars, bars and other fixtures go where it goes.
+    p.objects.forEach((o) => {
+      if (o.roomId && start.get(o.roomId)?.type === "room" && !start.has(o.id)) start.set(o.id, o);
     });
     if (!start.size) return;
     interaction.current = {
@@ -992,7 +1022,7 @@ export function FloorplanCanvas(props: Props) {
         <button
           key={obj.id}
           {...common}
-          className={`${common.className} fp-obj--outline fp-obj--room${obj.locked ? " fp-obj--locked" : ""}`}
+          className={`${common.className} fp-obj--outline fp-obj--room${obj.locked ? " fp-obj--locked" : ""}${props.rigidRooms ? " fp-obj--room-solid" : ""}`}
           aria-label={name ? `Room: ${name}` : "Room"}
           style={wrapper}
         >
@@ -1348,7 +1378,7 @@ export function FloorplanCanvas(props: Props) {
     const lengths = wallLengths(world);
     const labelOffsets = wallLabelOffsets(room, 24 * inv);
     const hs = handleSize;
-    const editable = !room.locked;
+    const editable = !room.locked && !props.rigidRooms;
     return (
       <>
         <svg className="fp-room-overlay" width={1} height={1} aria-hidden="true">
@@ -1386,7 +1416,7 @@ export function FloorplanCanvas(props: Props) {
             </div>
           );
         })}
-        {roomOpenings(room).map((g) => {
+        {(props.rigidRooms ? [] : roomOpenings(room)).map((g) => {
           const selected = props.openingId === g.opening.id;
           const along = (Math.atan2(g.wall.uy, g.wall.ux) * 180) / Math.PI;
           return (
@@ -1592,6 +1622,7 @@ export function FloorplanCanvas(props: Props) {
             </span>
           </div>
         ) : null}
+        {props.underlay}
         {objects.map(drawObject)}
         {props.highlight ? (
           <svg className="fp-highlight" width={1} height={1} aria-hidden="true">
@@ -1633,6 +1664,13 @@ export function FloorplanCanvas(props: Props) {
           >
             {sizeChip.text}
           </div>
+        ) : null}
+        {snapGuides.length ? (
+          <svg className="fp-snap-guides" width={1} height={1} aria-hidden="true">
+            {snapGuides.map((g, i) => (
+              <line key={i} x1={g.a.x} y1={g.a.y} x2={g.b.x} y2={g.b.y} strokeWidth={2 * inv} strokeDasharray={`${4 * inv} ${3 * inv}`} />
+            ))}
+          </svg>
         ) : null}
         {guides.map((g, i) => (
           <div

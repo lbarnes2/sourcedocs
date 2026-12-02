@@ -270,3 +270,20 @@ export const floorplanRoomTemplateSchema = z.object({
   fixtures: z.array(floorplanCanvasObjectSchema).max(500)
 });
 
+
+const mapIdSchema = z.string().trim().min(1).max(100);
+
+/** Saving a venue's map: its floors and wall thickness, and where each room sits (null takes it off the map). */
+export const venueMapSchema = z.object({
+  wallThicknessM: z.number().min(0).max(2),
+  floors: z
+    .array(z.object({ id: mapIdSchema, name: z.string().trim().min(1, "Give every floor a name.").max(100) }))
+    .min(1, "A venue map needs at least one floor.")
+    .max(50),
+  positions: z.record(
+    mapIdSchema,
+    z.object({ floorId: mapIdSchema, x: z.number().finite().min(-100_000).max(100_000), y: z.number().finite().min(-100_000).max(100_000) }).nullable()
+  )
+});
+
+export type VenueMapPayload = z.infer<typeof venueMapSchema>;

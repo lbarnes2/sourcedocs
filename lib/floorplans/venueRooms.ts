@@ -3,6 +3,7 @@
  * the venue → room template view the plan editor works with, and saves a template back into its room.
  */
 import { sameTemplateContent } from "@/lib/floorplans/roomTemplates";
+import type { VenueMapPayload } from "@/lib/validation/floorplanSchemas";
 import type { FloorplanRoomTemplate, FloorplanVenue, Venue, VenueRoom } from "@/types";
 
 /** A room's floor plan template, or null while the room has no floor plan. */
@@ -33,11 +34,13 @@ export function withRoomTemplate(venue: Venue, template: FloorplanRoomTemplate):
   const stored = venue.rooms.find((r) => r.id === template.id);
   const before = stored?.floorplan;
   const content = { room: template.room, fixtures: template.fixtures };
+  // The room keeps its place on the venue map: that's the map's to change, not the template's.
+  const kept = before?.mapPosition ? { mapPosition: before.mapPosition } : {};
   const floorplan = !before
     ? { version: 1, updatedAt: now, ...content }
     : sameTemplateContent(before, content)
-      ? { version: before.version, updatedAt: before.updatedAt, ...content }
-      : { version: before.version + 1, updatedAt: now, ...content };
+      ? { version: before.version, updatedAt: before.updatedAt, ...content, ...kept }
+      : { version: before.version + 1, updatedAt: now, ...content, ...kept };
   const room: VenueRoom = {
     ...(stored ?? { id: template.id, fields: [] }),
     name: template.name,
@@ -47,5 +50,26 @@ export function withRoomTemplate(venue: Venue, template: FloorplanRoomTemplate):
   return {
     ...venue,
     rooms: stored ? venue.rooms.map((r) => (r.id === room.id ? room : r)) : [...venue.rooms, room]
+  };
+}
+
+/**
+ * Save the venue map: its floors and wall thickness, and where rooms sit. A room listed with null comes
+ * off the map; a room not listed keeps its place. A place on a floor that's no longer there is dropped.
+ */
+export function withVenueMap(venue: Venue, map: VenueMapPayload): Venue {
+  if (new Set(map.floors.map((f) => f.id)).size !== map.floors.length) throw new Error("Two floors share an id.");
+  const known = new Set(map.floors.map((f) => f.id));
+  return {
+    ...venue,
+    floorplan: { wallThicknessM: map.wallThicknessM, floors: map.floors },
+    rooms: venue.rooms.map((room) => {
+      if (!room.floorplan) return room;
+      const listed = Object.prototype.hasOwnProperty.call(map.positions, room.id) ? map.positions[room.id] : undefined;
+      let position = listed === undefined ? room.floorplan.mapPosition : (listed ?? undefined);
+      if (position && !known.has(position.floorId)) position = undefined;
+      const { mapPosition: _previous, ...rest } = room.floorplan;
+      return { ...room, floorplan: position ? { ...rest, mapPosition: position } : rest };
+    })
   };
 }

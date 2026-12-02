@@ -42,8 +42,12 @@ export async function PATCH(request: Request, context: Ctx) {
       logoKey: details.logoKey ?? null,
       rooms: [
         ...rooms.map(({ copyOf, ...room }): VenueRoom => {
-          const base = stored.rooms.find((r) => r.id === room.id) ?? (copyOf ? stored.rooms.find((r) => r.id === copyOf) : undefined);
-          return { ...base, ...room };
+          const own = stored.rooms.find((r) => r.id === room.id);
+          if (own) return { ...own, ...room };
+          const copy = copyOf ? stored.rooms.find((r) => r.id === copyOf) : undefined;
+          // A copy starts off the venue map: on the same spot it would sit on top of the original.
+          const floorplan = copy?.floorplan ? { ...copy.floorplan, mapPosition: undefined } : undefined;
+          return { ...copy, ...(floorplan ? { floorplan } : {}), ...room };
         }),
         ...stored.rooms.filter((r) => !listed.has(r.id) && !removed.has(r.id))
       ]

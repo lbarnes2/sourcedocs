@@ -3013,6 +3013,40 @@ button.fp-obj--room:hover .fp-room-wall {
   pointer-events: none;
 }
 
+/* Venue map: walls snapping together, and the floor below drawn faded underneath. */
+.fp-snap-guides,
+.fp-underlay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.fp-snap-guides line {
+  stroke: #e5484d;
+}
+
+.fp-underlay path {
+  fill: none;
+  stroke: var(--ink-faint);
+}
+
+.fp-underlay text {
+  fill: var(--ink-faint);
+  font-weight: 600;
+}
+
+button.fp-obj--room-solid .fp-room-hit {
+  fill: transparent;
+  pointer-events: all;
+  cursor: move;
+}
+
+button.fp-obj--room-solid.fp-obj--selected .fp-room-floor {
+  fill: var(--accent-ring);
+}
+
 .fp-marquee {
   position: absolute;
   border: 1px solid var(--accent);
@@ -4945,4 +4979,82 @@ input.bar-price-input--invalid,
 .bar-pick-price--off {
   opacity: 0.35;
   text-decoration: line-through;
+}
+
+/* Venue map editor */
+.map-canvas-card {
+  position: relative;
+}
+
+.map-snap-chip {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.map-floor-title {
+  font-size: 14px;
+}
+
+.map-floor-list,
+.map-room-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.map-floor-list {
+  margin-bottom: 14px;
+}
+
+.map-floor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+}
+
+.map-floor--on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.map-floor-count {
+  margin: 0 6px;
+  white-space: nowrap;
+}
+
+.map-room {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.map-room-off {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.map-room-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
