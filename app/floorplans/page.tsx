@@ -59,8 +59,8 @@ import { LogoPicker } from "@/app/components/LogoPicker";
 import { Callout, Field, Modal, PageHeader, Section, Segmented, Switch, Toasts } from "@/app/components/ui";
 import { FloorplanCanvas, type CanvasView, clampZoom } from "@/app/floorplans/FloorplanCanvas";
 import { Inspector } from "@/app/floorplans/Inspector";
+import { AddRoomsDialog } from "@/app/floorplans/AddRoomsDialog";
 import { PlanPanel } from "@/app/floorplans/PlanPanel";
-import { RoomThumb, templateSizeText } from "@/app/floorplans/RoomThumb";
 import { MenuButton, MenuItem, MenuLabel, MenuPanel, MenuSeparator } from "@/app/floorplans/Menu";
 import { buildMeasurements, type Measurement } from "@/lib/floorplans/measure";
 import { NumericInput } from "@/app/floorplans/NumericInput";
@@ -69,17 +69,16 @@ import { OBJECT_PRESETS } from "@/app/floorplans/presets";
 import { buildPlanIssues, planTotals, type PlanIssue } from "@/lib/floorplans/checks";
 import { findFreeCentre, seatsBlocked, seatsOnWalls, seatsOutsideRoom } from "@/lib/floorplans/collision";
 import { BANQUET_DEFAULTS, fillAreaWithTables, type BanquetFillSettings } from "@/lib/floorplans/banquet";
-import { isLockedObject, migrateRoomOutlines, pointInPolygon, roomFromWorldPoints, roomLocalBounds, roomWorldPoints } from "@/lib/floorplans/room";
+import { isLockedObject, migrateRoomOutlines, pointInPolygon, roomFromWorldPoints, roomWorldPoints } from "@/lib/floorplans/room";
 import {
-  ROOM_TEMPLATE_UNITS_PER_METRE,
   applyRoomUpdate,
   fixturesInside,
-  objectsFromTemplate,
   findRoomSource,
   pendingRoomUpdates,
   templateContentFromPlan,
   type RoomUpdate
 } from "@/lib/floorplans/roomTemplates";
+import { groupMates, roomsForPlan, type RoomPick } from "@/lib/floorplans/venueMap";
 import { CHAIR_PRESETS, CHEVRON_MAX_ANGLE, ROW_SHAPES, seatingRowLengths, withSeatState, type RowShape, type SeatState } from "@/lib/floorplans/seating";
 import {
   GENERATED_SEATING_ID,
@@ -327,7 +326,7 @@ export default function FloorplansPage() {
   const router = useRouter();
   // Venues and their room templates, for "Add a room from a template" and for spotting newer versions.
   const [venues, setVenues] = useState<FloorplanVenue[]>([]);
-  const [templatePicker, setTemplatePicker] = useState<{ venueId: string; templateId: string | null } | null>(null);
+  const [templatePicker, setTemplatePicker] = useState<{ venueId?: string } | null>(null);
   const [saveTemplate, setSaveTemplate] = useState<{
     roomId: string;
     venueId: string;
@@ -664,32 +663,41 @@ export default function FloorplansPage() {
 
   function openTemplatePicker() {
     setRoomDraw(false);
-    const venue = venues.find((v) => v.rooms.length) ?? venues[0];
-    setTemplatePicker({ venueId: venue?.id ?? "", templateId: venue?.rooms[0]?.id ?? null });
+    // Start on the venue the plan's rooms came from, if any.
+    const fromPlan = draftRef.current.objects.find((o): o is FloorplanRoomObject => o.type === "room" && Boolean(o.source))?.source?.venueId;
+    setTemplatePicker({ venueId: fromPlan });
     // Pick up rooms saved in another tab since this page opened.
     void loadVenues();
   }
 
-  function addRoomFromTemplate(venue: FloorplanVenue, template: FloorplanRoomTemplate) {
+  /** Bring rooms (and their fixtures) in from a venue, lined up as they are on its map. */
+  function addRooms(venue: FloorplanVenue, picks: RoomPick[]) {
     setTemplatePicker(null);
+    if (!picks.length) return;
     const upm = unitsPerMetre ?? DEFAULT_UNITS_PER_METRE;
-    const k = upm / ROOM_TEMPLATE_UNITS_PER_METRE;
-    const b = roomLocalBounds(template.room);
-    const centre = viewCentre();
-    const g = draft.canvas.gridSize;
-    const origin = {
-      x: Math.round((centre.x - ((b.minX + b.maxX) / 2) * k) / g) * g,
-      y: Math.round((centre.y - ((b.minY + b.maxY) / 2) * k) / g) * g
-    };
-    const wasEmpty = !draftRef.current.objects.length;
-    const { room, fixtures } = objectsFromTemplate(venue, template, upm, origin);
-    // The room and its fixtures go underneath everything, so what's in them stays clickable.
-    commitObjects((list) => [room, ...fixtures, ...list]);
-    setSelectedIds([room.id]);
-    if (wasEmpty) fitSoon();
-    // The venue's logo comes with its room, unless the plan already has one.
+    const { rooms, fixtures } = roomsForPlan(venue, picks, draftRef.current.objects, upm, viewCentre(), draft.canvas.gridSize);
+    // Rooms and their fixtures go underneath everything, so what's in them stays clickable.
+    commitObjects((list) => [...rooms, ...fixtures, ...list]);
+    setSelectedIds(rooms.filter((r) => !r.context).map((r) => r.id));
+    fitSoon();
+    // The venue's logo comes with its rooms, unless the plan already has one.
     const logo = venue.logoKey ? venueLogoLibrary.items.find((item) => item.key === venue.logoKey) : undefined;
     if (logo && !draftRef.current.themeSnapshot.venueLogoDataUrl) void applyLogoFromLibrary(logo, "venueLogoDataUrl");
+  }
+
+  /** The Inspector's view of a room's group, or undefined for a room on its own. */
+  function roomGroupFor(room: FloorplanRoomObject) {
+    const mates = groupMates(room, objects);
+    if (!room.group || !mates.length) return undefined;
+    const group = room.group;
+    const all = [room, ...mates];
+    return {
+      names: mates.map((m) => m.name?.trim() || "a room"),
+      locked: all.some((r) => r.locked),
+      onLock: (locked: boolean) =>
+        commitObjects((list) => list.map((o) => (o.type === "room" && o.group === group ? { ...o, locked: locked || undefined } : o))),
+      onDetach: () => commitObjects((list) => list.map((o) => (o.id === room.id && o.type === "room" ? { ...o, group: undefined } : o)))
+    };
   }
 
   const roomUpdates = useMemo(() => pendingRoomUpdates(objects, venues), [objects, venues]);
@@ -989,6 +997,8 @@ export default function FloorplansPage() {
           if (room) copy.roomId = room;
           else delete copy.roomId;
         }
+        // A copied room stands on its own rather than joining the original's group.
+        if (copy.type === "room") delete copy.group;
         if (copy.type === "table") {
           copy.tableNumber = nextTableNumber(working);
           if (src.type === "table" && src.label && !/^table\b/i.test(src.label)) copy.label = src.label;
@@ -2508,88 +2518,16 @@ export default function FloorplansPage() {
         </Callout>
       ))}
 
-      {templatePicker ? (() => {
-        const venue = venues.find((v) => v.id === templatePicker.venueId);
-        const template = venue?.rooms.find((r) => r.id === templatePicker.templateId);
-        return (
-          <Modal
-            title="Add a room from a template"
-            onClose={() => setTemplatePicker(null)}
-            footer={
-              <>
-                <button type="button" className="btn-ghost" onClick={() => router.push("/venues")}>
-                  <Building2 size={15} aria-hidden /> Venues
-                </button>
-                <span className="spacer" />
-                <button type="button" onClick={() => setTemplatePicker(null)}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  disabled={!venue || !template}
-                  onClick={() => venue && template && addRoomFromTemplate(venue, template)}
-                >
-                  Add room
-                </button>
-              </>
-            }
-          >
-            {venues.length === 0 ? (
-              <p className="field-hint" style={{ margin: 0 }}>
-                No rooms saved yet. Set them up in Venues, or select a room on a plan and use Save as room template.
-              </p>
-            ) : (
-              <div className="stack">
-                <Field label="Venue">
-                  <select
-                    value={templatePicker.venueId}
-                    onChange={(e) => {
-                      const v = venues.find((x) => x.id === e.target.value);
-                      setTemplatePicker({ venueId: e.target.value, templateId: v?.rooms[0]?.id ?? null });
-                    }}
-                  >
-                    {venues.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name} ({v.rooms.length} room{v.rooms.length === 1 ? "" : "s"})
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                {venue && venue.rooms.length ? (
-                  <ul className="room-pick-list" aria-label="Rooms">
-                    {venue.rooms.map((r) => (
-                      <li key={r.id}>
-                        <button
-                          type="button"
-                          aria-pressed={r.id === templatePicker.templateId}
-                          onClick={() => setTemplatePicker({ ...templatePicker, templateId: r.id })}
-                          onDoubleClick={() => addRoomFromTemplate(venue, r)}
-                        >
-                          <RoomThumb room={r.room} fixtures={r.fixtures} size={64} />
-                          <span className="room-card-text">
-                            <strong>{r.name}</strong>
-                            <span className="field-hint">{templateSizeText(r)}</span>
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="field-hint" style={{ margin: 0 }}>
-                    {venue?.name ?? "This venue"} has no rooms yet.
-                  </p>
-                )}
-                {!unitsPerMetre ? (
-                  <p className="field-hint" style={{ margin: 0 }}>
-                    This plan has no scale set, so the room is added at {DEFAULT_UNITS_PER_METRE} units per metre.
-                  </p>
-                ) : null}
-              </div>
-            )}
-          </Modal>
-        );
-      })() : null}
+      {templatePicker ? (
+        <AddRoomsDialog
+          venues={venues}
+          objects={objects}
+          initialVenueId={templatePicker.venueId}
+          onAdd={addRooms}
+          onClose={() => setTemplatePicker(null)}
+          onOpenVenues={() => router.push("/venues")}
+        />
+      ) : null}
 
       {saveTemplate ? (() => {
         const room = objects.find((o): o is FloorplanRoomObject => o.id === saveTemplate.roomId && o.type === "room");
@@ -2716,8 +2654,8 @@ export default function FloorplansPage() {
                 </MenuItem>
               </MenuButton>
               <MenuButton className="toolbar-btn" icon={<Shapes size={15} aria-hidden />} label="Room" title="Draw the room and add room features">
-                <MenuItem icon={<LibraryBig size={15} />} hint="A saved room, with its doors and fixtures" onSelect={openTemplatePicker}>
-                  Add a room from a template…
+                <MenuItem icon={<LibraryBig size={15} />} hint="Saved rooms, lined up as they are on the venue map" onSelect={openTemplatePicker}>
+                  Add rooms from a venue…
                 </MenuItem>
                 <MenuItem icon={<PencilRuler size={15} />} hint="Click round the walls corner by corner" shortcut="R" onSelect={startRoomDraw}>
                   Draw a room…
@@ -3004,6 +2942,7 @@ fillPrompt ? { polygons: [areaPolygon(fillPrompt.area)] } : canvasHighlight
               roomTemplate={
                 primary.type === "room" ? { source: roomSourceText(primary), onSave: () => openSaveTemplate(primary) } : undefined
               }
+              roomGroup={primary.type === "room" ? roomGroupFor(primary) : undefined}
               onSeatEdit={(next) => setSeatEdit(next && primary ? { id: primary.id, tool: next } : null)}
               onDelete={deleteSelection}
               onOrder={reorderSelected}
@@ -3055,7 +2994,7 @@ fillPrompt ? { polygons: [areaPolygon(fillPrompt.area)] } : canvasHighlight
                   <WandSparkles size={15} aria-hidden /> Auto layout…
                 </button>
                 <button type="button" onClick={openTemplatePicker}>
-                  <LibraryBig size={15} aria-hidden /> Add a room from a template…
+                  <LibraryBig size={15} aria-hidden /> Add rooms from a venue…
                 </button>
                 <button type="button" onClick={startRoomDraw}>
                   <PencilRuler size={15} aria-hidden /> Draw the room

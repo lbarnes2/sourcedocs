@@ -9,18 +9,25 @@ import type { FloorplanRoomTemplate, FloorplanVenue, Venue, VenueRoom } from "@/
 /** A room's floor plan template, or null while the room has no floor plan. */
 export function templateOf(room: VenueRoom): FloorplanRoomTemplate | null {
   if (!room.floorplan) return null;
-  const { version, updatedAt, room: shape, fixtures } = room.floorplan;
-  return { id: room.id, name: room.name, notes: room.notes, version, updatedAt, room: shape, fixtures };
+  const { version, updatedAt, room: shape, fixtures, mapPosition } = room.floorplan;
+  return { id: room.id, name: room.name, notes: room.notes, version, updatedAt, room: shape, fixtures, ...(mapPosition ? { mapPosition } : {}) };
 }
 
 /** A venue as the plan editor sees it: only the rooms that have a floor plan. */
 export function floorplanVenueOf(venue: Venue): FloorplanVenue {
+  const floors = venue.floorplan?.floors ?? [];
+  const known = new Set(floors.map((f) => f.id));
   return {
     id: venue.id,
     name: venue.name,
     logoKey: venue.logoKey ?? null,
     updatedAt: venue.updatedAt,
-    rooms: venue.rooms.map(templateOf).filter((t): t is FloorplanRoomTemplate => t != null)
+    rooms: venue.rooms
+      .map(templateOf)
+      .filter((t): t is FloorplanRoomTemplate => t != null)
+      // A place on a floor the venue no longer has counts as not on the map.
+      .map(({ mapPosition, ...t }) => (mapPosition && known.has(mapPosition.floorId) ? { ...t, mapPosition } : t)),
+    floors
   };
 }
 

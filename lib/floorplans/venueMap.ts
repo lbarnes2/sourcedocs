@@ -8,8 +8,18 @@
  */
 import { roomWalls, type WallFrame } from "@/lib/floorplans/openings";
 import { roomLocalBounds, roomWorldPoints, type Point } from "@/lib/floorplans/room";
-import { ROOM_TEMPLATE_UNITS_PER_METRE } from "@/lib/floorplans/roomTemplates";
-import type { FloorplanCanvasObject, FloorplanRoomObject, Venue, VenueFloor, VenueFloorplan, VenueMapPosition, VenueRoom } from "@/types";
+import { ROOM_TEMPLATE_UNITS_PER_METRE, objectsFromTemplate } from "@/lib/floorplans/roomTemplates";
+import type {
+  FloorplanCanvasObject,
+  FloorplanRoomObject,
+  FloorplanRoomTemplate,
+  FloorplanVenue,
+  Venue,
+  VenueFloor,
+  VenueFloorplan,
+  VenueMapPosition,
+  VenueRoom
+} from "@/types";
 
 export const DEFAULT_WALL_THICKNESS_M = 0.3;
 const UPM = ROOM_TEMPLATE_UNITS_PER_METRE;
@@ -239,4 +249,105 @@ function alignCorners(
   }
   // Each guide runs from the moved corner to the corner it's level with.
   return { off: next, guides: pairs.map(({ m0, o }) => ({ a: add(m0, next), b: o })) };
+}
+
+/* ---------- bringing rooms into a plan ---------- */
+
+/** A room picked in the Add rooms dialog: part of the plan, or context (drawn faded, not counted). */
+export interface RoomPick {
+  template: FloorplanRoomTemplate;
+  context: boolean;
+}
+
+/**
+ * A room already on the plan that came from this venue floor's map and is in a group: new rooms from the
+ * same floor line up with it and join its group.
+ */
+function groupAnchor(venue: FloorplanVenue, floorId: string, existing: FloorplanCanvasObject[]) {
+  for (const o of existing) {
+    if (o.type !== "room" || !o.group || o.source?.venueId !== venue.id) continue;
+    const t = venue.rooms.find((r) => r.id === o.source?.templateId);
+    if (t?.mapPosition?.floorId === floorId) return { room: o, position: t.mapPosition };
+  }
+  return null;
+}
+
+/**
+ * The rooms (and their fixtures) to add to a plan from one venue. Rooms on the venue map come in lined up
+ * as they are on the map: beside the plan's rooms from the same floor if it has any (joining their group),
+ * otherwise centred on `centre`. Rooms not on the map come in side by side, to the right.
+ */
+export function roomsForPlan(
+  venue: FloorplanVenue,
+  picks: RoomPick[],
+  existing: FloorplanCanvasObject[],
+  unitsPerMetre: number,
+  centre: Point,
+  grid: number
+): { rooms: FloorplanRoomObject[]; fixtures: FloorplanCanvasObject[] } {
+  const k = unitsPerMetre / UPM;
+  const snap = (v: number) => (grid > 0 ? Math.round(v / grid) * grid : v);
+  const rooms: FloorplanRoomObject[] = [];
+  const fixtures: FloorplanCanvasObject[] = [];
+  const add = (pick: RoomPick, origin: Point, group?: string) => {
+    const made = objectsFromTemplate(venue, pick.template, unitsPerMetre, origin);
+    rooms.push({ ...made.room, ...(group ? { group } : {}), ...(pick.context ? { context: true } : {}) });
+    fixtures.push(...made.fixtures);
+  };
+
+  // Rooms on the map, a floor at a time (the dialog offers one floor, but nothing depends on that).
+  const byFloor = new Map<string, RoomPick[]>();
+  for (const p of picks) {
+    const floorId = p.template.mapPosition?.floorId;
+    if (floorId) byFloor.set(floorId, [...(byFloor.get(floorId) ?? []), p]);
+  }
+  for (const [floorId, list] of byFloor) {
+    const anchor = groupAnchor(venue, floorId, existing);
+    if (anchor) {
+      for (const p of list) {
+        const pos = p.template.mapPosition!;
+        add(p, { x: anchor.room.x + (pos.x - anchor.position.x) * unitsPerMetre, y: anchor.room.y + (pos.y - anchor.position.y) * unitsPerMetre }, anchor.room.group);
+      }
+      continue;
+    }
+    // Centre the rooms, as laid out on the map, on the view; the shift snaps to the grid as a whole.
+    const at = (p: RoomPick) => ({ x: p.template.mapPosition!.x * unitsPerMetre, y: p.template.mapPosition!.y * unitsPerMetre });
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of list) {
+      const b = roomLocalBounds(p.template.room);
+      const o = at(p);
+      minX = Math.min(minX, o.x + (b.minX) * k);
+      maxX = Math.max(maxX, o.x + (b.maxX) * k);
+      minY = Math.min(minY, o.y + (b.minY) * k);
+      maxY = Math.max(maxY, o.y + (b.maxY) * k);
+    }
+    const shift = { x: snap(centre.x - (minX + maxX) / 2), y: snap(centre.y - (minY + maxY) / 2) };
+    const group = crypto.randomUUID();
+    for (const p of list) {
+      const o = at(p);
+      add(p, { x: o.x + shift.x, y: o.y + shift.y }, group);
+    }
+  }
+
+  // Rooms not on the map: one beside another, right of anything just added.
+  let cursor: Point | null = null;
+  if (rooms.length) {
+    const pts = rooms.flatMap((r) => roomWorldPoints(r));
+    cursor = { x: Math.max(...pts.map((q) => q.x)) + 2 * unitsPerMetre, y: Math.min(...pts.map((q) => q.y)) };
+  }
+  for (const p of picks.filter((x) => !x.template.mapPosition)) {
+    const b = roomLocalBounds(p.template.room);
+    const w = (b.maxX - b.minX) * k;
+    const h = (b.maxY - b.minY) * k;
+    const topLeft: Point = cursor ?? { x: centre.x - w / 2, y: centre.y - h / 2 };
+    add(p, { x: snap(topLeft.x - (b.minX) * k), y: snap(topLeft.y - (b.minY) * k) });
+    cursor = { x: topLeft.x + w + 2 * unitsPerMetre, y: topLeft.y };
+  }
+  return { rooms, fixtures };
+}
+
+/** The rooms of a plan's group other than `room`, or none when it isn't in a group. */
+export function groupMates(room: FloorplanRoomObject, objects: FloorplanCanvasObject[]): FloorplanRoomObject[] {
+  if (!room.group) return [];
+  return objects.filter((o): o is FloorplanRoomObject => o.type === "room" && o.group === room.group && o.id !== room.id);
 }

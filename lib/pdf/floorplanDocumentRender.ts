@@ -132,6 +132,12 @@ const LOGO_TOP_GAP = 8;
 const FRAME_BORDER: Rgb = rgb(0.58, 0.64, 0.72);
 const OUTLINE: Rgb = hexToRgb(OUTLINE_COLOR, "#8092a8");
 
+/** Context rooms and their fixtures print washed out: most of the way to white. */
+function fadeRgb(c: Rgb): Rgb {
+  const k = 0.4;
+  return rgb(1 - (1 - c.red) * k, 1 - (1 - c.green) * k, 1 - (1 - c.blue) * k);
+}
+
 /** Polygon through PDF-space points; pdf-lib's SVG path origin is y-flipped, so negate y. */
 function drawPolygon(
   page: PDFPage,
@@ -441,8 +447,11 @@ export async function renderFloorplanDocumentPdf(
   const textColor = hexToRgb(docInput.themeSnapshot.textColor, "#1a2430");
   const seatsByTable = new Map<string, number>();
 
+  const contextRoomIds = new Set(docInput.objects.filter((o) => o.type === "room" && o.context).map((o) => o.id));
   for (const item of docInput.objects) {
     const box = objectBox(item);
+    const faded = item.type === "room" ? !!item.context : !!item.roomId && contextRoomIds.has(item.roomId);
+    const tone = (c: Rgb) => (faded ? fadeRgb(c) : c);
     const cx = toX(box.cx);
     const cy = toY(box.cy);
 
@@ -580,11 +589,11 @@ export async function renderFloorplanDocumentPdf(
     if (item.type === "room") {
       // Walls as a thick outline over a faint floor tint; the name sits inside the top-left corner.
       const wall = Math.max(1.2, (unitsPerMetre ?? DEFAULT_UNITS_PER_METRE) * 0.12 * scale);
-      const wallColor = rgb(0.36, 0.42, 0.49);
-      const exitColor = rgb(0.12, 0.54, 0.3);
+      const wallColor = tone(rgb(0.36, 0.42, 0.49));
+      const exitColor = tone(rgb(0.12, 0.54, 0.3));
       const pts = roomWorldPoints(item).map((p) => ({ x: toX(p.x), y: toY(p.y) }));
       // Floor, then the walls as runs between the doors and windows.
-      drawPolygon(page, pts, { color: rgb(0.965, 0.97, 0.98), borderColor: wallColor, borderWidth: 0 });
+      drawPolygon(page, pts, { color: tone(rgb(0.965, 0.97, 0.98)), borderColor: wallColor, borderWidth: 0 });
       const walls = roomWalls(item);
       // pdf-lib draws SVG paths with y flipped about the origin, so plan points go to (x, -y) on the page.
       const toSvg = (q: { x: number; y: number }) => ({ x: toX(q.x), y: -toY(q.y) });
@@ -642,7 +651,7 @@ export async function renderFloorplanDocumentPdf(
           y: toY(b.minY) - wall / 2 - 4 - size,
           size,
           font: bodyBold,
-          color: rgb(0.36, 0.42, 0.49)
+          color: wallColor
         });
       }
       continue;
@@ -687,7 +696,7 @@ export async function renderFloorplanDocumentPdf(
 
     if (item.type === "rect" || item.type === "circle") {
       const fill = parseFill(item.fill, item.type === "rect" ? DEFAULT_FILLS.rect : DEFAULT_FILLS.circle);
-      const style = { ...(fill ? { color: fill } : {}), borderColor: rgb(0.5, 0.57, 0.66), borderWidth: strokeWidth };
+      const style = { ...(fill ? { color: tone(fill) } : {}), borderColor: tone(rgb(0.5, 0.57, 0.66)), borderWidth: strokeWidth };
       if (item.type === "circle") {
         page.drawCircle({ x: cx, y: cy, size: item.radius * scale, ...style, ...(fill ? {} : { color: undefined }) });
       } else {
@@ -709,7 +718,7 @@ export async function renderFloorplanDocumentPdf(
         const tall = (sideways ? box.w : box.h) * scale;
         const maxSize = Math.max(7, Math.min(16, tall * 0.4));
         const size = fitTextSingleLine(bodyBold, label, usable - 6, maxSize, 5).size;
-        drawCentered(page, bodyBold, label, cx, cy - size * 0.35, usable - 6, maxSize, 5, textColor);
+        drawCentered(page, bodyBold, label, cx, cy - size * 0.35, usable - 6, maxSize, 5, tone(textColor));
       }
       continue;
     }

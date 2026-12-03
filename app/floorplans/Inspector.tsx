@@ -1,6 +1,6 @@
 "use client";
 
-import { BookmarkPlus, BringToFront, SendToBack, SplitSquareHorizontal, Trash2 } from "lucide-react";
+import { BookmarkPlus, BringToFront, SendToBack, SplitSquareHorizontal, Trash2, Unlink } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Field, Section, Segmented, Switch } from "@/app/components/ui";
 import { NumericInput } from "@/app/floorplans/NumericInput";
@@ -98,6 +98,14 @@ interface Props {
   onOpeningId?: (id: string | null) => void;
   /** Where the selected room came from ("Hartwell House › The Orangery, version 3"), and saving it as a template. */
   roomTemplate?: { source: string | null; onSave: () => void };
+  /** The selected room's group (rooms lined up from a venue map): the other rooms' names, locking and detaching. */
+  roomGroup?: { names: string[]; locked: boolean; onLock: (locked: boolean) => void; onDetach: () => void };
+}
+
+/** "Room 2", "Room 2 and the Atrium", "Room 2, Room 3 and the Atrium". */
+function listNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
 function Swatches({
@@ -291,7 +299,8 @@ export function Inspector({
   onFillShape,
   openingId,
   onOpeningId,
-  roomTemplate
+  roomTemplate,
+  roomGroup
 }: Props) {
   const patchTable = (fn: (t: FloorplanTableObject) => FloorplanTableObject, key?: string) =>
     onPatch((o) => (o.type === "table" ? fn(o) : o), key);
@@ -346,6 +355,7 @@ export function Inspector({
             openingId={selectionCount === 1 ? (openingId ?? null) : null}
             onOpeningId={onOpeningId}
             roomTemplate={selectionCount === 1 ? roomTemplate : undefined}
+            roomGroup={selectionCount === 1 ? roomGroup : undefined}
           />
         ) : null}
 
@@ -1095,7 +1105,8 @@ function RoomFields({
   onFill,
   openingId,
   onOpeningId,
-  roomTemplate
+  roomTemplate,
+  roomGroup
 }: {
   room: FloorplanRoomObject;
   unitsPerMetre: number | null;
@@ -1105,6 +1116,7 @@ function RoomFields({
   openingId: string | null;
   onOpeningId?: (id: string | null) => void;
   roomTemplate?: { source: string | null; onSave: () => void };
+  roomGroup?: { names: string[]; locked: boolean; onLock: (locked: boolean) => void; onDetach: () => void };
 }) {
   const lengths = wallLengths(room.points);
   const upm = unitsPerMetre;
@@ -1134,11 +1146,29 @@ function RoomFields({
           </button>
         </div>
       ) : null}
+      {roomGroup ? (
+        <div className="fp-room-source">
+          <span className="field-hint">Moves with {listNames(roomGroup.names)}, lined up as on the venue map.</span>
+          <button type="button" className="btn-sm" onClick={roomGroup.onDetach} title="Take this room out of the group, so it moves on its own">
+            <Unlink size={14} aria-hidden /> Detach
+          </button>
+        </div>
+      ) : null}
       <Switch
-        label="Locked"
-        hint="A locked room can't be moved or reshaped on the plan, so it stays put while you arrange furniture."
-        checked={Boolean(room.locked)}
-        onChange={(locked) => patchRoom((r) => ({ ...r, locked: locked || undefined }))}
+        label={roomGroup ? "Locked (with its group)" : "Locked"}
+        hint={
+          roomGroup
+            ? "Locks every room in the group, so they stay put while you arrange furniture."
+            : "A locked room can't be moved or reshaped on the plan, so it stays put while you arrange furniture."
+        }
+        checked={roomGroup ? roomGroup.locked : Boolean(room.locked)}
+        onChange={(locked) => (roomGroup ? roomGroup.onLock(locked) : patchRoom((r) => ({ ...r, locked: locked || undefined })))}
+      />
+      <Switch
+        label="Context room"
+        hint="Drawn faded, for orientation: where guests arrive, where registration is. Left out of floor area and exits."
+        checked={Boolean(room.context)}
+        onChange={(context) => patchRoom((r) => ({ ...r, context: context || undefined }))}
       />
       <Field label="Walls" as="div" hint="Changing a wall moves the walls after it; the next wall running the same way takes up the difference.">
         <ol className="fp-wall-list">

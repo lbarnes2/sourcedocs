@@ -87,6 +87,8 @@ const roomObjectSchema = objectBase.extend({
     .min(3)
     .max(500),
   locked: z.boolean().optional(),
+  context: z.boolean().optional(),
+  group: z.string().min(1).max(100).optional(),
   openings: z
     .array(
       z.object({

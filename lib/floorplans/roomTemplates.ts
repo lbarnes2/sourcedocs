@@ -72,7 +72,7 @@ export function templateContentFromPlan(
   const k = ROOM_TEMPLATE_UNITS_PER_METRE / unitsPerMetre;
   const ox = room.x;
   const oy = room.y;
-  const { source: _source, locked: _locked, ...bare } = room;
+  const { source: _source, locked: _locked, group: _group, context: _context, ...bare } = room;
   return {
     room: scaleObject({ ...bare, x: 0, y: 0 }, k),
     fixtures: fixtures.map((f) => {
@@ -164,7 +164,7 @@ export function pendingRoomUpdates(objects: FloorplanCanvasObject[], venues: Flo
 export function applyRoomUpdate(objects: FloorplanCanvasObject[], update: RoomUpdate, unitsPerMetre: number): FloorplanCanvasObject[] {
   const { room, venue, template } = update;
   const fresh = objectsFromTemplate(venue, template, unitsPerMetre, { x: room.x, y: room.y }, room.id);
-  const next: FloorplanRoomObject = { ...normaliseRoom(fresh.room), locked: room.locked };
+  const next: FloorplanRoomObject = { ...normaliseRoom(fresh.room), locked: room.locked, group: room.group, context: room.context };
   const kept = objects.filter((o) => o.roomId !== room.id);
   const at = kept.findIndex((o) => o.id === room.id);
   const out = kept.map((o) => (o.id === room.id ? next : o));

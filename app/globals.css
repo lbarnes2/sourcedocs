@@ -5058,3 +5058,109 @@ input.bar-price-input--invalid,
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* Add rooms dialog: the venue map, a floor at a time */
+.add-rooms-map-wrap {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 8px;
+}
+
+.add-rooms-map {
+  display: block;
+  width: 100%;
+  max-height: 340px;
+}
+
+.add-rooms-room {
+  cursor: pointer;
+}
+
+.add-rooms-room path {
+  fill: var(--surface);
+  stroke: #5b6b7d;
+}
+
+.add-rooms-room text {
+  fill: var(--ink-muted);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.add-rooms-room:hover path,
+.add-rooms-room:focus-visible path {
+  stroke: var(--accent);
+}
+
+.add-rooms-room:focus {
+  outline: none;
+}
+
+.add-rooms-room--plan path {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+}
+
+.add-rooms-room--plan text {
+  fill: var(--accent);
+}
+
+.add-rooms-room--context path {
+  fill: rgba(128, 146, 168, 0.12);
+  stroke: var(--ink-faint);
+  stroke-dasharray: 6 4;
+}
+
+.add-rooms-room--already {
+  cursor: default;
+}
+
+.add-rooms-room--already path {
+  fill: var(--bg);
+  stroke: var(--ink-faint);
+}
+
+.add-rooms-tag {
+  font-weight: 500;
+}
+
+.add-rooms-sub {
+  font-size: 14px;
+  margin: 4px 0 0;
+}
+
+.add-rooms-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.add-rooms-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.add-rooms-name {
+  display: grid;
+  min-width: 0;
+}
+
+.add-rooms-name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Context rooms (and their fixtures): there for orientation, drawn faded. */
+button.fp-obj--context {
+  opacity: 0.45;
+}
+
+button.fp-obj--context.fp-obj--selected {
+  opacity: 0.75;
+}

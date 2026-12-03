@@ -34,6 +34,7 @@ import {
   isLockedObject,
   normaliseRoom,
   pointAlong,
+  pointInPolygon,
   polygonArea,
   removeCorner,
   roomWorldPoints,
@@ -904,10 +905,30 @@ export function FloorplanCanvas(props: Props) {
       // A locked room, and its fixtures, stay put, even when dragged along with other things.
       if (ids.includes(o.id) && !isLockedObject(o, p.objects)) start.set(o.id, o);
     });
+    // Rooms lined up together from a venue map move as one.
+    const groups = new Set<string>();
+    start.forEach((o) => {
+      if (o.type === "room" && o.group) groups.add(o.group);
+    });
+    if (groups.size) {
+      p.objects.forEach((o) => {
+        if (o.type === "room" && o.group && groups.has(o.group) && !start.has(o.id) && !isLockedObject(o, p.objects)) start.set(o.id, o);
+      });
+    }
     // A room's pillars, bars and other fixtures go where it goes.
     p.objects.forEach((o) => {
       if (o.roomId && start.get(o.roomId)?.type === "room" && !start.has(o.id)) start.set(o.id, o);
     });
+    // So do the tables, seating and labels standing in it, unless Alt is held (to move just the walls).
+    const movingRooms = Array.from(start.values()).filter((o): o is FloorplanRoomObject => o.type === "room");
+    if (movingRooms.length && !event.altKey && !p.rigidRooms) {
+      const floors = movingRooms.map((r) => roomWorldPoints(r));
+      p.objects.forEach((o) => {
+        if (start.has(o.id) || o.type === "room" || isLockedObject(o, p.objects)) return;
+        const b = objectBox(o);
+        if (floors.some((poly) => pointInPolygon({ x: b.cx, y: b.cy }, poly))) start.set(o.id, o);
+      });
+    }
     if (!start.size) return;
     interaction.current = {
       kind: "drag",
@@ -972,9 +993,12 @@ export function FloorplanCanvas(props: Props) {
    * the plan. Handlers inside a drawing read live state through `latest`, so reusing one is safe.
    */
   const drawings = useRef(new WeakMap<FloorplanCanvasObject, { deps: unknown[]; node: ReactNode }>());
+  /** Context rooms: drawn faded, with their fixtures. */
+  const contextRoomIds = useMemo(() => new Set(objects.filter((o) => o.type === "room" && o.context).map((o) => o.id)), [objects]);
   function drawObject(obj: FloorplanCanvasObject): ReactNode {
     const editing = obj.type === "seating" && props.seatEdit?.id === obj.id ? props.seatEdit : null;
-    const deps = [selectedSet.has(obj.id), inv, unitsPerMetre, tableGuests, colorByOccupancy, editing];
+    const faded = obj.type === "room" ? Boolean(obj.context) : Boolean(obj.roomId && contextRoomIds.has(obj.roomId));
+    const deps = [selectedSet.has(obj.id), inv, unitsPerMetre, tableGuests, colorByOccupancy, editing, faded];
     const kept = drawings.current.get(obj);
     if (kept && kept.deps.every((d, i) => d === deps[i])) return kept.node;
     const node = renderObject(obj);
@@ -994,7 +1018,9 @@ export function FloorplanCanvas(props: Props) {
     };
     const common = {
       type: "button" as const,
-      className: `fp-obj${selected ? " fp-obj--selected" : ""}`,
+      className: `fp-obj${selected ? " fp-obj--selected" : ""}${
+        (obj.type === "room" && obj.context) || (obj.roomId && contextRoomIds.has(obj.roomId)) ? " fp-obj--context" : ""
+      }`,
       onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => onObjectPointerDown(event, obj.id),
       // Selection is handled on pointerdown; this just keeps keyboard activation (Enter / Space) working.
       onKeyDown: (event: React.KeyboardEvent) => {

@@ -1,5 +1,6 @@
 import type { PaperOrientation, PaperSize } from "./paper";
 import type { ThemeSettings } from "./index";
+import type { VenueFloor, VenueMapPosition } from "./venues";
 
 export type FloorplanObjectType = "table" | "rect" | "circle" | "text" | "seating" | "room";
 
@@ -122,6 +123,13 @@ export interface FloorplanRoomObject extends FloorplanBaseObject {
   openings?: FloorplanOpening[];
   /** The room template this room was copied from. */
   source?: FloorplanRoomSource;
+  /** Drawn faded for orientation (where guests arrive, where registration is); left out of areas and exits. */
+  context?: boolean;
+  /**
+   * Rooms brought in together from one floor of a venue map share a group: they're lined up with each
+   * other and move as one. Detach clears it.
+   */
+  group?: string;
 }
 
 /** Where a room on a plan came from, so the plan can offer to update it when the template changes. */
@@ -148,6 +156,8 @@ export interface FloorplanRoomTemplate {
   notes?: string;
   room: FloorplanRoomObject;
   fixtures: FloorplanCanvasObject[];
+  /** Where the room sits on its venue's map, if it's on one of the venue's floors. */
+  mapPosition?: VenueMapPosition;
 }
 
 export interface FloorplanVenue {
@@ -157,6 +167,8 @@ export interface FloorplanVenue {
   logoKey?: string | null;
   updatedAt: string;
   rooms: FloorplanRoomTemplate[];
+  /** The venue map's floors, lowest first (empty until the map is saved). */
+  floors?: VenueFloor[];
 }
 
 export type FloorplanOpeningKind = "door" | "double-door" | "window" | "opening";

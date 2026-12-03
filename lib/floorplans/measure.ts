@@ -302,9 +302,11 @@ export function buildMeasurements(
   }
 
   // Exits: doors and openings marked as exits (their width), and shapes marked as exits (their longer side).
-  const exits = objects.filter((o) => o.type === "rect" && o.exit);
+  // Context rooms (and their fixtures) are there for orientation: their exits and floor don't count.
+  const contextRooms = new Set(objects.filter((o) => o.type === "room" && o.context).map((o) => o.id));
+  const exits = objects.filter((o) => o.type === "rect" && o.exit && !(o.roomId && contextRooms.has(o.roomId)));
   const exitDoors = objects.flatMap((o) =>
-    o.type === "room" ? roomOpenings(o).filter((g) => g.opening.exit).map((g) => ({ room: o, g })) : []
+    o.type === "room" && !o.context ? roomOpenings(o).filter((g) => g.opening.exit).map((g) => ({ room: o, g })) : []
   );
   const exitCount = exits.length + exitDoors.length;
   if (exitCount || L.minExitWidthM != null) {
@@ -328,7 +330,7 @@ export function buildMeasurements(
   }
 
   // Floor area per seat, from the rooms.
-  const rooms = objects.filter((o): o is FloorplanRoomObject => o.type === "room");
+  const rooms = objects.filter((o): o is FloorplanRoomObject => o.type === "room" && !o.context);
   if (rooms.length && capacity && upm) {
     const area = rooms.reduce((sum, o) => sum + polygonArea(o.points), 0) / (upm * upm);
     out.push({
