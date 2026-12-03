@@ -253,6 +253,9 @@ function alignCorners(
 
 /* ---------- bringing rooms into a plan ---------- */
 
+/** Space left between a floor's rooms and the next floor's on a plan (metres): clearly apart, even printed. */
+const FLOOR_GAP_M = 8;
+
 /** A room picked in the Add rooms dialog: part of the plan, or context (drawn faded, not counted). */
 export interface RoomPick {
   template: FloorplanRoomTemplate;
@@ -274,8 +277,10 @@ function groupAnchor(venue: FloorplanVenue, floorId: string, existing: Floorplan
 
 /**
  * The rooms (and their fixtures) to add to a plan from one venue. Rooms on the venue map come in lined up
- * as they are on the map: beside the plan's rooms from the same floor if it has any (joining their group),
- * otherwise centred on `centre`. Rooms not on the map come in side by side, to the right.
+ * as they are on the map: beside the plan's rooms from the same floor if it has any (joining their group).
+ * A floor the plan doesn't have yet comes in well to the right of the rooms already on it (floors share the
+ * same map coordinates, so lined up they'd land on top of each other), or centred on `centre` on an empty
+ * plan. Rooms not on the map come in side by side, to the right of everything.
  */
 export function roomsForPlan(
   venue: FloorplanVenue,
@@ -289,6 +294,12 @@ export function roomsForPlan(
   const snap = (v: number) => (grid > 0 ? Math.round(v / grid) * grid : v);
   const rooms: FloorplanRoomObject[] = [];
   const fixtures: FloorplanCanvasObject[] = [];
+  /** The rooms on the plan, and those added so far: what new rooms keep clear of. */
+  const occupied = () => {
+    const pts = [...existing.filter((o): o is FloorplanRoomObject => o.type === "room"), ...rooms].flatMap((r) => roomWorldPoints(r));
+    if (!pts.length) return null;
+    return { maxX: Math.max(...pts.map((q) => q.x)), minY: Math.min(...pts.map((q) => q.y)) };
+  };
   const add = (pick: RoomPick, origin: Point, group?: string) => {
     const made = objectsFromTemplate(venue, pick.template, unitsPerMetre, origin);
     rooms.push({ ...made.room, ...(group ? { group } : {}), ...(pick.context ? { context: true } : {}) });
@@ -321,7 +332,10 @@ export function roomsForPlan(
       minY = Math.min(minY, o.y + (b.minY) * k);
       maxY = Math.max(maxY, o.y + (b.maxY) * k);
     }
-    const shift = { x: snap(centre.x - (minX + maxX) / 2), y: snap(centre.y - (minY + maxY) / 2) };
+    const taken = occupied();
+    const shift = taken
+      ? { x: snap(taken.maxX + FLOOR_GAP_M * unitsPerMetre - minX), y: snap(taken.minY - minY) }
+      : { x: snap(centre.x - (minX + maxX) / 2), y: snap(centre.y - (minY + maxY) / 2) };
     const group = crypto.randomUUID();
     for (const p of list) {
       const o = at(p);
@@ -329,12 +343,9 @@ export function roomsForPlan(
     }
   }
 
-  // Rooms not on the map: one beside another, right of anything just added.
-  let cursor: Point | null = null;
-  if (rooms.length) {
-    const pts = rooms.flatMap((r) => roomWorldPoints(r));
-    cursor = { x: Math.max(...pts.map((q) => q.x)) + 2 * unitsPerMetre, y: Math.min(...pts.map((q) => q.y)) };
-  }
+  // Rooms not on the map: one beside another, right of the plan's rooms.
+  const taken = occupied();
+  let cursor: Point | null = taken ? { x: taken.maxX + 2 * unitsPerMetre, y: taken.minY } : null;
   for (const p of picks.filter((x) => !x.template.mapPosition)) {
     const b = roomLocalBounds(p.template.room);
     const w = (b.maxX - b.minX) * k;

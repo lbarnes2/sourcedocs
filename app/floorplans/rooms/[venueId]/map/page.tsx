@@ -318,9 +318,7 @@ export default function VenueMapPage() {
         name,
         version: 1,
         updatedAt: new Date().toISOString(),
-        ...templateContentFromPlan(shape, [], UPM),
-        // Exactly where it was drawn: rounding could pull it off the wall it was drawn against.
-        mapPosition: { floorId: floor.id, x: shape.x / UPM, y: shape.y / UPM }
+        ...templateContentFromPlan(shape, [], UPM)
       };
       const res = await fetch(`/api/floorplans/venues/${encodeURIComponent(venue.id)}/rooms`, {
         method: "PUT",
@@ -332,11 +330,13 @@ export default function VenueMapPage() {
       const again = await fetch(`/api/venues/${encodeURIComponent(venue.id)}`);
       if (!again.ok) throw new Error(await readResponseError(again, "The room was added, but the venue didn't reload. Refresh the page."));
       setVenue(((await again.json()) as { venue: Venue }).venue);
+      // Its place is part of the map, saved (and undone) with the rest of it. Exactly where it was drawn:
+      // rounding could pull it off the wall it was drawn against.
       const floorIdNow = floor.id;
       commit((s) => ({ ...s, placements: { ...s.placements, [template.id]: { floorId: floorIdNow, x: shape.x, y: shape.y } } }));
       setSelectedIds([template.id]);
       setDrawn(null);
-      setNotice(`Added ${name} to the venue. Edit its floor plan to add doors and fixtures.`);
+      setNotice(`Added ${name} to the venue. Save the map to keep it where you drew it, then edit its floor plan to add doors and fixtures.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not add the room.");
     } finally {
@@ -672,8 +672,7 @@ export default function VenueMapPage() {
             onViewChange={(updater) => setView(updater)}
             viewportRef={viewportRef}
             panActive={panTool || spaceDown}
-            frame={null}
-            frameLabel=""
+            frames={[]}
             tableGuests={null}
             colorByOccupancy={false}
             unitsPerMetre={UPM}
@@ -687,17 +686,21 @@ export default function VenueMapPage() {
             sketchSnap={sketchSnap}
             underlay={underlay}
             emptyHint={
-              <span>
-                Nothing on this floor yet. Place rooms from the “Not on a floor” list, then drag them together: walls snap with the
-                wall thickness between them.
-              </span>
+              !state ? (
+                <span>Loading the map…</span>
+              ) : (
+                <span>
+                  Nothing on this floor yet. Place rooms from the “Not on a floor” list, or draw a new one (R). Drag rooms together:
+                  walls snap with the wall thickness between them.
+                </span>
+              )
             }
           />
           {snapLabel ? <div className="map-snap-chip">{snapLabel}</div> : null}
         </section>
 
         <aside className="editor-side">
-          {selectedRooms.length ? (
+          {!state ? null : selectedRooms.length ? (
             <Section
               title={single ? single.name || "Room" : `${selectedRooms.length} rooms`}
               description={single && singleTemplate ? templateSizeText(templateOf(singleTemplate)!) : "Drag to move them together."}

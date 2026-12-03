@@ -3,6 +3,7 @@
 import { type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_FILLS,
+  DEFAULT_UNITS_PER_METRE,
   OCCUPANCY_COLORS,
   OUTLINE_COLOR,
   TEXT_DEFAULT_COLOR,
@@ -32,6 +33,7 @@ import {
 import {
   insertCorner,
   isLockedObject,
+  MOVED_NAME_SIZE_M,
   normaliseRoom,
   pointAlong,
   pointInPolygon,
@@ -98,6 +100,8 @@ type Interaction =
   | { kind: "corner"; id: string; index: number; startObj: FloorplanRoomObject; moved: boolean }
   /** Sliding a door or window along the walls. */
   | { kind: "opening"; id: string; openingId: string; startObj: FloorplanRoomObject; startClient: Point; moved: boolean }
+  /** Moving a room's name: where its middle was on the plan when the drag began. */
+  | { kind: "name"; id: string; startObj: FloorplanRoomObject; startCentre: Point; startClient: Point; moved: boolean }
   | { kind: "pinch"; startDistance: number; startMid: Point; startView: CanvasView }
   /** Measuring between two points with the tape. */
   | { kind: "measure"; start: Point };
@@ -116,9 +120,8 @@ interface Props {
   viewportRef: RefObject<HTMLDivElement | null>;
   /** Background drags pan instead of drawing a selection box. */
   panActive: boolean;
-  /** Canvas-space rectangle that will be printed, or null to hide it. */
-  frame: Bounds | null;
-  frameLabel: string;
+  /** Canvas-space rectangles that will be printed, one per page (none to hide them). */
+  frames: Array<{ bounds: Bounds; label: string }>;
   tableGuests: TableGuestMap | null;
   colorByOccupancy: boolean;
   /** Canvas units per metre; enables the scale bar and size readout. */
@@ -261,7 +264,7 @@ function nearestOnWalls(objects: FloorplanCanvasObject[], p: Point): { p: Point;
 type RoomSketch = { points: Point[]; hover: Point | null; typed: string };
 
 export function FloorplanCanvas(props: Props) {
-  const { objects, selectedIds, gridSize, view, viewportRef, frame, frameLabel, tableGuests, colorByOccupancy, unitsPerMetre } = props;
+  const { objects, selectedIds, gridSize, view, viewportRef, frames, tableGuests, colorByOccupancy, unitsPerMetre } = props;
   const latest = useRef(props);
   latest.current = props;
   const interaction = useRef<Interaction | null>(null);
@@ -437,6 +440,34 @@ export function FloorplanCanvas(props: Props) {
     };
   }
 
+  /** The room with its name's middle moved to `centre` on the plan, kept within the room's box. */
+  function movedName(room: FloorplanRoomObject, centre: Point): FloorplanRoomObject {
+    const pts = roomWorldPoints(room);
+    const xs = pts.map((q) => q.x);
+    const ys = pts.map((q) => q.y);
+    const x = Math.max(Math.min(...xs), Math.min(Math.max(...xs), centre.x));
+    const y = Math.max(Math.min(...ys), Math.min(Math.max(...ys), centre.y));
+    const tidy = (v: number) => Math.round(v * 100) / 100;
+    return { ...room, nameAt: { x: tidy(x - room.x), y: tidy(y - room.y) } };
+  }
+
+  function startName(event: ReactPointerEvent<HTMLElement>, room: FloorplanRoomObject) {
+    const p = latest.current;
+    if (interaction.current || event.button !== 0 || p.measureMode || p.roomDraw) return;
+    event.stopPropagation();
+    event.preventDefault();
+    if (p.selectedIds.length !== 1 || p.selectedIds[0] !== room.id) p.onSelect([room.id]);
+    const r = event.currentTarget.getBoundingClientRect();
+    interaction.current = {
+      kind: "name",
+      id: room.id,
+      startObj: room,
+      startCentre: toCanvas(r.left + r.width / 2, r.top + r.height / 2),
+      startClient: { x: event.clientX, y: event.clientY },
+      moved: false
+    };
+  }
+
   function startCorner(event: ReactPointerEvent<HTMLElement>, room: FloorplanRoomObject, index: number, insert: boolean) {
     if (interaction.current || event.button !== 0) return;
     event.stopPropagation();
@@ -511,6 +542,18 @@ export function FloorplanCanvas(props: Props) {
           p.onBeginGesture();
         }
         replaceObjects(new Map([[act.id, movedOpening(act.startObj, act.openingId, toCanvas(event.clientX, event.clientY), event.shiftKey)]]));
+        return;
+      }
+
+      if (act.kind === "name") {
+        if (!act.moved && Math.hypot(event.clientX - act.startClient.x, event.clientY - act.startClient.y) < DRAG_THRESHOLD_PX) return;
+        if (!act.moved) {
+          act.moved = true;
+          p.onBeginGesture();
+        }
+        const a = toCanvas(act.startClient.x, act.startClient.y);
+        const b = toCanvas(event.clientX, event.clientY);
+        replaceObjects(new Map([[act.id, movedName(act.startObj, { x: act.startCentre.x + b.x - a.x, y: act.startCentre.y + b.y - a.y })]]));
         return;
       }
 
@@ -763,7 +806,7 @@ export function FloorplanCanvas(props: Props) {
       if (event.key !== "Escape" || !act) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if ((act.kind === "drag" || act.kind === "resize" || act.kind === "rotate" || act.kind === "corner" || act.kind === "opening") && act.moved) {
+      if ((act.kind === "drag" || act.kind === "resize" || act.kind === "rotate" || act.kind === "corner" || act.kind === "opening" || act.kind === "name") && act.moved) {
         latest.current.onCancelGesture();
       }
       if (act.kind === "marquee") latest.current.onSelect(act.base);
@@ -1030,7 +1073,7 @@ export function FloorplanCanvas(props: Props) {
     const editing = obj.type === "seating" && props.seatEdit?.id === obj.id ? props.seatEdit : null;
     const faded = obj.type === "room" ? Boolean(obj.context) : Boolean(obj.roomId && contextRoomIds.has(obj.roomId));
     const around = obj.type === "room" ? doorwayKey(obj) : "";
-    const deps = [selectedSet.has(obj.id), inv, unitsPerMetre, tableGuests, colorByOccupancy, editing, faded, around];
+    const deps = [selectedSet.has(obj.id), single?.id === obj.id, inv, unitsPerMetre, tableGuests, colorByOccupancy, editing, faded, around];
     const kept = drawings.current.get(obj);
     if (kept && kept.deps.every((d, i) => d === deps[i])) return kept.node;
     const node = renderObject(obj);
@@ -1116,8 +1159,15 @@ export function FloorplanCanvas(props: Props) {
             ))}
             <path d={d} className="fp-room-hit" strokeWidth={Math.max(wall, 10 * inv)} />
           </svg>
-          {name ? (
-            <span className="fp-room-name" style={{ fontSize: 12 * inv, left: 6 * inv + wall / 2, top: 4 * inv + wall / 2 }}>
+          {/* The venue map always names its rooms. While the room is picked, its name is drawn above the
+              furniture instead (renderRoomOverlay), where it can be grabbed. */}
+          {name && (props.rigidRooms || (!obj.hideName && single?.id !== obj.id)) ? (
+            <span
+              className={`fp-room-name${props.rigidRooms ? "" : " fp-room-name--grab"}`}
+              style={nameStyle(obj, { x: 0, y: 0 }, { x: ox, y: oy })}
+              title={props.rigidRooms ? undefined : "Drag to move the name"}
+              onPointerDown={props.rigidRooms ? undefined : (e) => startName(e, obj)}
+            >
               {name}
             </span>
           ) : null}
@@ -1455,8 +1505,22 @@ export function FloorplanCanvas(props: Props) {
     );
   }
 
+  /**
+   * Where a room's name goes in a layer: `boxMin` is the room's top-left corner and `origin` its x/y, both
+   * in that layer. A name that was moved is centred on its spot and drawn to scale, as it prints (but never
+   * too small to read); otherwise it sits inside the top-left corner at a fixed size on screen.
+   */
+  function nameStyle(room: FloorplanRoomObject, boxMin: Point, origin: Point): CSSProperties {
+    const wall = wallThickness(unitsPerMetre);
+    const toScale = MOVED_NAME_SIZE_M * (unitsPerMetre ?? DEFAULT_UNITS_PER_METRE);
+    return room.nameAt
+      ? { fontSize: Math.max(9 * inv, toScale), left: origin.x + room.nameAt.x, top: origin.y + room.nameAt.y, transform: "translate(-50%, -50%)" }
+      : { fontSize: 12 * inv, left: boxMin.x + 6 * inv + wall / 2, top: boxMin.y + 4 * inv + wall / 2 };
+  }
+
   function renderRoomOverlay(room: FloorplanRoomObject) {
     const world = roomWorldPoints(room);
+    const name = room.name?.trim();
     const lengths = wallLengths(world);
     const labelOffsets = wallLabelOffsets(room, 24 * inv);
     const hs = handleSize;
@@ -1467,6 +1531,16 @@ export function FloorplanCanvas(props: Props) {
           <path d={`M ${world.map((p) => `${p.x} ${p.y}`).join(" L ")} Z`} strokeWidth={1.5 * inv} />
         </svg>
         {renderWallDimensions(room)}
+        {name && !room.hideName && !props.rigidRooms ? (
+          <span
+            className="fp-room-name fp-room-name--grab fp-room-name--picked"
+            style={{ ...nameStyle(room, { x: Math.min(...world.map((q) => q.x)), y: Math.min(...world.map((q) => q.y)) }, { x: room.x, y: room.y }), outlineWidth: inv, outlineOffset: 2 * inv }}
+            title="Drag to move the name"
+            onPointerDown={(e) => startName(e, room)}
+          >
+            {name}
+          </span>
+        ) : null}
         {roomWalls(room).map((w, i) => {
           // Clear of any doors and windows on the wall, so neither hides the other.
           const along = labelOffsets[i];
@@ -1688,8 +1762,9 @@ export function FloorplanCanvas(props: Props) {
         className="fp-world"
         style={{ transform: `translate(${view.pan.x}px, ${view.pan.y}px) scale(${view.zoom})` }}
       >
-        {frame ? (
+        {frames.map(({ bounds: frame, label }, i) => (
           <div
+            key={i}
             className="fp-frame"
             style={{
               left: frame.minX,
@@ -1700,10 +1775,10 @@ export function FloorplanCanvas(props: Props) {
             }}
           >
             <span className="fp-frame-label" style={{ fontSize: 11 * inv, top: -16 * inv }}>
-              {frameLabel}
+              {label}
             </span>
           </div>
-        ) : null}
+        ))}
         {props.underlay}
         {objects.map(drawObject)}
         {props.highlight ? (

@@ -26,6 +26,7 @@ export function scaleObject<T extends FloorplanCanvasObject>(obj: T, k: number, 
     return {
       ...base,
       points: obj.points.map((p) => ({ x: tidy(p.x * k), y: tidy(p.y * k) })),
+      ...(obj.nameAt ? { nameAt: { x: tidy(obj.nameAt.x * k), y: tidy(obj.nameAt.y * k) } } : {}),
       openings: obj.openings?.map((o) => ({ ...o, offset: tidy(o.offset * k), width: tidy(o.width * k) }))
     } as T;
   }
@@ -170,8 +171,16 @@ export function applyRoomUpdate(objects: FloorplanCanvasObject[], update: RoomUp
   // Partitions the plan had open stay open.
   const wasOpen = new Set((room.openings ?? []).filter((o) => o.open).map((o) => o.id));
   const openings = updated.openings?.map((o) => (o.kind === "partition" && wasOpen.has(o.id) ? { ...o, open: true } : o));
+  // Where the plan put the room's name (or that it hid it) is kept, as long as the spot is still in the room.
+  const label: Partial<FloorplanRoomObject> = {};
+  if (room.hideName) label.hideName = true;
+  if (room.nameAt) {
+    const spot = { x: room.x + room.nameAt.x, y: room.y + room.nameAt.y };
+    if (pointInPolygon(spot, roomWorldPoints(updated))) label.nameAt = { x: spot.x - updated.x, y: spot.y - updated.y };
+  }
   const next: FloorplanRoomObject = {
     ...updated,
+    ...label,
     ...(openings ? { openings } : {}),
     locked: room.locked,
     group: room.group,

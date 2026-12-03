@@ -104,6 +104,7 @@ import {
   objectBox,
   objectsPrintBounds,
   planPrintBounds,
+  unionBounds,
   printFit,
   printLayout,
   rotatePoint,
@@ -136,7 +137,7 @@ import type {
   ProjectListItem
 } from "@/types";
 import { floorplanVenueOf } from "@/lib/floorplans/venueRooms";
-import { planRoomFloors } from "@/lib/floorplans/floors";
+import { floorPages, planRoomFloors } from "@/lib/floorplans/floors";
 
 const PAPER_OPTIONS = PAPER_SIZE_OPTIONS.map((o) => ({ value: o.value, label: o.value }));
 const ORIENTATION_OPTIONS = [
@@ -376,25 +377,34 @@ export default function FloorplansPage() {
   );
   const totals = useMemo(() => planTotals(objects, tableGuests), [objects, tableGuests]);
   /** The venue-map floors the plan's rooms are on, lowest first: printing can give each a page. */
+  const roomFloors = useMemo(() => planRoomFloors(objects, venues), [objects, venues]);
   const planFloors = useMemo(() => {
-    const floors = Object.values(planRoomFloors(objects, venues)).sort((a, b) => a.order - b.order);
+    const floors = Object.values(roomFloors).sort((a, b) => a.order - b.order);
     return [...new Map(floors.map((f) => [f.key, f.name])).values()];
-  }, [objects, venues]);
+  }, [roomFloors]);
   const hasTables = objects.some((o) => o.type === "table");
   const wantedScale = fixedPointsPerUnit(print.fixedScale, unitsPerMetre);
 
-  const fit = useMemo(() => {
-    if (objects.length === 0) return null;
+  /** The printed pages: one, or one per floor, each with what it frames on the canvas. */
+  const printPages = useMemo(() => {
+    if (objects.length === 0) return [];
     const layout = printLayout(draft.canvas.paperSize, draft.canvas.orientation, print.legend);
-    return printFit(planPrintBounds(objects, unitsPerMetre), layout, wantedScale);
-  }, [objects, unitsPerMetre, draft.canvas.paperSize, draft.canvas.orientation, print.legend, wantedScale]);
-  const frame: Bounds | null = showFrame && fit ? fit.frame : null;
+    const pages = (print.pagePerFloor ? floorPages(objects, roomFloors, unitsPerMetre) : null) ?? [{ floor: null, objects }];
+    const paper = `${draft.canvas.paperSize} ${draft.canvas.orientation}`;
+    return pages.map((p) => ({
+      fit: printFit(planPrintBounds(p.objects, unitsPerMetre), layout, wantedScale),
+      label: p.floor ? `Print area · ${p.floor} · ${paper}` : `Print area · ${paper}`
+    }));
+  }, [objects, roomFloors, unitsPerMetre, draft.canvas.paperSize, draft.canvas.orientation, print.legend, print.pagePerFloor, wantedScale]);
+  const frames = useMemo(() => (showFrame ? printPages.map((p) => ({ bounds: p.fit.frame, label: p.label })) : []), [showFrame, printPages]);
+  const framesRef = useRef(frames);
+  framesRef.current = frames;
 
   // The checks and measurements compare every table with every other, so they follow a drag a moment
   // behind rather than on every frame of it, keeping the drag itself smooth.
   const settledObjects = useDeferredValue(objects);
   const planIssues = useMemo(() => buildPlanIssues(settledObjects, tableGuests, unitsPerMetre), [settledObjects, tableGuests, unitsPerMetre]);
-  const tooBigToPrint = Boolean(fit && wantedScale != null && !fit.fits);
+  const tooBigToPrint = wantedScale != null && printPages.some((p) => !p.fit.fits);
   const issues = useMemo(() => {
     const list: PlanIssue[] = [...planIssues];
     if (tooBigToPrint) {
@@ -543,20 +553,8 @@ export default function FloorplansPage() {
     const doc = draftRef.current;
     const viewport = canvasViewportRef.current;
     const bounds = objectsPrintBounds(doc.objects);
-    let target = bounds;
-    if (bounds && showFrameRef.current) {
-      // Fit the printed area, not just the objects, so the frame is never cut off.
-      const layout = printLayout(doc.canvas.paperSize, doc.canvas.orientation, resolvePrintOptions(doc.print).legend);
-      const doc2 = resolvePrintOptions(doc.print);
-      const upm = doc.canvas.unitsPerMetre && doc.canvas.unitsPerMetre > 0 ? doc.canvas.unitsPerMetre : null;
-      const f = printFit(planPrintBounds(doc.objects, upm), layout, fixedPointsPerUnit(doc2.fixedScale, upm)).frame;
-      target = {
-        minX: Math.min(bounds.minX, f.minX),
-        minY: Math.min(bounds.minY, f.minY),
-        maxX: Math.max(bounds.maxX, f.maxX),
-        maxY: Math.max(bounds.maxY, f.maxY)
-      };
-    }
+    // Fit the printed areas too, not just the objects, so no frame is cut off.
+    const target = bounds && showFrameRef.current ? unionBounds([bounds, ...framesRef.current.map((f) => f.bounds)]) : bounds;
     if (!target || !viewport) {
       setView({ zoom: 1, pan: { x: 0, y: 0 } });
       return;
@@ -801,7 +799,9 @@ export default function FloorplansPage() {
     if (!room.source) return null;
     const found = findRoomSource(venues, room.source);
     if (!found) return "a room template that has since been deleted";
-    return `${found.venue.name} › ${found.template.name}, version ${room.source.version}`;
+    // Rooms from different floors can sit side by side on a plan: say which floor this one is on.
+    const floor = roomFloors[room.id]?.floor;
+    return `${found.venue.name} › ${floor ? `${floor} › ` : ""}${found.template.name}, version ${room.source.version}`;
   }
 
   function openSaveTemplate(room: FloorplanRoomObject) {
@@ -2459,7 +2459,7 @@ export default function FloorplansPage() {
               {planFloors.length > 1 ? (
                 <Switch
                   label="A page per floor"
-                  hint={`Prints ${planFloors.join(", ")} on pages of their own.`}
+                  hint={`Prints ${planFloors.slice(0, -1).join(", ")} and ${planFloors[planFloors.length - 1]} on separate pages, each with its own totals.`}
                   checked={Boolean(print.pagePerFloor)}
                   onChange={(pagePerFloor) => setPrint({ pagePerFloor })}
                 />
@@ -2888,8 +2888,7 @@ export default function FloorplansPage() {
             onViewChange={(updater) => setView(updater)}
             viewportRef={canvasViewportRef}
             panActive={panTool || spaceDown}
-            frame={frame}
-            frameLabel={`Print area · ${draft.canvas.paperSize} ${draft.canvas.orientation}`}
+            frames={frames}
             tableGuests={tableGuests}
             colorByOccupancy={print.colorByOccupancy}
             unitsPerMetre={unitsPerMetre}
@@ -3426,7 +3425,7 @@ function FillPrompt({
 
   return (
     <Modal
-      title="Fill an area"
+      title={room?.name?.trim() ? `Fill ${room.name.trim()}` : "Fill an area"}
       size="sm"
       onClose={onCancel}
       footer={

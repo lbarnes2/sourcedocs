@@ -58,6 +58,12 @@ export function pointInPolygon(p: Point, points: Point[]): boolean {
   return inside;
 }
 
+/**
+ * A room name that was moved is drawn to scale, this tall (font size, in metres), so it fits the gap it
+ * was put in on paper as on screen. One left in the corner keeps a fixed size on screen.
+ */
+export const MOVED_NAME_SIZE_M = 0.6;
+
 /** Bounding box of the room's corners, relative to its x/y. */
 export function roomLocalBounds(room: Pick<FloorplanRoomObject, "points">) {
   const xs = room.points.map((p) => p.x);
@@ -75,7 +81,9 @@ export function normaliseRoom(room: FloorplanRoomObject): FloorplanRoomObject {
     ...room,
     x: tidy(room.x + b.minX),
     y: tidy(room.y + b.minY),
-    points: room.points.map((p) => ({ x: tidy(p.x - b.minX), y: tidy(p.y - b.minY) }))
+    points: room.points.map((p) => ({ x: tidy(p.x - b.minX), y: tidy(p.y - b.minY) })),
+    // The name stays where it was on the plan.
+    ...(room.nameAt ? { nameAt: { x: tidy(room.nameAt.x - b.minX), y: tidy(room.nameAt.y - b.minY) } } : {})
   };
 }
 

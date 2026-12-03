@@ -116,6 +116,10 @@ export interface FloorplanSeatingObject extends FloorplanBaseObject {
 export interface FloorplanRoomObject extends FloorplanBaseObject {
   type: "room";
   name?: string;
+  /** Where the name is drawn: its middle, relative to x/y like the corners. Unset: the top-left corner. */
+  nameAt?: { x: number; y: number };
+  /** Leave the name off the plan (and the printout), e.g. where furniture or a door would cover it. */
+  hideName?: boolean;
   points: Array<{ x: number; y: number }>;
   /** Locked rooms can't be moved or reshaped on the canvas (they can still be selected). */
   locked?: boolean;

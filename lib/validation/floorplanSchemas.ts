@@ -82,6 +82,8 @@ const seatingObjectSchema = objectBase.extend({
 const roomObjectSchema = objectBase.extend({
   type: z.literal("room"),
   name: z.string().max(200).optional(),
+  nameAt: z.object({ x: z.number().min(-40_000).max(40_000), y: z.number().min(-40_000).max(40_000) }).optional(),
+  hideName: z.boolean().optional(),
   points: z
     .array(z.object({ x: z.number().min(-40_000).max(40_000), y: z.number().min(-40_000).max(40_000) }))
     .min(3)
@@ -277,11 +279,7 @@ export const floorplanRoomTemplateSchema = z.object({
    * How far (metres) the room's origin moved on its own walls since it was loaded (moving the left or
    * top wall moves the origin). The room's place on the venue map moves by the same, so it stays put.
    */
-  mapShift: z.object({ x: z.number().finite().min(-10_000).max(10_000), y: z.number().finite().min(-10_000).max(10_000) }).optional(),
-  /** A new room drawn on the venue map: where it goes (metres). Ignored for a room the venue already has. */
-  mapPosition: z
-    .object({ floorId: z.string().trim().min(1).max(100), x: z.number().finite().min(-10_000).max(10_000), y: z.number().finite().min(-10_000).max(10_000) })
-    .optional()
+  mapShift: z.object({ x: z.number().finite().min(-10_000).max(10_000), y: z.number().finite().min(-10_000).max(10_000) }).optional()
 });
 
 

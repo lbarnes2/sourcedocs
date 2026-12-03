@@ -9,7 +9,7 @@
 import { objectBox, tableSeatCount } from "@/lib/floorplans/geometry";
 import { clampOffset, nearestWall, roomOpenings, roomWalls, type WallFrame } from "@/lib/floorplans/openings";
 import { pointInPolygon, polygonArea, roomFromWorldPoints, roomWorldPoints, type Point } from "@/lib/floorplans/room";
-import { seatingSeatCount } from "@/lib/floorplans/seating";
+import { seatingSeats } from "@/lib/floorplans/seating";
 import type { FloorplanCanvasObject, FloorplanOpening, FloorplanRoomObject } from "@/types";
 
 /** Facing walls further apart than this (metres) aren't one wall between two rooms. */
@@ -418,13 +418,36 @@ export function roomSpaces(objects: FloorplanCanvasObject[], unitsPerMetre: numb
     };
   });
 
+  const spaceAt = (p: Point) => spaces.find((s) => s.inside.some((pts) => pointInPolygon(p, pts)));
   for (const o of objects) {
     if (o.type !== "table" && o.type !== "seating") continue;
     const box = objectBox(o);
-    const at = spaces.find((s) => s.inside.some((pts) => pointInPolygon({ x: box.cx, y: box.cy }, pts)));
-    if (!at) continue;
-    at.space.seats += o.type === "table" ? tableSeatCount(o) : seatingSeatCount(o);
-    at.space.furniture.push(o.id);
+    const home = spaceAt({ x: box.cx, y: box.cy });
+    if (o.type === "table") {
+      if (!home) continue;
+      home.space.seats += tableSeatCount(o);
+      home.space.furniture.push(o.id);
+      continue;
+    }
+    // Theatre seating counts chair by chair, so a block standing across a closed partition counts in
+    // both rooms and the rooms add up to the total. Chairs in no room (in the wall gap) go with the
+    // block's middle, or failing that with the nearest room any of its chairs are in.
+    const rad = ((o.rotation ?? 0) * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const counts = new Map<(typeof spaces)[number], number>();
+    let loose = 0;
+    for (const seat of seatingSeats(o)) {
+      const at = spaceAt({ x: o.x + seat.x * cos - seat.y * sin, y: o.y + seat.x * sin + seat.y * cos });
+      if (at) counts.set(at, (counts.get(at) ?? 0) + 1);
+      else loose += 1;
+    }
+    const fallback = home ?? [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+    if (loose && fallback) counts.set(fallback, (counts.get(fallback) ?? 0) + loose);
+    for (const [at, n] of counts) {
+      at.space.seats += n;
+      at.space.furniture.push(o.id);
+    }
   }
   return spaces.map((s) => s.space);
 }

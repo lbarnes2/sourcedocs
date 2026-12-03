@@ -51,10 +51,8 @@ export function withRoomTemplate(venue: Venue, template: FloorplanRoomTemplate, 
     ? { mapPosition: mapShift ? { ...at, x: round(at.x + mapShift.x), y: round(at.y + mapShift.y) } : at }
     : {};
   // Unchanged walls mean an unmoved origin, whatever the client worked out.
-  // A room drawn straight onto the venue map comes with its place, on a floor the map has.
-  const placed = template.mapPosition && venue.floorplan?.floors?.some((f) => f.id === template.mapPosition?.floorId);
   const floorplan = !before
-    ? { version: 1, updatedAt: now, ...content, ...(placed ? { mapPosition: template.mapPosition } : {}) }
+    ? { version: 1, updatedAt: now, ...content }
     : sameTemplateContent(before, content)
       ? { version: before.version, updatedAt: before.updatedAt, ...content, ...kept }
       : { version: before.version + 1, updatedAt: now, ...content, ...shifted };

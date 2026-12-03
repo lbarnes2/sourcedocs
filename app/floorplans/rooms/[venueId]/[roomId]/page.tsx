@@ -580,8 +580,7 @@ export default function RoomTemplateEditorPage() {
             onViewChange={(updater) => setView(updater)}
             viewportRef={viewportRef}
             panActive={panTool || spaceDown}
-            frame={null}
-            frameLabel=""
+            frames={[]}
             tableGuests={null}
             colorByOccupancy={false}
             unitsPerMetre={UPM}

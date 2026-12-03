@@ -344,7 +344,7 @@ export function buildMeasurements(
       label: "Floor area per seat",
       value: `${(area / capacity).toFixed(2)} m²`,
       detail: `${area.toFixed(0)} m² of room${counted.length === 1 && counted[0].rooms.length === 1 ? "" : "s"}${
-        left ? `; ${left} space${left === 1 ? "" : "s"} without seats left out` : ""
+        left ? `; ${left} room${left === 1 ? "" : "s"} without seats left out` : ""
       }`,
       highlight: { polygons: counted.flatMap(outlinesOf) },
       objectIds: counted.flatMap((s) => s.rooms.map((r) => r.id))

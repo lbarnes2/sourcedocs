@@ -2594,6 +2594,10 @@ input.menu-item-title {
 .fp-frame-label {
   position: absolute;
   left: 0;
+  /* Frames side by side (a page per floor) keep their labels to their own width. */
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--accent);
   font-weight: 600;
@@ -2883,6 +2887,19 @@ button.fp-obj--room:hover .fp-room-wall {
   font-weight: 700;
   white-space: nowrap;
   pointer-events: none;
+}
+
+/* A room's name can be dragged to a clear spot. */
+.fp-room-name--grab {
+  pointer-events: auto;
+  cursor: move;
+}
+
+/* The picked room's name, drawn above the furniture so it can be grabbed even where something covers it. */
+.fp-room-name--picked {
+  outline: 1px dashed var(--accent);
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.85);
 }
 
 .fp-room-overlay,

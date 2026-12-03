@@ -5,10 +5,11 @@
  * map, so it follows the map.
  */
 import { objectBox } from "@/lib/floorplans/geometry";
-import { pointInPolygon, roomWorldPoints } from "@/lib/floorplans/room";
+import { pointInPolygon, roomWorldPoints, type Point } from "@/lib/floorplans/room";
 import type { FloorplanCanvasObject, FloorplanRoomObject, FloorplanVenue } from "@/types";
 
-export type RoomFloor = { key: string; name: string; order: number };
+/** `name` is for page titles (with the venue's name when the plan uses two venues); `floor` is just the floor's. */
+export type RoomFloor = { key: string; name: string; floor: string; order: number };
 /** Plan room id → its floor. Rooms not on a venue map are left out. */
 export type RoomFloors = Record<string, RoomFloor>;
 
@@ -28,6 +29,7 @@ export function planRoomFloors(objects: FloorplanCanvasObject[], venues: Floorpl
       key: `${venue.id}:${floor.id}`,
       // With rooms from two venues, say which venue's floor it is.
       name: used.length > 1 ? `${venue.name}, ${floor.name}` : floor.name,
+      floor: floor.name,
       order: vi * 1000 + fi
     };
   }
@@ -37,6 +39,22 @@ export function planRoomFloors(objects: FloorplanCanvasObject[], venues: Floorpl
 /** How many floors a plan's rooms are on. */
 export function planFloorCount(floors: RoomFloors): number {
   return new Set(Object.values(floors).map((f) => f.key)).size;
+}
+
+/** How far outside a room's walls something can stand and still count as in it (metres): a wall gap. */
+const REACH_M = 1;
+
+function distanceToOutline(p: Point, pts: Point[]): number {
+  let best = Infinity;
+  pts.forEach((a, i) => {
+    const b = pts[(i + 1) % pts.length];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0;
+    best = Math.min(best, Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy));
+  });
+  return best;
 }
 
 export interface FloorPage {
@@ -50,18 +68,32 @@ export interface FloorPage {
  * and whatever stands inside them. Rooms on no floor (and what's in them) get an "Other rooms" page; other
  * things outside every room, such as notes, go on every page. Null when the rooms are on fewer than two floors.
  */
-export function floorPages(objects: FloorplanCanvasObject[], floors: RoomFloors): FloorPage[] | null {
+export function floorPages(
+  objects: FloorplanCanvasObject[],
+  floors: RoomFloors,
+  unitsPerMetre?: number | null
+): FloorPage[] | null {
   if (planFloorCount(floors) < 2) return null;
   const rooms = objects.filter((o): o is FloorplanRoomObject => o.type === "room");
   const outlines = rooms.map((r) => ({ room: r, points: roomWorldPoints(r) }));
+  const reach = REACH_M * (unitsPerMetre && unitsPerMetre > 0 ? unitsPerMetre : 24);
   /** The floor key (or "" for a room on no floor) each object goes with; undefined for outside every room. */
   const keyOf = (o: FloorplanCanvasObject): string | undefined => {
     if (o.type === "room") return floors[o.id]?.key ?? "";
     if (o.roomId && rooms.some((r) => r.id === o.roomId)) return floors[o.roomId]?.key ?? "";
     const b = objectBox(o);
     // Context rooms (an atrium around the others, say) give way to a plan room the object is in.
-    const inside = outlines.filter((x) => pointInPolygon({ x: b.cx, y: b.cy }, x.points));
-    const hit = inside.find((x) => !x.room.context) ?? inside[0];
+    const c = { x: b.cx, y: b.cy };
+    const inside = outlines.filter((x) => pointInPolygon(c, x.points));
+    // Something standing across a wall (seating across an open partition, centred in the wall gap) goes
+    // with the nearest room within reach of its middle.
+    const near = inside.length
+      ? null
+      : outlines
+          .map((x) => ({ x, d: distanceToOutline(c, x.points) }))
+          .filter((e) => e.d <= reach)
+          .sort((p, q) => Number(Boolean(p.x.room.context)) - Number(Boolean(q.x.room.context)) || p.d - q.d)[0]?.x;
+    const hit = inside.find((x) => !x.room.context) ?? inside[0] ?? near;
     return hit ? (floors[hit.room.id]?.key ?? "") : undefined;
   };
   const keys = objects.map(keyOf);

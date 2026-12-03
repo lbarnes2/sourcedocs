@@ -360,6 +360,7 @@ export function Inspector({
             roomTemplate={selectionCount === 1 ? roomTemplate : undefined}
             roomGroup={selectionCount === 1 ? roomGroup : undefined}
             doorways={selectionCount === 1 ? doorways : undefined}
+            multiple={selectionCount > 1}
           />
         ) : null}
 
@@ -506,7 +507,8 @@ export function Inspector({
                     ? "room"
                     : "shape"}{" "}
             of the
-            same kind. Grid snap is {gridSize} units.
+            same kind. Grid snap is{" "}
+            {unitsPerMetre ? `${Number((gridSize / unitsPerMetre).toFixed(2))} m` : `${gridSize} units`}.
           </p>
         ) : null}
       </div>
@@ -1111,7 +1113,8 @@ function RoomFields({
   onOpeningId,
   roomTemplate,
   roomGroup,
-  doorways
+  doorways,
+  multiple = false
 }: {
   room: FloorplanRoomObject;
   unitsPerMetre: number | null;
@@ -1124,7 +1127,30 @@ function RoomFields({
   roomGroup?: { names: string[]; locked: boolean; onLock: (locked: boolean) => void; onDetach: () => void };
   /** Doors: the rooms they can lead to, and the room each opens into on this plan (by opening id). */
   doorways?: Doorways;
+  /** Several rooms selected: only what makes sense for all of them at once (a name or walls doesn't). */
+  multiple?: boolean;
 }) {
+  if (multiple) {
+    return (
+      <>
+        <p className="field-hint" style={{ margin: 0 }}>
+          Select one room to change its name, walls, doors and windows.
+        </p>
+        <Switch
+          label="Locked"
+          hint="Locked rooms can't be moved or reshaped on the plan, so they stay put while you arrange furniture."
+          checked={Boolean(room.locked)}
+          onChange={(locked) => patchRoom((r) => ({ ...r, locked: locked || undefined }))}
+        />
+        <Switch
+          label="Context rooms"
+          hint="Drawn faded, for orientation: where guests arrive, where registration is. Left out of floor area and exits."
+          checked={Boolean(room.context)}
+          onChange={(context) => patchRoom((r) => ({ ...r, context: context || undefined }))}
+        />
+      </>
+    );
+  }
   const lengths = wallLengths(room.points);
   const upm = unitsPerMetre;
   const area = polygonArea(room.points);
@@ -1139,6 +1165,25 @@ function RoomFields({
           onChange={(e) => patchRoom((r) => ({ ...r, name: e.target.value || undefined }), "room-name")}
         />
       </Field>
+      {room.name?.trim() ? (
+        <>
+          <Switch
+            label="Show the name on the plan"
+            hint={
+              room.hideName
+                ? "Hidden on the plan and the printout. It still shows in lists and the measurements."
+                : "Drag the name on the plan to a spot clear of furniture and doors. Once moved, it's drawn to scale, the size it prints."
+            }
+            checked={!room.hideName}
+            onChange={(shown) => patchRoom((r) => ({ ...r, hideName: shown ? undefined : true }))}
+          />
+          {room.nameAt && !room.hideName ? (
+            <button type="button" className="btn-sm" onClick={() => patchRoom(({ nameAt: _nameAt, ...r }) => r)}>
+              Put the name back in the corner
+            </button>
+          ) : null}
+        </>
+      ) : null}
       <p className="field-hint" style={{ margin: 0 }}>
         {upm
           ? `Area ${(area / (upm * upm)).toFixed(1)} m² · walls ${(polygonPerimeter(room.points) / upm).toFixed(1)} m`

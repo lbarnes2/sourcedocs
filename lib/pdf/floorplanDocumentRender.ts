@@ -35,7 +35,7 @@ import {
 } from "@/lib/floorplans/geometry";
 import { planTotals } from "@/lib/floorplans/checks";
 import { doorLeafPath, outsideReach, roomOpenings, roomWalls, wallRunsPath } from "@/lib/floorplans/openings";
-import { roomWorldPoints } from "@/lib/floorplans/room";
+import { MOVED_NAME_SIZE_M, roomWorldPoints } from "@/lib/floorplans/room";
 import {
   borrowedOpenings,
   doorLinks,
@@ -389,7 +389,7 @@ export async function renderFloorplanDocumentPdf(
   const guests = renderOptions.tableGuests ?? null;
   const seatsByTable = new Map<string, number>();
   // A page per floor when asked for and the rooms are on two or more of them; otherwise one page.
-  const pages = (print.pagePerFloor && renderOptions.roomFloors ? floorPages(fullDoc.objects, renderOptions.roomFloors) : null) ?? [
+  const pages = (print.pagePerFloor && renderOptions.roomFloors ? floorPages(fullDoc.objects, renderOptions.roomFloors, fullDoc.canvas.unitsPerMetre) : null) ?? [
     { floor: null, objects: fullDoc.objects }
   ];
   for (const part of pages) await drawPlanPage({ ...fullDoc, objects: part.objects }, part.floor);
@@ -719,18 +719,27 @@ export async function renderFloorplanDocumentPdf(
             doorLabels.push(() => page.drawText(label, { x: p.x - w / 2, y: p.y - size * 0.35, size, font: bodyBold, color }));
           }
         }
-        const name = item.name?.trim();
+        const name = item.hideName ? "" : item.name?.trim();
         if (name) {
           const b = objectBodyBounds(item);
-          const fitted = fitTextSingleLine(bodyBold, name, Math.max(20, (b.maxX - b.minX) * scale - 12), 11, 6);
+          // A moved name is to scale, as on the canvas, so it fits the gap it was put in (6 pt at the least).
+          // One in the corner is as big as the room's width allows.
+          const toScale = MOVED_NAME_SIZE_M * (unitsPerMetre ?? DEFAULT_UNITS_PER_METRE) * scale;
+          const biggest = item.nameAt ? Math.max(6, Math.min(14, toScale)) : 11;
+          const fitted = fitTextSingleLine(bodyBold, name, Math.max(20, (b.maxX - b.minX) * scale - 12), biggest, 6);
           const size = fitted.size;
-          page.drawText(fitted.line, {
-            x: toX(b.minX) + wall / 2 + 5,
-            y: toY(b.minY) - wall / 2 - 4 - size,
-            size,
-            font: bodyBold,
-            color: wallColor
-          });
+          // Moved on the plan: centred on its spot, but kept inside the walls (print text is bigger next to
+          // the room than on screen). Otherwise inside the top-left corner.
+          const w = bodyBold.widthOfTextAtSize(fitted.line, size);
+          const within = (v: number, lo: number, hi: number) => (lo > hi ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, v)));
+          const pad = wall / 2 + 3;
+          const at = item.nameAt
+            ? {
+                x: within(toX(item.x + item.nameAt.x), toX(b.minX) + pad + w / 2, toX(b.maxX) - pad - w / 2) - w / 2,
+                y: within(toY(item.y + item.nameAt.y), toY(b.maxY) + pad + size / 2, toY(b.minY) - pad - size / 2) - size * 0.35
+              }
+            : { x: toX(b.minX) + wall / 2 + 5, y: toY(b.minY) - wall / 2 - 4 - size };
+          page.drawText(fitted.line, { ...at, size, font: bodyBold, color: wallColor });
         }
         continue;
       }
