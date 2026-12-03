@@ -33,9 +33,14 @@ export type DoorLink = {
   open: boolean;
   /** Open partitions: the floor across the wall gap. Only one side of a matched pair has it. */
   strip: Point[] | null;
-  /** The opening's two ends on this room's wall, and the points facing them on the other room's wall. */
+  /**
+   * The stretch of the opening that faces the other room's wall: its ends on this room's wall, the points
+   * facing them on the other room's wall, and where it sits along this room's wall. A partition only
+   * opens over this stretch; the rest of it faces nothing and stays wall.
+   */
   ends: [Point, Point];
   across: [Point, Point];
+  span: { offset: number; width: number };
 };
 
 export const linkKey = (roomId: string, openingId: string) => `${roomId}:${openingId}`;
@@ -80,8 +85,17 @@ export function doorLinks(objects: FloorplanCanvasObject[], unitsPerMetre: numbe
           const along = (g.centre.x - w.a.x) * w.ux + (g.centre.y - w.a.y) * w.uy;
           if (along < 0 || along > w.len) continue;
           if (best && gap >= best.gap) continue;
-          const width = Math.min(g.width, w.len);
-          const offset = clampOffset(w.len, width, along);
+          // The stretch of the opening that faces this wall, along each wall.
+          const tOwn = (p: Point) => (p.x - g.wall.a.x) * g.wall.ux + (p.y - g.wall.a.y) * g.wall.uy;
+          const tOther = (p: Point) => (p.x - w.a.x) * w.ux + (p.y - w.a.y) * w.uy;
+          const across: [Point, Point] = [onWall(w, g.start), onWall(w, g.end)];
+          const ends: [Point, Point] = [onWall(g.wall, across[0]), onWall(g.wall, across[1])];
+          const own = [tOwn(ends[0]), tOwn(ends[1])];
+          const other = [tOther(across[0]), tOther(across[1])];
+          // Doors are small: they cut their own width. Partitions open only where the walls face.
+          const width = partition ? Math.abs(other[1] - other[0]) : Math.min(g.width, w.len);
+          if (width <= 0) continue;
+          const offset = partition ? (other[0] + other[1]) / 2 : clampOffset(w.len, width, along);
           const matched = (b.room.openings ?? []).find((o) => {
             if (o.wall !== i || o.kind === "window" || isPartitionKind(o) !== partition) return false;
             const ow = Math.min(o.width, w.len);
@@ -100,8 +114,9 @@ export function doorLinks(objects: FloorplanCanvasObject[], unitsPerMetre: numbe
               partition,
               open: false,
               strip: null,
-              ends: [g.start, g.end],
-              across: [onWall(w, g.start), onWall(w, g.end)]
+              ends,
+              across,
+              span: { offset: (own[0] + own[1]) / 2, width: Math.abs(own[1] - own[0]) }
             }
           };
         }
@@ -136,10 +151,21 @@ export function borrowedOpenings(links: DoorLink[]): Map<string, FloorplanOpenin
   return out;
 }
 
-/** The room as drawn: its own openings plus the doorways other rooms open into it. */
-export function withBorrowedOpenings(room: FloorplanRoomObject, borrowed: Map<string, FloorplanOpening[]>): FloorplanRoomObject {
+/**
+ * The room as drawn: its own openings plus the doorways other rooms open into it, with open partitions
+ * cut down to the stretch facing the room next door (`open`, from `openPartitions`).
+ */
+export function withBorrowedOpenings(
+  room: FloorplanRoomObject,
+  borrowed: Map<string, FloorplanOpening[]>,
+  open?: Map<string, { strip: Point[] | null; span: { offset: number; width: number } }>
+): FloorplanRoomObject {
   const extra = borrowed.get(room.id);
-  return extra?.length ? { ...room, openings: [...(room.openings ?? []), ...extra] } : room;
+  const own = (room.openings ?? []).map((o) => {
+    const span = open?.get(linkKey(room.id, o.id))?.span;
+    return span ? { ...o, offset: span.offset, width: span.width } : o;
+  });
+  return extra?.length || open ? { ...room, openings: [...own, ...(extra ?? [])] } : room;
 }
 
 /** True for an opening added by `borrowedOpenings` (drawn, but not the room's own). */
@@ -150,11 +176,11 @@ export const isBorrowedOpening = (o: FloorplanOpening) => o.id.includes("~");
  * for the side that draws it). A partition missing here is closed: open ones with no room on the other
  * side stay closed.
  */
-export function openPartitions(links: DoorLink[]): Map<string, { strip: Point[] | null }> {
-  const out = new Map<string, { strip: Point[] | null }>();
+export function openPartitions(links: DoorLink[]): Map<string, { strip: Point[] | null; span: { offset: number; width: number } }> {
+  const out = new Map<string, { strip: Point[] | null; span: { offset: number; width: number } }>();
   for (const l of links) {
     if (!l.partition || !l.open) continue;
-    out.set(linkKey(l.roomId, l.openingId), { strip: l.strip });
+    out.set(linkKey(l.roomId, l.openingId), { strip: l.strip, span: l.span });
   }
   return out;
 }

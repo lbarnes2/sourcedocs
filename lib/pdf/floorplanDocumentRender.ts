@@ -628,7 +628,7 @@ export async function renderFloorplanDocumentPdf(
           drawPolygon(page, strip.map((q) => ({ x: toX(q.x), y: toY(q.y) })), { color: floor, borderColor: floor, borderWidth: 0 });
         }
       }
-      const drawn = withBorrowedOpenings(item, borrowed);
+      const drawn = withBorrowedOpenings(item, borrowed, partitionsOpen);
       page.drawSvgPath(wallRunsPath(drawn, walls, toSvg), { x: 0, y: 0, borderColor: wallColor, borderWidth: wall });
       // Open partitions: the walls either side of the gap carry on across it.
       for (const o of item.openings ?? []) {

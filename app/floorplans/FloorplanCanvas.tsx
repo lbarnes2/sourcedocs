@@ -1072,7 +1072,7 @@ export function FloorplanCanvas(props: Props) {
       const walls = roomWalls(obj);
       const local = { x: -(box.cx - box.w / 2), y: -(box.cy - box.h / 2) };
       // Drawn with the doorways of rooms next door cut through its walls too.
-      const drawn = withBorrowedOpenings(obj, doorways.borrowed);
+      const drawn = withBorrowedOpenings(obj, doorways.borrowed, doorways.open);
       const openings = roomOpenings(drawn, walls);
       return (
         <button
