@@ -1,13 +1,14 @@
 import { readFile } from "node:fs/promises";
 import { embedRasterDataUrl } from "@/lib/pdf/imageFormat";
 import path from "node:path";
-import { PDFDocument, degrees, rgb } from "pdf-lib";
+import { PDFDocument, clip, degrees, endPath, popGraphicsState, pushGraphicsState, rectangle, rgb } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import type { FloorplanDocument } from "@/types";
 import { pdfPageDimensions } from "@/lib/paperSizes";
 import { fitTextToFont, titleFontFor } from "@/lib/pdf/fontText";
 import { hexToRgb } from "@/lib/pdf/color";
 import type { PDFFont, PDFPage } from "pdf-lib";
+import { floorPages, type RoomFloors } from "@/lib/floorplans/floors";
 import {
   DEFAULT_FILLS,
   DEFAULT_UNITS_PER_METRE,
@@ -21,7 +22,7 @@ import {
   ratioForScale,
   objectBox,
   objectBodyBounds,
-  objectsPrintBounds,
+  planPrintBounds,
   occupancyStatus,
   printFit,
   printLayout,
@@ -34,7 +35,18 @@ import {
 } from "@/lib/floorplans/geometry";
 import { planTotals } from "@/lib/floorplans/checks";
 import { doorLeafPath, outsideReach, roomOpenings, roomWalls, wallRunsPath } from "@/lib/floorplans/openings";
-import { roomWorldPoints } from "@/lib/floorplans/room";
+import { MOVED_NAME_SIZE_M, roomWorldPoints } from "@/lib/floorplans/room";
+import {
+  borrowedOpenings,
+  doorLinks,
+  isBorrowedOpening,
+  linkKey,
+  openPartitions,
+  planOpeningLabels,
+  roomSpaces,
+  withBorrowedOpenings,
+  type RoomNames
+} from "@/lib/floorplans/spaces";
 import { seatingNameBand, seatingPositions, seatingSeats } from "@/lib/floorplans/seating";
 
 /** The wheelchair symbol (same drawing as on the canvas), in a 24-unit box. */
@@ -122,6 +134,10 @@ async function embedLogoFromDataUrl(
 export interface FloorplanRenderOptions {
   /** Guest list for the linked project; enables counts, occupancy colours and the guest list page. */
   tableGuests?: TableGuestMap | null;
+  /** Venue room names, for door labels such as "To Atrium". */
+  roomNames?: RoomNames | null;
+  /** Which venue-map floor each room is on, for printing a page per floor. */
+  roomFloors?: RoomFloors | null;
 }
 
 type Rgb = ReturnType<typeof rgb>;
@@ -131,6 +147,12 @@ const LOGO_TOP_GAP = 8;
 
 const FRAME_BORDER: Rgb = rgb(0.58, 0.64, 0.72);
 const OUTLINE: Rgb = hexToRgb(OUTLINE_COLOR, "#8092a8");
+
+/** Context rooms and their fixtures print washed out: most of the way to white. */
+function fadeRgb(c: Rgb): Rgb {
+  const k = 0.4;
+  return rgb(1 - (1 - c.red) * k, 1 - (1 - c.green) * k, 1 - (1 - c.blue) * k);
+}
 
 /** Polygon through PDF-space points; pdf-lib's SVG path origin is y-flipped, so negate y. */
 function drawPolygon(
@@ -171,6 +193,8 @@ function drawLegend(
   layout: ReturnType<typeof printLayout>,
   opts: {
     summary: string;
+    /** Seats room by room, added after the totals when the line has room for it. */
+    rooms?: string;
     occupancyKey: boolean;
     scaleBar: { points: number; label: string } | null;
     scaleNote: string | null;
@@ -187,7 +211,9 @@ function drawLegend(
   });
   const textColor = rgb(0.2, 0.26, 0.33);
   const statuses = opts.occupancyKey ? (Object.keys(OCCUPANCY_COLORS) as Array<keyof typeof OCCUPANCY_COLORS>) : [];
-  const summaryW = fonts.bold.widthOfTextAtSize(opts.summary, 9.5);
+  const withRooms = opts.rooms ? `${opts.summary}  ·  ${opts.rooms}` : opts.summary;
+  const summary = fonts.bold.widthOfTextAtSize(withRooms, 9.5) <= right - left ? withRooms : opts.summary;
+  const summaryW = fonts.bold.widthOfTextAtSize(summary, 9.5);
   const keyW = statuses.reduce((w, status) => w + 13 + fonts.body.widthOfTextAtSize(OCCUPANCY_LABELS[status], 8.5) + 12, 0);
   const scaleW = scaleMarksWidth(fonts, opts.scaleBar, opts.scaleNote);
   // One line when everything fits; otherwise totals and key on top, the scale underneath on the right.
@@ -195,7 +221,7 @@ function drawLegend(
   const topBase = oneLine ? base : base + 6.5;
   const scaleBase = oneLine ? base : base - 7;
 
-  page.drawText(opts.summary, { x: left, y: topBase, size: 9.5, font: fonts.bold, color: textColor });
+  page.drawText(summary, { x: left, y: topBase, size: 9.5, font: fonts.bold, color: textColor });
   let cursor = left + summaryW + 22;
   statuses.forEach((status) => {
     page.drawRectangle({
@@ -349,7 +375,7 @@ function drawGuestListPages(
 }
 
 export async function renderFloorplanDocumentPdf(
-  docInput: FloorplanDocument,
+  fullDoc: FloorplanDocument,
   renderOptions: FloorplanRenderOptions = {}
 ): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
@@ -359,416 +385,493 @@ export async function renderFloorplanDocumentPdf(
   const bodyBold = await pdf.embedFont(fontBytes.bodyBold, { subset: true });
   const soraTitleFont = await pdf.embedFont(fontBytes.title, { subset: false });
 
-  const print = resolvePrintOptions(docInput.print);
+  const print = resolvePrintOptions(fullDoc.print);
   const guests = renderOptions.tableGuests ?? null;
-  const layout = printLayout(docInput.canvas.paperSize, docInput.canvas.orientation, print.legend);
-  const { width, height, margin, bodyTop } = layout;
-  const page = pdf.addPage([width, height]);
-  const logoXInset = 24;
-  const logoGap = 16;
-  const logoWidth = 86;
-  const titleBandMaxW = Math.max(100, width - 2 * (logoXInset + logoWidth + logoGap));
-  const headerH = layout.headerH;
-
-  page.drawRectangle({ x: 0, y: height - headerH, width, height: headerH, color: rgb(1, 1, 1) });
-  const titleRaw = docInput.metadata.title || docInput.themeSnapshot.eventName || "Floorplan";
-  const titleFont = titleFontFor([titleRaw], soraTitleFont, bodyBold);
-  const titleText = fitTextToFont(titleRaw, titleFont);
-  const titleFit = fitTextSingleLine(titleFont, titleText, titleBandMaxW, 30, 12);
-  /** Sora caps stand ~0.73em tall (accents a little more); keep a 12pt margin above them. */
-  const titleBaselineY = height - 12 - titleFit.size * 0.76;
-  const titleWidth = titleFont.widthOfTextAtSize(titleFit.line, titleFit.size);
-  page.drawText(titleFit.line, {
-    x: (width - titleWidth) / 2,
-    y: titleBaselineY,
-    size: titleFit.size,
-    font: titleFont,
-    color: rgb(0.04, 0.18, 0.26)
-  });
-
-  const subtitleRaw = (docInput.metadata.subtitle || docInput.themeSnapshot.eventSubtitle || "").trim();
-  let subtitleBaselineY = titleBaselineY - 10;
-  if (subtitleRaw) {
-    const subtitleFit = fitTextSingleLine(bodyFont, subtitleRaw, titleBandMaxW, 12, 7);
-    subtitleBaselineY = titleBaselineY - titleFit.size * 0.85 - subtitleFit.size * 0.35;
-    const subtitleWidth = bodyFont.widthOfTextAtSize(subtitleFit.line, subtitleFit.size);
-    page.drawText(subtitleFit.line, {
-      x: (width - subtitleWidth) / 2,
-      y: Math.max(height - headerH + 8, subtitleBaselineY),
-      size: subtitleFit.size,
-      font: bodyFont,
-      color: rgb(0.26, 0.33, 0.4)
-    });
-  }
-  const titleCenterY =
-    subtitleRaw && subtitleBaselineY < titleBaselineY
-      ? (titleBaselineY + titleFit.size * 0.35 + subtitleBaselineY + 2) / 2
-      : titleBaselineY - titleFit.size * 0.15;
-  // Keep at least LOGO_TOP_GAP between the logo and the top of the page.
-  const logoMaxHeight = Math.min(LOGO_MAX_HEIGHT, 2 * (height - LOGO_TOP_GAP - titleCenterY));
-  await embedLogoFromDataUrl(pdf, page, docInput.themeSnapshot.clientLogoDataUrl, {
-    x: logoXInset,
-    centerY: titleCenterY,
-    maxWidth: logoWidth,
-    maxHeight: logoMaxHeight,
-    align: "left"
-  });
-  await embedLogoFromDataUrl(pdf, page, docInput.themeSnapshot.venueLogoDataUrl, {
-    x: width - logoXInset - logoWidth,
-    centerY: titleCenterY,
-    maxWidth: logoWidth,
-    maxHeight: logoMaxHeight,
-    align: "right"
-  });
-
-  page.drawRectangle({
-    x: margin,
-    y: margin,
-    width: width - margin * 2,
-    height: bodyTop - margin,
-    borderWidth: 1.3,
-    borderColor: FRAME_BORDER,
-    color: rgb(0.99, 0.995, 1)
-  });
-
-  const unitsPerMetre = docInput.canvas.unitsPerMetre && docInput.canvas.unitsPerMetre > 0 ? docInput.canvas.unitsPerMetre : null;
-  const wantedScale = fixedPointsPerUnit(print.fixedScale, unitsPerMetre);
-  const fit = printFit(objectsPrintBounds(docInput.objects), layout, wantedScale);
-  const { scale, frame } = fit;
-  const toX = (x: number) => layout.contentLeft + (x - frame.minX) * scale;
-  const toY = (y: number) => layout.contentBottom + layout.contentHeight - (y - frame.minY) * scale;
-  const strokeWidth = Math.max(0.7, Math.min(1.6, scale));
-  const textColor = hexToRgb(docInput.themeSnapshot.textColor, "#1a2430");
   const seatsByTable = new Map<string, number>();
-
-  for (const item of docInput.objects) {
-    const box = objectBox(item);
-    const cx = toX(box.cx);
-    const cy = toY(box.cy);
-
-    if (item.type === "table") {
-      const seats = tableSeatCount(item);
-      const key = tableKey(item.tableNumber);
-      if (!seatsByTable.has(key)) seatsByTable.set(key, seats);
-      const guestCount = guestCountFor(key, guests);
-
-      const chair = chairMetrics(item);
-      for (const off of seatOffsets(item)) {
-        page.drawCircle({
-          x: toX(item.x + off.x),
-          y: toY(item.y + off.y),
-          size: chair.radius * scale,
-          color: rgb(0.83, 0.9, 0.95),
-          borderWidth: Math.max(0.45, strokeWidth * 0.65),
-          borderColor: rgb(0.5, 0.57, 0.66)
-        });
-      }
-
-      const status: OccupancyStatus =
-        print.colorByOccupancy && guestCount != null ? occupancyStatus(seats, guestCount) : "none";
-      const fill = hexToRgb(
-        item.fill ?? (status !== "none" ? OCCUPANCY_COLORS[status] : DEFAULT_FILLS.table),
-        DEFAULT_FILLS.table
-      );
-      const style = { color: fill, borderColor: rgb(0.5, 0.57, 0.66), borderWidth: strokeWidth };
-      if (tableShape(item) === "round") {
-        page.drawCircle({ x: cx, y: cy, size: item.radius * scale, ...style });
-      } else {
-        const corners = [
-          [-1, -1],
-          [1, -1],
-          [1, 1],
-          [-1, 1]
-        ].map(([sx, sy]) => {
-          const p = rotatePoint({ x: (sx * box.w) / 2, y: (sy * box.h) / 2 }, box.rotation);
-          return { x: toX(box.cx + p.x), y: toY(box.cy + p.y) };
-        });
-        drawPolygon(page, corners, style);
-      }
-
-      const customLabel = item.label?.trim();
-      let label = customLabel || `Table ${item.tableNumber}`;
-      const showCount = print.guestCounts && guestCount != null;
-      const innerW = tableShape(item) === "round" ? box.w * scale : Math.min(box.w, box.h * 2.6) * scale;
-      const mainMax = Math.min(15, Math.max(8, innerW / 6.5));
-      const maxLabelW = (innerW - 5) * 0.95;
-      // At small print scales "Table 12" can't fit legibly; the number alone still can.
-      if (!customLabel && bodyBold.widthOfTextAtSize(label, 6) > maxLabelW) label = item.tableNumber;
-      if (showCount) {
-        const sub = `${guestCount}/${seats}`;
-        const mainSize = fitTextSingleLine(bodyBold, label, maxLabelW, mainMax, 4.5).size;
-        const subSize = Math.max(5.5, mainSize * 0.78);
-        const total = mainSize + subSize * 1.15;
-        drawCentered(page, bodyBold, label, cx, cy + total / 2 - mainSize * 0.78, maxLabelW, mainMax, 4.5, textColor);
-        drawCentered(page, bodyFont, sub, cx, cy + total / 2 - mainSize - subSize * 0.95, maxLabelW, subSize, 5, textColor);
-      } else {
-        drawCentered(page, bodyBold, label, cx, cy - mainMax * 0.35, maxLabelW, mainMax, 4.5, textColor);
-      }
-      continue;
-    }
-
-    if (item.type === "seating") {
-      // All the chairs in one path, then all the backrests in another: thousands of seats stay quick.
-      const back = Math.max(0.6, item.chairDepth * 0.22);
-      // A rectangle in a chair's own frame (centred on the chair, turned by its angle), placed on the page.
-      const quad = (seat: { x: number; y: number; angle: number }, x0: number, y0: number, x1: number, y1: number) =>
-        [
-          [x0, y0],
-          [x1, y0],
-          [x1, y1],
-          [x0, y1]
-        ]
-          .map(([x, y], i) => {
-            const t = rotatePoint({ x, y }, seat.angle);
-            const p = rotatePoint({ x: seat.x + t.x, y: seat.y + t.y }, box.rotation);
-            return `${i === 0 ? "M" : "L"} ${toX(box.cx + p.x).toFixed(2)} ${(-toY(box.cy + p.y)).toFixed(2)}`;
-          })
-          .join(" ") + " Z";
-      const seats: string[] = [];
-      const backs: string[] = [];
-      const hw = item.chairWidth / 2;
-      const hd = item.chairDepth / 2;
-      for (const seat of seatingSeats(item)) {
-        seats.push(quad(seat, -hw, -hd, hw, hd));
-        backs.push(quad(seat, -hw, hd - back, hw, hd));
-      }
-      if (seats.length) {
-        page.drawSvgPath(seats.join(" "), {
-          x: 0,
-          y: 0,
-          color: rgb(0.83, 0.9, 0.95),
-          borderColor: rgb(0.5, 0.57, 0.66),
-          borderWidth: Math.max(0.3, strokeWidth * 0.5)
-        });
-        page.drawSvgPath(backs.join(" "), { x: 0, y: 0, color: rgb(0.5, 0.57, 0.66) });
-      }
-      // Wheelchair spaces: a blue square with the symbol, kept upright.
-      const wheelchair = seatingPositions(item).filter((p) => p.state === "wheelchair");
-      if (wheelchair.length) {
-        page.drawSvgPath(
-          wheelchair
-            .map((seat) => quad(seat, -hw, -hd, hw, hd))
-            .join(" "),
-          { x: 0, y: 0, color: rgb(0.11, 0.37, 0.66) }
-        );
-        const size = Math.min(item.chairWidth, item.chairDepth) * 0.85 * scale;
-        const white = rgb(1, 1, 1);
-        for (const seat of wheelchair) {
-          const c = rotatePoint({ x: seat.x, y: seat.y }, box.rotation);
-          const px = toX(box.cx + c.x) - size / 2;
-          const py = toY(box.cy + c.y) + size / 2;
-          const k = size / 24;
-          for (const d of WHEELCHAIR_PATHS) {
-            page.drawSvgPath(d, { x: px, y: py, scale: k, borderColor: white, borderWidth: 2.2 * k });
-          }
-          page.drawCircle({ x: px + 16 * k, y: py - 4 * k, size: 1.4 * k, color: white });
-        }
-      }
-      const name = item.name?.trim();
-      const band = seatingNameBand(item);
-      if (name && band) {
-        const at = rotatePoint({ x: 0, y: box.h / 2 + band / 2 }, box.rotation);
-        const sideways = Math.abs(Math.sin((box.rotation * Math.PI) / 180)) > 0.7;
-        const usable = (sideways ? box.h : box.w) * scale;
-        const maxSize = Math.max(6, Math.min(14, band * scale * 0.75));
-        const size = fitTextSingleLine(bodyBold, name, usable, maxSize, 4.5).size;
-        drawCentered(page, bodyBold, name, toX(box.cx + at.x), toY(box.cy + at.y) - size * 0.35, usable, maxSize, 4.5, textColor);
-      }
-      continue;
-    }
-
-    if (item.type === "room") {
-      // Walls as a thick outline over a faint floor tint; the name sits inside the top-left corner.
-      const wall = Math.max(1.2, (unitsPerMetre ?? DEFAULT_UNITS_PER_METRE) * 0.12 * scale);
-      const wallColor = rgb(0.36, 0.42, 0.49);
-      const exitColor = rgb(0.12, 0.54, 0.3);
-      const pts = roomWorldPoints(item).map((p) => ({ x: toX(p.x), y: toY(p.y) }));
-      // Floor, then the walls as runs between the doors and windows.
-      drawPolygon(page, pts, { color: rgb(0.965, 0.97, 0.98), borderColor: wallColor, borderWidth: 0 });
-      const walls = roomWalls(item);
-      // pdf-lib draws SVG paths with y flipped about the origin, so plan points go to (x, -y) on the page.
-      const toSvg = (q: { x: number; y: number }) => ({ x: toX(q.x), y: -toY(q.y) });
-      page.drawSvgPath(wallRunsPath(item, walls, toSvg), { x: 0, y: 0, borderColor: wallColor, borderWidth: wall });
-      for (const g of roomOpenings(item, walls)) {
-        const color = g.opening.exit ? exitColor : wallColor;
-        const n = { x: g.wall.nx, y: g.wall.ny };
-        const half = wall / 2 / scale;
-        for (const q of [g.start, g.end]) {
-          page.drawLine({
-            start: { x: toX(q.x - n.x * half), y: toY(q.y - n.y * half) },
-            end: { x: toX(q.x + n.x * half), y: toY(q.y + n.y * half) },
-            thickness: Math.max(0.5, wall * 0.35),
-            color
-          });
-        }
-        if (g.opening.kind === "window") {
-          drawPolygon(
-            page,
-            [
-              { x: g.start.x - n.x * half, y: g.start.y - n.y * half },
-              { x: g.end.x - n.x * half, y: g.end.y - n.y * half },
-              { x: g.end.x + n.x * half, y: g.end.y + n.y * half },
-              { x: g.start.x + n.x * half, y: g.start.y + n.y * half }
-            ].map((q) => ({ x: toX(q.x), y: toY(q.y) })),
-            { color: rgb(1, 1, 1), borderColor: wallColor, borderWidth: Math.max(0.3, wall * 0.15) }
-          );
-          page.drawLine({
-            start: { x: toX(g.start.x), y: toY(g.start.y) },
-            end: { x: toX(g.end.x), y: toY(g.end.y) },
-            thickness: Math.max(0.3, wall * 0.15),
-            color: wallColor
-          });
-        }
-        for (const leaf of g.leaves) {
-          // toX/toY flip the page vertically, and the (x, -y) for pdf-lib flips it back: net, no mirror.
-          page.drawSvgPath(doorLeafPath(leaf, toSvg, scale), { x: 0, y: 0, borderColor: color, borderWidth: Math.max(0.4, wall * 0.25) });
-        }
-        const label = g.opening.label?.trim() || (g.opening.exit ? "Exit" : "");
-        if (label) {
-          const away = (wall + 8) / scale + outsideReach(g);
-          const p = { x: toX(g.centre.x - n.x * away), y: toY(g.centre.y - n.y * away) };
-          const size = 7;
-          const w = bodyBold.widthOfTextAtSize(label, size);
-          page.drawText(label, { x: p.x - w / 2, y: p.y - size * 0.35, size, font: bodyBold, color });
-        }
-      }
-      const name = item.name?.trim();
-      if (name) {
-        const b = objectBodyBounds(item);
-        const fitted = fitTextSingleLine(bodyBold, name, Math.max(20, (b.maxX - b.minX) * scale - 12), 11, 6);
-        const size = fitted.size;
-        page.drawText(fitted.line, {
-          x: toX(b.minX) + wall / 2 + 5,
-          y: toY(b.minY) - wall / 2 - 4 - size,
-          size,
-          font: bodyBold,
-          color: rgb(0.36, 0.42, 0.49)
-        });
-      }
-      continue;
-    }
-
-    if (item.type === "rect" && item.keepClear) {
-      // Keep-clear zone: pale hatching inside a dashed edge.
-      const zone = rgb(0.76, 0.25, 0.05);
-      const local = (lx: number, ly: number) => {
-        const p = rotatePoint({ x: lx, y: ly }, box.rotation);
-        return { x: toX(box.cx + p.x), y: toY(box.cy + p.y) };
-      };
-      const corners = [
-        local(-box.w / 2, -box.h / 2),
-        local(box.w / 2, -box.h / 2),
-        local(box.w / 2, box.h / 2),
-        local(-box.w / 2, box.h / 2)
-      ];
-      drawPolygon(page, corners, { color: rgb(0.99, 0.94, 0.92), borderColor: zone, borderWidth: 0 });
-      // Hatching: 45° lines across the zone, clipped to it by working in the zone's own frame.
-      const step = Math.max(6 / scale, Math.min(box.w, box.h) / 12);
-      for (let t = -box.h; t < box.w; t += step) {
-        const x0 = -box.w / 2 + Math.max(0, t);
-        const y0 = box.h / 2 - Math.max(0, -t);
-        const len = Math.min(box.w / 2 - x0, y0 + box.h / 2);
-        if (len <= 0) continue;
-        page.drawLine({ start: local(x0, y0), end: local(x0 + len, y0 - len), thickness: 0.4, color: zone, opacity: 0.45 });
-      }
-      const d = corners.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(3)} ${(-p.y).toFixed(3)}`).join(" ") + " Z";
-      page.drawSvgPath(d, { x: 0, y: 0, borderColor: zone, borderWidth: Math.max(0.6, strokeWidth), borderDashArray: [3, 2] });
-      const label = item.label?.trim();
-      if (label) {
-        const sideways = Math.abs(Math.sin((box.rotation * Math.PI) / 180)) > 0.7;
-        const usable = (sideways ? box.h : box.w) * scale;
-        const tall = (sideways ? box.w : box.h) * scale;
-        const maxSize = Math.max(7, Math.min(14, tall * 0.35));
-        const size = fitTextSingleLine(bodyBold, label, usable - 6, maxSize, 5).size;
-        drawCentered(page, bodyBold, label, cx, cy - size * 0.35, usable - 6, maxSize, 5, zone);
-      }
-      continue;
-    }
-
-    if (item.type === "rect" || item.type === "circle") {
-      const fill = parseFill(item.fill, item.type === "rect" ? DEFAULT_FILLS.rect : DEFAULT_FILLS.circle);
-      const style = { ...(fill ? { color: fill } : {}), borderColor: rgb(0.5, 0.57, 0.66), borderWidth: strokeWidth };
-      if (item.type === "circle") {
-        page.drawCircle({ x: cx, y: cy, size: item.radius * scale, ...style, ...(fill ? {} : { color: undefined }) });
-      } else {
-        const corners = [
-          [-1, -1],
-          [1, -1],
-          [1, 1],
-          [-1, 1]
-        ].map(([sx, sy]) => {
-          const p = rotatePoint({ x: (sx * box.w) / 2, y: (sy * box.h) / 2 }, box.rotation);
-          return { x: toX(box.cx + p.x), y: toY(box.cy + p.y) };
-        });
-        drawPolygon(page, corners, style);
-      }
-      const label = item.label?.trim();
-      if (label) {
-        const sideways = Math.abs(Math.sin((box.rotation * Math.PI) / 180)) > 0.7;
-        const usable = (sideways ? box.h : box.w) * scale;
-        const tall = (sideways ? box.w : box.h) * scale;
-        const maxSize = Math.max(7, Math.min(16, tall * 0.4));
-        const size = fitTextSingleLine(bodyBold, label, usable - 6, maxSize, 5).size;
-        drawCentered(page, bodyBold, label, cx, cy - size * 0.35, usable - 6, maxSize, 5, textColor);
-      }
-      continue;
-    }
-
-    // Text: rotates about the centre of its box.
-    const size = Math.max(4, Math.min(120, item.fontSize * scale));
-    const font = item.bold ? bodyBold : bodyFont;
-    const color = hexToRgb(item.color, TEXT_DEFAULT_COLOR);
-    const lines = (item.text || "").split("\n");
-    const { w, h } = estimateTextSize(item);
-    lines.forEach((line, index) => {
-      if (!line) return;
-      const local = rotatePoint({ x: -w / 2, y: -h / 2 + index * item.fontSize * 1.25 + item.fontSize * 0.98 }, box.rotation);
-      page.drawText(line, {
-        x: toX(box.cx + local.x),
-        y: toY(box.cy + local.y),
-        size,
-        font,
-        color,
-        rotate: degrees(-box.rotation)
-      });
-    });
-  }
-
-  let scaleNote: string | null = null;
-  if (unitsPerMetre && (print.scaleBar || print.fixedScale)) {
-    if (wantedScale != null && fit.fits) scaleNote = `1:${print.fixedScale}`;
-    else {
-      const approx = Math.round(ratioForScale(scale, unitsPerMetre) / 5) * 5 || 1;
-      scaleNote = wantedScale != null ? `approx. 1:${approx} (too big for 1:${print.fixedScale})` : `approx. 1:${approx}`;
-    }
-  }
-  const scaleBar = print.scaleBar && unitsPerMetre ? pickScaleBar(unitsPerMetre, scale) : null;
-
-  if (print.legend) {
-    const totals = planTotals(docInput.objects, guests);
-    const parts: string[] = [];
-    if (totals.tables || !totals.blocks) {
-      parts.push(`${totals.tables} table${totals.tables === 1 ? "" : "s"}`, `${totals.seats} seats`);
-    }
-    if (totals.blocks) parts.push(`${totals.theatreSeats} theatre seat${totals.theatreSeats === 1 ? "" : "s"}`);
-    if (totals.wheelchairSpaces) {
-      parts.push(`${totals.wheelchairSpaces} wheelchair space${totals.wheelchairSpaces === 1 ? "" : "s"}`);
-    }
-    if (totals.guests != null) parts.push(`${totals.guests} guests`);
-    drawLegend(page, { body: bodyFont, bold: bodyBold }, layout, {
-      summary: parts.join("  ·  "),
-      occupancyKey: print.colorByOccupancy && guests != null,
-      scaleBar,
-      scaleNote
-    });
-  } else if (scaleBar || scaleNote) {
-    // No footer band: sit the scale in the frame's bottom padding, bottom-right.
-    drawScaleMarks(page, { body: bodyFont, bold: bodyBold }, width - margin - 14, margin + 8, scaleBar, scaleNote);
-  }
+  // A page per floor when asked for and the rooms are on two or more of them; otherwise one page.
+  const pages = (print.pagePerFloor && renderOptions.roomFloors ? floorPages(fullDoc.objects, renderOptions.roomFloors, fullDoc.canvas.unitsPerMetre) : null) ?? [
+    { floor: null, objects: fullDoc.objects }
+  ];
+  for (const part of pages) await drawPlanPage({ ...fullDoc, objects: part.objects }, part.floor);
 
   if (print.guestListPage && guests && Object.keys(guests).length) {
-    drawGuestListPages(pdf, { body: bodyFont, bold: bodyBold, title: soraTitleFont }, docInput, guests, seatsByTable);
+    drawGuestListPages(pdf, { body: bodyFont, bold: bodyBold, title: soraTitleFont }, fullDoc, guests, seatsByTable);
   }
 
   return pdf.save();
+
+  async function drawPlanPage(docInput: FloorplanDocument, floor: string | null) {
+    const layout = printLayout(docInput.canvas.paperSize, docInput.canvas.orientation, print.legend);
+    const { width, height, margin, bodyTop } = layout;
+    const page = pdf.addPage([width, height]);
+    const logoXInset = 24;
+    const logoGap = 16;
+    const logoWidth = 86;
+    const titleBandMaxW = Math.max(100, width - 2 * (logoXInset + logoWidth + logoGap));
+    const headerH = layout.headerH;
+
+    page.drawRectangle({ x: 0, y: height - headerH, width, height: headerH, color: rgb(1, 1, 1) });
+    const titleRaw = docInput.metadata.title || docInput.themeSnapshot.eventName || "Floorplan";
+    const titleFont = titleFontFor([titleRaw], soraTitleFont, bodyBold);
+    const titleText = fitTextToFont(titleRaw, titleFont);
+    const titleFit = fitTextSingleLine(titleFont, titleText, titleBandMaxW, 30, 12);
+    /** Sora caps stand ~0.73em tall (accents a little more); keep a 12pt margin above them. */
+    const titleBaselineY = height - 12 - titleFit.size * 0.76;
+    const titleWidth = titleFont.widthOfTextAtSize(titleFit.line, titleFit.size);
+    page.drawText(titleFit.line, {
+      x: (width - titleWidth) / 2,
+      y: titleBaselineY,
+      size: titleFit.size,
+      font: titleFont,
+      color: rgb(0.04, 0.18, 0.26)
+    });
+
+    // A page per floor says which floor it is.
+    const subtitleRaw = [(docInput.metadata.subtitle || docInput.themeSnapshot.eventSubtitle || "").trim(), floor ?? ""]
+      .filter(Boolean)
+      .join("  ·  ");
+    let subtitleBaselineY = titleBaselineY - 10;
+    if (subtitleRaw) {
+      const subtitleFit = fitTextSingleLine(bodyFont, subtitleRaw, titleBandMaxW, 12, 7);
+      subtitleBaselineY = titleBaselineY - titleFit.size * 0.85 - subtitleFit.size * 0.35;
+      const subtitleWidth = bodyFont.widthOfTextAtSize(subtitleFit.line, subtitleFit.size);
+      page.drawText(subtitleFit.line, {
+        x: (width - subtitleWidth) / 2,
+        y: Math.max(height - headerH + 8, subtitleBaselineY),
+        size: subtitleFit.size,
+        font: bodyFont,
+        color: rgb(0.26, 0.33, 0.4)
+      });
+    }
+    const titleCenterY =
+      subtitleRaw && subtitleBaselineY < titleBaselineY
+        ? (titleBaselineY + titleFit.size * 0.35 + subtitleBaselineY + 2) / 2
+        : titleBaselineY - titleFit.size * 0.15;
+    // Keep at least LOGO_TOP_GAP between the logo and the top of the page.
+    const logoMaxHeight = Math.min(LOGO_MAX_HEIGHT, 2 * (height - LOGO_TOP_GAP - titleCenterY));
+    await embedLogoFromDataUrl(pdf, page, docInput.themeSnapshot.clientLogoDataUrl, {
+      x: logoXInset,
+      centerY: titleCenterY,
+      maxWidth: logoWidth,
+      maxHeight: logoMaxHeight,
+      align: "left"
+    });
+    await embedLogoFromDataUrl(pdf, page, docInput.themeSnapshot.venueLogoDataUrl, {
+      x: width - logoXInset - logoWidth,
+      centerY: titleCenterY,
+      maxWidth: logoWidth,
+      maxHeight: logoMaxHeight,
+      align: "right"
+    });
+
+    page.drawRectangle({
+      x: margin,
+      y: margin,
+      width: width - margin * 2,
+      height: bodyTop - margin,
+      borderWidth: 1.3,
+      borderColor: FRAME_BORDER,
+      color: rgb(0.99, 0.995, 1)
+    });
+
+    const unitsPerMetre = docInput.canvas.unitsPerMetre && docInput.canvas.unitsPerMetre > 0 ? docInput.canvas.unitsPerMetre : null;
+    const wantedScale = fixedPointsPerUnit(print.fixedScale, unitsPerMetre);
+    const fit = printFit(planPrintBounds(docInput.objects, unitsPerMetre), layout, wantedScale);
+    const { scale, frame } = fit;
+    const toX = (x: number) => layout.contentLeft + (x - frame.minX) * scale;
+    const toY = (y: number) => layout.contentBottom + layout.contentHeight - (y - frame.minY) * scale;
+    const strokeWidth = Math.max(0.7, Math.min(1.6, scale));
+    const textColor = hexToRgb(docInput.themeSnapshot.textColor, "#1a2430");
+
+    const contextRoomIds = new Set(docInput.objects.filter((o) => o.type === "room" && o.context).map((o) => o.id));
+    // Doorways between rooms cut through the wall facing them too; labels say where doors lead.
+    const links = doorLinks(docInput.objects, docInput.canvas.unitsPerMetre);
+    const borrowed = borrowedOpenings(links);
+    const openingLabels = planOpeningLabels(docInput.objects, links, renderOptions.roomNames);
+    const partitionsOpen = openPartitions(links);
+    const doorLabels: Array<() => void> = [];
+    // Context rooms can reach past the print frame (it stops a few metres past the plan's own rooms):
+    // nothing is drawn over the frame's border or the legend.
+    const clipBottom = margin + layout.footerH;
+    page.pushOperators(pushGraphicsState(), rectangle(margin, clipBottom, width - margin * 2, bodyTop - clipBottom), clip(), endPath());
+    for (const item of docInput.objects) {
+      const box = objectBox(item);
+      const faded = item.type === "room" ? !!item.context : !!item.roomId && contextRoomIds.has(item.roomId);
+      const tone = (c: Rgb) => (faded ? fadeRgb(c) : c);
+      const cx = toX(box.cx);
+      const cy = toY(box.cy);
+
+      if (item.type === "table") {
+        const seats = tableSeatCount(item);
+        const key = tableKey(item.tableNumber);
+        if (!seatsByTable.has(key)) seatsByTable.set(key, seats);
+        const guestCount = guestCountFor(key, guests);
+
+        const chair = chairMetrics(item);
+        for (const off of seatOffsets(item)) {
+          page.drawCircle({
+            x: toX(item.x + off.x),
+            y: toY(item.y + off.y),
+            size: chair.radius * scale,
+            color: rgb(0.83, 0.9, 0.95),
+            borderWidth: Math.max(0.45, strokeWidth * 0.65),
+            borderColor: rgb(0.5, 0.57, 0.66)
+          });
+        }
+
+        const status: OccupancyStatus =
+          print.colorByOccupancy && guestCount != null ? occupancyStatus(seats, guestCount) : "none";
+        const fill = hexToRgb(
+          item.fill ?? (status !== "none" ? OCCUPANCY_COLORS[status] : DEFAULT_FILLS.table),
+          DEFAULT_FILLS.table
+        );
+        const style = { color: fill, borderColor: rgb(0.5, 0.57, 0.66), borderWidth: strokeWidth };
+        if (tableShape(item) === "round") {
+          page.drawCircle({ x: cx, y: cy, size: item.radius * scale, ...style });
+        } else {
+          const corners = [
+            [-1, -1],
+            [1, -1],
+            [1, 1],
+            [-1, 1]
+          ].map(([sx, sy]) => {
+            const p = rotatePoint({ x: (sx * box.w) / 2, y: (sy * box.h) / 2 }, box.rotation);
+            return { x: toX(box.cx + p.x), y: toY(box.cy + p.y) };
+          });
+          drawPolygon(page, corners, style);
+        }
+
+        const customLabel = item.label?.trim();
+        let label = customLabel || `Table ${item.tableNumber}`;
+        const showCount = print.guestCounts && guestCount != null;
+        const innerW = tableShape(item) === "round" ? box.w * scale : Math.min(box.w, box.h * 2.6) * scale;
+        const mainMax = Math.min(15, Math.max(8, innerW / 6.5));
+        const maxLabelW = (innerW - 5) * 0.95;
+        // At small print scales "Table 12" can't fit legibly; the number alone still can.
+        if (!customLabel && bodyBold.widthOfTextAtSize(label, 6) > maxLabelW) label = item.tableNumber;
+        if (showCount) {
+          const sub = `${guestCount}/${seats}`;
+          const mainSize = fitTextSingleLine(bodyBold, label, maxLabelW, mainMax, 4.5).size;
+          const subSize = Math.max(5.5, mainSize * 0.78);
+          const total = mainSize + subSize * 1.15;
+          drawCentered(page, bodyBold, label, cx, cy + total / 2 - mainSize * 0.78, maxLabelW, mainMax, 4.5, textColor);
+          drawCentered(page, bodyFont, sub, cx, cy + total / 2 - mainSize - subSize * 0.95, maxLabelW, subSize, 5, textColor);
+        } else {
+          drawCentered(page, bodyBold, label, cx, cy - mainMax * 0.35, maxLabelW, mainMax, 4.5, textColor);
+        }
+        continue;
+      }
+
+      if (item.type === "seating") {
+        // All the chairs in one path, then all the backrests in another: thousands of seats stay quick.
+        const back = Math.max(0.6, item.chairDepth * 0.22);
+        // A rectangle in a chair's own frame (centred on the chair, turned by its angle), placed on the page.
+        const quad = (seat: { x: number; y: number; angle: number }, x0: number, y0: number, x1: number, y1: number) =>
+          [
+            [x0, y0],
+            [x1, y0],
+            [x1, y1],
+            [x0, y1]
+          ]
+            .map(([x, y], i) => {
+              const t = rotatePoint({ x, y }, seat.angle);
+              const p = rotatePoint({ x: seat.x + t.x, y: seat.y + t.y }, box.rotation);
+              return `${i === 0 ? "M" : "L"} ${toX(box.cx + p.x).toFixed(2)} ${(-toY(box.cy + p.y)).toFixed(2)}`;
+            })
+            .join(" ") + " Z";
+        const seats: string[] = [];
+        const backs: string[] = [];
+        const hw = item.chairWidth / 2;
+        const hd = item.chairDepth / 2;
+        for (const seat of seatingSeats(item)) {
+          seats.push(quad(seat, -hw, -hd, hw, hd));
+          backs.push(quad(seat, -hw, hd - back, hw, hd));
+        }
+        if (seats.length) {
+          page.drawSvgPath(seats.join(" "), {
+            x: 0,
+            y: 0,
+            color: rgb(0.83, 0.9, 0.95),
+            borderColor: rgb(0.5, 0.57, 0.66),
+            borderWidth: Math.max(0.3, strokeWidth * 0.5)
+          });
+          page.drawSvgPath(backs.join(" "), { x: 0, y: 0, color: rgb(0.5, 0.57, 0.66) });
+        }
+        // Wheelchair spaces: a blue square with the symbol, kept upright.
+        const wheelchair = seatingPositions(item).filter((p) => p.state === "wheelchair");
+        if (wheelchair.length) {
+          page.drawSvgPath(
+            wheelchair
+              .map((seat) => quad(seat, -hw, -hd, hw, hd))
+              .join(" "),
+            { x: 0, y: 0, color: rgb(0.11, 0.37, 0.66) }
+          );
+          const size = Math.min(item.chairWidth, item.chairDepth) * 0.85 * scale;
+          const white = rgb(1, 1, 1);
+          for (const seat of wheelchair) {
+            const c = rotatePoint({ x: seat.x, y: seat.y }, box.rotation);
+            const px = toX(box.cx + c.x) - size / 2;
+            const py = toY(box.cy + c.y) + size / 2;
+            const k = size / 24;
+            for (const d of WHEELCHAIR_PATHS) {
+              page.drawSvgPath(d, { x: px, y: py, scale: k, borderColor: white, borderWidth: 2.2 * k });
+            }
+            page.drawCircle({ x: px + 16 * k, y: py - 4 * k, size: 1.4 * k, color: white });
+          }
+        }
+        const name = item.name?.trim();
+        const band = seatingNameBand(item);
+        if (name && band) {
+          const at = rotatePoint({ x: 0, y: box.h / 2 + band / 2 }, box.rotation);
+          const sideways = Math.abs(Math.sin((box.rotation * Math.PI) / 180)) > 0.7;
+          const usable = (sideways ? box.h : box.w) * scale;
+          const maxSize = Math.max(6, Math.min(14, band * scale * 0.75));
+          const size = fitTextSingleLine(bodyBold, name, usable, maxSize, 4.5).size;
+          drawCentered(page, bodyBold, name, toX(box.cx + at.x), toY(box.cy + at.y) - size * 0.35, usable, maxSize, 4.5, textColor);
+        }
+        continue;
+      }
+
+      if (item.type === "room") {
+        // Walls as a thick outline over a faint floor tint; the name sits inside the top-left corner.
+        const wall = Math.max(1.2, (unitsPerMetre ?? DEFAULT_UNITS_PER_METRE) * 0.12 * scale);
+        const wallColor = tone(rgb(0.36, 0.42, 0.49));
+        const exitColor = tone(rgb(0.12, 0.54, 0.3));
+        const pts = roomWorldPoints(item).map((p) => ({ x: toX(p.x), y: toY(p.y) }));
+        // Floor, then the walls as runs between the doors and windows.
+        drawPolygon(page, pts, { color: tone(rgb(0.965, 0.97, 0.98)), borderColor: wallColor, borderWidth: 0 });
+        const walls = roomWalls(item);
+        // pdf-lib draws SVG paths with y flipped about the origin, so plan points go to (x, -y) on the page.
+        const toSvg = (q: { x: number; y: number }) => ({ x: toX(q.x), y: -toY(q.y) });
+        // Open partitions: the floor carries on across the wall gap.
+        for (const o of item.openings ?? []) {
+          const strip = partitionsOpen.get(linkKey(item.id, o.id))?.strip;
+          if (strip) {
+            const floor = tone(rgb(0.965, 0.97, 0.98));
+            drawPolygon(page, strip.map((q) => ({ x: toX(q.x), y: toY(q.y) })), { color: floor, borderColor: floor, borderWidth: 0 });
+          }
+        }
+        const drawn = withBorrowedOpenings(item, borrowed, partitionsOpen);
+        page.drawSvgPath(wallRunsPath(drawn, walls, toSvg), { x: 0, y: 0, borderColor: wallColor, borderWidth: wall });
+        // Open partitions: the walls either side of the gap carry on across it.
+        for (const o of item.openings ?? []) {
+          const strip = partitionsOpen.get(linkKey(item.id, o.id))?.strip;
+          if (!strip) continue;
+          for (const [p, q] of [
+            [strip[0], strip[3]],
+            [strip[1], strip[2]]
+          ]) {
+            page.drawSvgPath(`M ${toSvg(p).x} ${toSvg(p).y} L ${toSvg(q).x} ${toSvg(q).y}`, { x: 0, y: 0, borderColor: wallColor, borderWidth: wall });
+          }
+        }
+        for (const g of roomOpenings(drawn, walls)) {
+          const color = g.opening.exit ? exitColor : wallColor;
+          const n = { x: g.wall.nx, y: g.wall.ny };
+          const half = wall / 2 / scale;
+          for (const q of [g.start, g.end]) {
+            page.drawLine({
+              start: { x: toX(q.x - n.x * half), y: toY(q.y - n.y * half) },
+              end: { x: toX(q.x + n.x * half), y: toY(q.y + n.y * half) },
+              thickness: Math.max(0.5, wall * 0.35),
+              color
+            });
+          }
+          if (g.opening.kind === "partition" && !partitionsOpen.has(linkKey(item.id, g.opening.id))) {
+            // Closed partition: a dashed run of wall.
+            page.drawLine({
+              start: { x: toX(g.start.x), y: toY(g.start.y) },
+              end: { x: toX(g.end.x), y: toY(g.end.y) },
+              thickness: wall,
+              color: wallColor,
+              opacity: 0.8,
+              dashArray: [wall * 1.2, wall * 0.8]
+            });
+          }
+          if (g.opening.kind === "window") {
+            drawPolygon(
+              page,
+              [
+                { x: g.start.x - n.x * half, y: g.start.y - n.y * half },
+                { x: g.end.x - n.x * half, y: g.end.y - n.y * half },
+                { x: g.end.x + n.x * half, y: g.end.y + n.y * half },
+                { x: g.start.x + n.x * half, y: g.start.y + n.y * half }
+              ].map((q) => ({ x: toX(q.x), y: toY(q.y) })),
+              { color: rgb(1, 1, 1), borderColor: wallColor, borderWidth: Math.max(0.3, wall * 0.15) }
+            );
+            page.drawLine({
+              start: { x: toX(g.start.x), y: toY(g.start.y) },
+              end: { x: toX(g.end.x), y: toY(g.end.y) },
+              thickness: Math.max(0.3, wall * 0.15),
+              color: wallColor
+            });
+          }
+          for (const leaf of g.leaves) {
+            // toX/toY flip the page vertically, and the (x, -y) for pdf-lib flips it back: net, no mirror.
+            page.drawSvgPath(doorLeafPath(leaf, toSvg, scale), { x: 0, y: 0, borderColor: color, borderWidth: Math.max(0.4, wall * 0.25) });
+          }
+          const label = isBorrowedOpening(g.opening) ? "" : (openingLabels.get(linkKey(item.id, g.opening.id)) ?? "");
+          if (label) {
+            const away = (wall + 8) / scale + outsideReach(g);
+            const p = { x: toX(g.centre.x - n.x * away), y: toY(g.centre.y - n.y * away) };
+            const size = 7;
+            const w = bodyBold.widthOfTextAtSize(label, size);
+            // Drawn last, so a room next door (whose floor is drawn later) doesn't cover it.
+            doorLabels.push(() => page.drawText(label, { x: p.x - w / 2, y: p.y - size * 0.35, size, font: bodyBold, color }));
+          }
+        }
+        const name = item.hideName ? "" : item.name?.trim();
+        if (name) {
+          const b = objectBodyBounds(item);
+          // A moved name is to scale, as on the canvas, so it fits the gap it was put in (6 pt at the least).
+          // One in the corner is as big as the room's width allows.
+          const toScale = MOVED_NAME_SIZE_M * (unitsPerMetre ?? DEFAULT_UNITS_PER_METRE) * scale;
+          const biggest = item.nameAt ? Math.max(6, Math.min(14, toScale)) : 11;
+          const fitted = fitTextSingleLine(bodyBold, name, Math.max(20, (b.maxX - b.minX) * scale - 12), biggest, 6);
+          const size = fitted.size;
+          // Moved on the plan: centred on its spot, but kept inside the walls (print text is bigger next to
+          // the room than on screen). Otherwise inside the top-left corner.
+          const w = bodyBold.widthOfTextAtSize(fitted.line, size);
+          const within = (v: number, lo: number, hi: number) => (lo > hi ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, v)));
+          const pad = wall / 2 + 3;
+          const at = item.nameAt
+            ? {
+                x: within(toX(item.x + item.nameAt.x), toX(b.minX) + pad + w / 2, toX(b.maxX) - pad - w / 2) - w / 2,
+                y: within(toY(item.y + item.nameAt.y), toY(b.maxY) + pad + size / 2, toY(b.minY) - pad - size / 2) - size * 0.35
+              }
+            : { x: toX(b.minX) + wall / 2 + 5, y: toY(b.minY) - wall / 2 - 4 - size };
+          page.drawText(fitted.line, { ...at, size, font: bodyBold, color: wallColor });
+        }
+        continue;
+      }
+
+      if (item.type === "rect" && item.keepClear) {
+        // Keep-clear zone: pale hatching inside a dashed edge.
+        const zone = rgb(0.76, 0.25, 0.05);
+        const local = (lx: number, ly: number) => {
+          const p = rotatePoint({ x: lx, y: ly }, box.rotation);
+          return { x: toX(box.cx + p.x), y: toY(box.cy + p.y) };
+        };
+        const corners = [
+          local(-box.w / 2, -box.h / 2),
+          local(box.w / 2, -box.h / 2),
+          local(box.w / 2, box.h / 2),
+          local(-box.w / 2, box.h / 2)
+        ];
+        drawPolygon(page, corners, { color: rgb(0.99, 0.94, 0.92), borderColor: zone, borderWidth: 0 });
+        // Hatching: 45° lines across the zone, clipped to it by working in the zone's own frame.
+        const step = Math.max(6 / scale, Math.min(box.w, box.h) / 12);
+        for (let t = -box.h; t < box.w; t += step) {
+          const x0 = -box.w / 2 + Math.max(0, t);
+          const y0 = box.h / 2 - Math.max(0, -t);
+          const len = Math.min(box.w / 2 - x0, y0 + box.h / 2);
+          if (len <= 0) continue;
+          page.drawLine({ start: local(x0, y0), end: local(x0 + len, y0 - len), thickness: 0.4, color: zone, opacity: 0.45 });
+        }
+        const d = corners.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(3)} ${(-p.y).toFixed(3)}`).join(" ") + " Z";
+        page.drawSvgPath(d, { x: 0, y: 0, borderColor: zone, borderWidth: Math.max(0.6, strokeWidth), borderDashArray: [3, 2] });
+        const label = item.label?.trim();
+        if (label) {
+          const sideways = Math.abs(Math.sin((box.rotation * Math.PI) / 180)) > 0.7;
+          const usable = (sideways ? box.h : box.w) * scale;
+          const tall = (sideways ? box.w : box.h) * scale;
+          const maxSize = Math.max(7, Math.min(14, tall * 0.35));
+          const size = fitTextSingleLine(bodyBold, label, usable - 6, maxSize, 5).size;
+          drawCentered(page, bodyBold, label, cx, cy - size * 0.35, usable - 6, maxSize, 5, zone);
+        }
+        continue;
+      }
+
+      if (item.type === "rect" || item.type === "circle") {
+        const fill = parseFill(item.fill, item.type === "rect" ? DEFAULT_FILLS.rect : DEFAULT_FILLS.circle);
+        const style = { ...(fill ? { color: tone(fill) } : {}), borderColor: tone(rgb(0.5, 0.57, 0.66)), borderWidth: strokeWidth };
+        if (item.type === "circle") {
+          page.drawCircle({ x: cx, y: cy, size: item.radius * scale, ...style, ...(fill ? {} : { color: undefined }) });
+        } else {
+          const corners = [
+            [-1, -1],
+            [1, -1],
+            [1, 1],
+            [-1, 1]
+          ].map(([sx, sy]) => {
+            const p = rotatePoint({ x: (sx * box.w) / 2, y: (sy * box.h) / 2 }, box.rotation);
+            return { x: toX(box.cx + p.x), y: toY(box.cy + p.y) };
+          });
+          drawPolygon(page, corners, style);
+        }
+        const label = item.label?.trim();
+        if (label) {
+          const sideways = Math.abs(Math.sin((box.rotation * Math.PI) / 180)) > 0.7;
+          const usable = (sideways ? box.h : box.w) * scale;
+          const tall = (sideways ? box.w : box.h) * scale;
+          const maxSize = Math.max(7, Math.min(16, tall * 0.4));
+          const size = fitTextSingleLine(bodyBold, label, usable - 6, maxSize, 5).size;
+          drawCentered(page, bodyBold, label, cx, cy - size * 0.35, usable - 6, maxSize, 5, tone(textColor));
+        }
+        continue;
+      }
+
+      // Text: rotates about the centre of its box.
+      const size = Math.max(4, Math.min(120, item.fontSize * scale));
+      const font = item.bold ? bodyBold : bodyFont;
+      const color = hexToRgb(item.color, TEXT_DEFAULT_COLOR);
+      const lines = (item.text || "").split("\n");
+      const { w, h } = estimateTextSize(item);
+      lines.forEach((line, index) => {
+        if (!line) return;
+        const local = rotatePoint({ x: -w / 2, y: -h / 2 + index * item.fontSize * 1.25 + item.fontSize * 0.98 }, box.rotation);
+        page.drawText(line, {
+          x: toX(box.cx + local.x),
+          y: toY(box.cy + local.y),
+          size,
+          font,
+          color,
+          rotate: degrees(-box.rotation)
+        });
+      });
+    }
+
+    for (const draw of doorLabels) draw();
+    page.pushOperators(popGraphicsState());
+
+    let scaleNote: string | null = null;
+    if (unitsPerMetre && (print.scaleBar || print.fixedScale)) {
+      if (wantedScale != null && fit.fits) scaleNote = `1:${print.fixedScale}`;
+      else {
+        const approx = Math.round(ratioForScale(scale, unitsPerMetre) / 5) * 5 || 1;
+        scaleNote = wantedScale != null ? `approx. 1:${approx} (too big for 1:${print.fixedScale})` : `approx. 1:${approx}`;
+      }
+    }
+    const scaleBar = print.scaleBar && unitsPerMetre ? pickScaleBar(unitsPerMetre, scale) : null;
+
+    if (print.legend) {
+      const totals = planTotals(docInput.objects, guests);
+      const parts: string[] = [];
+      if (totals.tables || !totals.blocks) {
+        parts.push(`${totals.tables} table${totals.tables === 1 ? "" : "s"}`, `${totals.seats} seats`);
+      }
+      if (totals.blocks) parts.push(`${totals.theatreSeats} theatre seat${totals.theatreSeats === 1 ? "" : "s"}`);
+      if (totals.wheelchairSpaces) {
+        parts.push(`${totals.wheelchairSpaces} wheelchair space${totals.wheelchairSpaces === 1 ? "" : "s"}`);
+      }
+      if (totals.guests != null) parts.push(`${totals.guests} guests`);
+      const spaces = roomSpaces(docInput.objects, docInput.canvas.unitsPerMetre);
+      const rooms =
+        spaces.length > 1 && spaces.some((sp) => sp.seats)
+          ? spaces
+              .filter((sp) => sp.seats)
+              .map((sp) => `${sp.name}: ${sp.seats}`)
+              .join(", ")
+          : undefined;
+      drawLegend(page, { body: bodyFont, bold: bodyBold }, layout, {
+        summary: parts.join("  ·  "),
+        rooms,
+        occupancyKey: print.colorByOccupancy && guests != null,
+        scaleBar,
+        scaleNote
+      });
+    } else if (scaleBar || scaleNote) {
+      // No footer band: sit the scale in the frame's bottom padding, bottom-right.
+      drawScaleMarks(page, { body: bodyFont, bold: bodyBold }, width - margin - 14, margin + 8, scaleBar, scaleNote);
+    }
+  }
 }

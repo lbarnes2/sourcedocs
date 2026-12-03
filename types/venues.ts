@@ -34,6 +34,33 @@ export interface VenueRoomFloorplan {
   updatedAt: string;
   room: FloorplanRoomObject;
   fixtures: FloorplanCanvasObject[];
+  /**
+   * Where the room sits on its venue's map: the floor, and the room's origin in metres. Absent (or on a
+   * floor the venue no longer has) while the room isn't on the map. Moving it doesn't change `version`.
+   */
+  mapPosition?: VenueMapPosition;
+}
+
+/** A room's place on the venue map (Floorplans tool). */
+export interface VenueMapPosition {
+  floorId: string;
+  /** Metres. */
+  x: number;
+  y: number;
+}
+
+/** One floor of a venue's map. Rooms only line up with rooms on the same floor. */
+export interface VenueFloor {
+  id: string;
+  name: string;
+}
+
+/** Floorplans tool: the venue's map settings. Rooms keep their own place in `VenueRoomFloorplan.mapPosition`. */
+export interface VenueFloorplan {
+  /** Kept between facing walls when rooms snap together (templates are drawn to inside dimensions). */
+  wallThicknessM: number;
+  /** In order, lowest first. */
+  floors: VenueFloor[];
 }
 
 export interface VenueRoom extends VenueRoomDetails {
@@ -73,6 +100,8 @@ export interface Venue extends VenueDetails {
   rooms: VenueRoom[];
   /** Signage tool: the venue's sign pack. Absent until one is set up. */
   signage?: VenueSignagePack;
+  /** Floorplans tool: floors and wall thickness for the venue map. Absent until the map is first saved. */
+  floorplan?: VenueFloorplan;
 }
 
 /** Saving a venue's details: its rooms' details in order. A room id not stored yet adds a room. */

@@ -26,6 +26,7 @@ export function scaleObject<T extends FloorplanCanvasObject>(obj: T, k: number, 
     return {
       ...base,
       points: obj.points.map((p) => ({ x: tidy(p.x * k), y: tidy(p.y * k) })),
+      ...(obj.nameAt ? { nameAt: { x: tidy(obj.nameAt.x * k), y: tidy(obj.nameAt.y * k) } } : {}),
       openings: obj.openings?.map((o) => ({ ...o, offset: tidy(o.offset * k), width: tidy(o.width * k) }))
     } as T;
   }
@@ -72,9 +73,11 @@ export function templateContentFromPlan(
   const k = ROOM_TEMPLATE_UNITS_PER_METRE / unitsPerMetre;
   const ox = room.x;
   const oy = room.y;
-  const { source: _source, locked: _locked, ...bare } = room;
+  const { source: _source, locked: _locked, group: _group, context: _context, ...bare } = room;
+  // Whether a partition is open is up to each plan.
+  const openings = bare.openings?.map(({ open: _open, ...o }) => o);
   return {
-    room: scaleObject({ ...bare, x: 0, y: 0 }, k),
+    room: scaleObject({ ...bare, ...(openings ? { openings } : {}), x: 0, y: 0 }, k),
     fixtures: fixtures.map((f) => {
       const { roomId: _roomId, ...rest } = f;
       return scaleObject({ ...rest, x: f.x - ox, y: f.y - oy } as FloorplanCanvasObject, k);
@@ -164,7 +167,25 @@ export function pendingRoomUpdates(objects: FloorplanCanvasObject[], venues: Flo
 export function applyRoomUpdate(objects: FloorplanCanvasObject[], update: RoomUpdate, unitsPerMetre: number): FloorplanCanvasObject[] {
   const { room, venue, template } = update;
   const fresh = objectsFromTemplate(venue, template, unitsPerMetre, { x: room.x, y: room.y }, room.id);
-  const next: FloorplanRoomObject = { ...normaliseRoom(fresh.room), locked: room.locked };
+  const updated = normaliseRoom(fresh.room);
+  // Partitions the plan had open stay open.
+  const wasOpen = new Set((room.openings ?? []).filter((o) => o.open).map((o) => o.id));
+  const openings = updated.openings?.map((o) => (o.kind === "partition" && wasOpen.has(o.id) ? { ...o, open: true } : o));
+  // Where the plan put the room's name (or that it hid it) is kept, as long as the spot is still in the room.
+  const label: Partial<FloorplanRoomObject> = {};
+  if (room.hideName) label.hideName = true;
+  if (room.nameAt) {
+    const spot = { x: room.x + room.nameAt.x, y: room.y + room.nameAt.y };
+    if (pointInPolygon(spot, roomWorldPoints(updated))) label.nameAt = { x: spot.x - updated.x, y: spot.y - updated.y };
+  }
+  const next: FloorplanRoomObject = {
+    ...updated,
+    ...label,
+    ...(openings ? { openings } : {}),
+    locked: room.locked,
+    group: room.group,
+    context: room.context
+  };
   const kept = objects.filter((o) => o.roomId !== room.id);
   const at = kept.findIndex((o) => o.id === room.id);
   const out = kept.map((o) => (o.id === room.id ? next : o));

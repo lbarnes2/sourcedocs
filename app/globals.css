@@ -2594,6 +2594,10 @@ input.menu-item-title {
 .fp-frame-label {
   position: absolute;
   left: 0;
+  /* Frames side by side (a page per floor) keep their labels to their own width. */
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--accent);
   font-weight: 600;
@@ -2826,6 +2830,17 @@ button.fp-obj--seating:focus-visible .fp-seating {
   stroke-linejoin: miter;
 }
 
+/* A closed partition (openable wall): a dashed run of wall. */
+.fp-partition {
+  stroke: #5b6b7d;
+  stroke-linecap: butt;
+  opacity: 0.75;
+}
+
+button.fp-obj--room:hover .fp-partition {
+  stroke: var(--accent);
+}
+
 .fp-room-hit {
   fill: none;
   stroke: transparent;
@@ -2872,6 +2887,19 @@ button.fp-obj--room:hover .fp-room-wall {
   font-weight: 700;
   white-space: nowrap;
   pointer-events: none;
+}
+
+/* A room's name can be dragged to a clear spot. */
+.fp-room-name--grab {
+  pointer-events: auto;
+  cursor: move;
+}
+
+/* The picked room's name, drawn above the furniture so it can be grabbed even where something covers it. */
+.fp-room-name--picked {
+  outline: 1px dashed var(--accent);
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.85);
 }
 
 .fp-room-overlay,
@@ -3011,6 +3039,40 @@ button.fp-obj--room:hover .fp-room-wall {
   position: absolute;
   background: #e5484d;
   pointer-events: none;
+}
+
+/* Venue map: walls snapping together, and the floor below drawn faded underneath. */
+.fp-snap-guides,
+.fp-underlay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.fp-snap-guides line {
+  stroke: #e5484d;
+}
+
+.fp-underlay path {
+  fill: none;
+  stroke: var(--ink-faint);
+}
+
+.fp-underlay text {
+  fill: var(--ink-faint);
+  font-weight: 600;
+}
+
+button.fp-obj--room-solid .fp-room-hit {
+  fill: transparent;
+  pointer-events: all;
+  cursor: move;
+}
+
+button.fp-obj--room-solid.fp-obj--selected .fp-room-floor {
+  fill: var(--accent-ring);
 }
 
 .fp-marquee {
@@ -4229,6 +4291,10 @@ button.fp-opening-summary {
   font-weight: 700;
 }
 
+.fp-open-tag {
+  background: var(--accent);
+}
+
 /* ==========================================================================
    Venues & rooms
    ========================================================================== */
@@ -4945,4 +5011,188 @@ input.bar-price-input--invalid,
 .bar-pick-price--off {
   opacity: 0.35;
   text-decoration: line-through;
+}
+
+/* Venue map editor */
+.map-canvas-card {
+  position: relative;
+}
+
+.map-snap-chip {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.map-floor-title {
+  font-size: 14px;
+}
+
+.map-floor-list,
+.map-room-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.map-floor-list {
+  margin-bottom: 14px;
+}
+
+.map-floor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+}
+
+.map-floor--on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.map-floor-count {
+  margin: 0 6px;
+  white-space: nowrap;
+}
+
+.map-room {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.map-room-off {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.map-room-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Add rooms dialog: the venue map, a floor at a time */
+.add-rooms-map-wrap {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 8px;
+}
+
+.add-rooms-map {
+  display: block;
+  width: 100%;
+  max-height: 340px;
+}
+
+.add-rooms-room {
+  cursor: pointer;
+}
+
+.add-rooms-room path {
+  fill: var(--surface);
+  stroke: #5b6b7d;
+}
+
+.add-rooms-room text {
+  fill: var(--ink-muted);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.add-rooms-room:hover path,
+.add-rooms-room:focus-visible path {
+  stroke: var(--accent);
+}
+
+.add-rooms-room:focus {
+  outline: none;
+}
+
+.add-rooms-room--plan path {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+}
+
+.add-rooms-room--plan text {
+  fill: var(--accent);
+}
+
+.add-rooms-room--context path {
+  fill: rgba(128, 146, 168, 0.12);
+  stroke: var(--ink-faint);
+  stroke-dasharray: 6 4;
+}
+
+.add-rooms-room--already {
+  cursor: default;
+}
+
+.add-rooms-room--already path {
+  fill: var(--bg);
+  stroke: var(--ink-faint);
+}
+
+.add-rooms-tag {
+  font-weight: 500;
+}
+
+.add-rooms-sub {
+  font-size: 14px;
+  margin: 4px 0 0;
+}
+
+.add-rooms-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.add-rooms-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.add-rooms-name {
+  display: grid;
+  min-width: 0;
+}
+
+.add-rooms-name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Context rooms (and their fixtures): there for orientation, drawn faded. */
+button.fp-obj--context {
+  opacity: 0.45;
+}
+
+button.fp-obj--context.fp-obj--selected {
+  opacity: 0.75;
 }

@@ -8,12 +8,18 @@ export type Point = { x: number; y: number };
 
 const EPS = 1e-6;
 
-/** A locked room, or a fixture (pillar, bar, keep-clear zone…) of one: it can't be moved or deleted. */
+/**
+ * A locked room, or a fixture (pillar, bar, keep-clear zone…) of one: it can't be moved or deleted. Rooms
+ * in a group (lined up from a venue map) are locked together: one locked room holds the whole group.
+ */
 export function isLockedObject(o: FloorplanCanvasObject, objects: FloorplanCanvasObject[]): boolean {
-  if (o.type === "room") return Boolean(o.locked);
+  if (o.type === "room") {
+    if (o.locked) return true;
+    return Boolean(o.group) && objects.some((r) => r.type === "room" && r.group === o.group && r.locked);
+  }
   if (!o.roomId) return false;
   const room = objects.find((r) => r.id === o.roomId);
-  return room?.type === "room" && Boolean(room.locked);
+  return room?.type === "room" && isLockedObject(room, objects);
 }
 
 /** Corners on the plan (the room's corners are stored relative to its x/y). */
@@ -52,6 +58,12 @@ export function pointInPolygon(p: Point, points: Point[]): boolean {
   return inside;
 }
 
+/**
+ * A room name that was moved is drawn to scale, this tall (font size, in metres), so it fits the gap it
+ * was put in on paper as on screen. One left in the corner keeps a fixed size on screen.
+ */
+export const MOVED_NAME_SIZE_M = 0.6;
+
 /** Bounding box of the room's corners, relative to its x/y. */
 export function roomLocalBounds(room: Pick<FloorplanRoomObject, "points">) {
   const xs = room.points.map((p) => p.x);
@@ -69,7 +81,9 @@ export function normaliseRoom(room: FloorplanRoomObject): FloorplanRoomObject {
     ...room,
     x: tidy(room.x + b.minX),
     y: tidy(room.y + b.minY),
-    points: room.points.map((p) => ({ x: tidy(p.x - b.minX), y: tidy(p.y - b.minY) }))
+    points: room.points.map((p) => ({ x: tidy(p.x - b.minX), y: tidy(p.y - b.minY) })),
+    // The name stays where it was on the plan.
+    ...(room.nameAt ? { nameAt: { x: tidy(room.nameAt.x - b.minX), y: tidy(room.nameAt.y - b.minY) } } : {})
   };
 }
 

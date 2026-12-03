@@ -1,6 +1,6 @@
 "use client";
 
-import { BookmarkPlus, BringToFront, SendToBack, SplitSquareHorizontal, Trash2 } from "lucide-react";
+import { BookmarkPlus, BringToFront, SendToBack, SplitSquareHorizontal, Trash2, Unlink } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Field, Section, Segmented, Switch } from "@/app/components/ui";
 import { NumericInput } from "@/app/floorplans/NumericInput";
@@ -98,6 +98,16 @@ interface Props {
   onOpeningId?: (id: string | null) => void;
   /** Where the selected room came from ("Hartwell House › The Orangery, version 3"), and saving it as a template. */
   roomTemplate?: { source: string | null; onSave: () => void };
+  /** The selected room's group (rooms lined up from a venue map): the other rooms' names, locking and detaching. */
+  roomGroup?: { names: string[]; locked: boolean; onLock: (locked: boolean) => void; onDetach: () => void };
+  /** Doors: the rooms they can lead to, and the room each opens into on this plan (by opening id). */
+  doorways?: Doorways;
+}
+
+/** "Room 2", "Room 2 and the Atrium", "Room 2, Room 3 and the Atrium". */
+function listNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
 function Swatches({
@@ -291,7 +301,9 @@ export function Inspector({
   onFillShape,
   openingId,
   onOpeningId,
-  roomTemplate
+  roomTemplate,
+  roomGroup,
+  doorways
 }: Props) {
   const patchTable = (fn: (t: FloorplanTableObject) => FloorplanTableObject, key?: string) =>
     onPatch((o) => (o.type === "table" ? fn(o) : o), key);
@@ -346,6 +358,9 @@ export function Inspector({
             openingId={selectionCount === 1 ? (openingId ?? null) : null}
             onOpeningId={onOpeningId}
             roomTemplate={selectionCount === 1 ? roomTemplate : undefined}
+            roomGroup={selectionCount === 1 ? roomGroup : undefined}
+            doorways={selectionCount === 1 ? doorways : undefined}
+            multiple={selectionCount > 1}
           />
         ) : null}
 
@@ -492,7 +507,8 @@ export function Inspector({
                     ? "room"
                     : "shape"}{" "}
             of the
-            same kind. Grid snap is {gridSize} units.
+            same kind. Grid snap is{" "}
+            {unitsPerMetre ? `${Number((gridSize / unitsPerMetre).toFixed(2))} m` : `${gridSize} units`}.
           </p>
         ) : null}
       </div>
@@ -1095,7 +1111,10 @@ function RoomFields({
   onFill,
   openingId,
   onOpeningId,
-  roomTemplate
+  roomTemplate,
+  roomGroup,
+  doorways,
+  multiple = false
 }: {
   room: FloorplanRoomObject;
   unitsPerMetre: number | null;
@@ -1105,7 +1124,33 @@ function RoomFields({
   openingId: string | null;
   onOpeningId?: (id: string | null) => void;
   roomTemplate?: { source: string | null; onSave: () => void };
+  roomGroup?: { names: string[]; locked: boolean; onLock: (locked: boolean) => void; onDetach: () => void };
+  /** Doors: the rooms they can lead to, and the room each opens into on this plan (by opening id). */
+  doorways?: Doorways;
+  /** Several rooms selected: only what makes sense for all of them at once (a name or walls doesn't). */
+  multiple?: boolean;
 }) {
+  if (multiple) {
+    return (
+      <>
+        <p className="field-hint" style={{ margin: 0 }}>
+          Select one room to change its name, walls, doors and windows.
+        </p>
+        <Switch
+          label="Locked"
+          hint="Locked rooms can't be moved or reshaped on the plan, so they stay put while you arrange furniture."
+          checked={Boolean(room.locked)}
+          onChange={(locked) => patchRoom((r) => ({ ...r, locked: locked || undefined }))}
+        />
+        <Switch
+          label="Context rooms"
+          hint="Drawn faded, for orientation: where guests arrive, where registration is. Left out of floor area and exits."
+          checked={Boolean(room.context)}
+          onChange={(context) => patchRoom((r) => ({ ...r, context: context || undefined }))}
+        />
+      </>
+    );
+  }
   const lengths = wallLengths(room.points);
   const upm = unitsPerMetre;
   const area = polygonArea(room.points);
@@ -1120,6 +1165,25 @@ function RoomFields({
           onChange={(e) => patchRoom((r) => ({ ...r, name: e.target.value || undefined }), "room-name")}
         />
       </Field>
+      {room.name?.trim() ? (
+        <>
+          <Switch
+            label="Show the name on the plan"
+            hint={
+              room.hideName
+                ? "Hidden on the plan and the printout. It still shows in lists and the measurements."
+                : "Drag the name on the plan to a spot clear of furniture and doors. Once moved, it's drawn to scale, the size it prints."
+            }
+            checked={!room.hideName}
+            onChange={(shown) => patchRoom((r) => ({ ...r, hideName: shown ? undefined : true }))}
+          />
+          {room.nameAt && !room.hideName ? (
+            <button type="button" className="btn-sm" onClick={() => patchRoom(({ nameAt: _nameAt, ...r }) => r)}>
+              Put the name back in the corner
+            </button>
+          ) : null}
+        </>
+      ) : null}
       <p className="field-hint" style={{ margin: 0 }}>
         {upm
           ? `Area ${(area / (upm * upm)).toFixed(1)} m² · walls ${(polygonPerimeter(room.points) / upm).toFixed(1)} m`
@@ -1134,11 +1198,29 @@ function RoomFields({
           </button>
         </div>
       ) : null}
+      {roomGroup ? (
+        <div className="fp-room-source">
+          <span className="field-hint">Moves with {listNames(roomGroup.names)}, lined up as on the venue map.</span>
+          <button type="button" className="btn-sm" onClick={roomGroup.onDetach} title="Take this room out of the group, so it moves on its own">
+            <Unlink size={14} aria-hidden /> Detach
+          </button>
+        </div>
+      ) : null}
       <Switch
-        label="Locked"
-        hint="A locked room can't be moved or reshaped on the plan, so it stays put while you arrange furniture."
-        checked={Boolean(room.locked)}
-        onChange={(locked) => patchRoom((r) => ({ ...r, locked: locked || undefined }))}
+        label={roomGroup ? "Locked (with its group)" : "Locked"}
+        hint={
+          roomGroup
+            ? "Locks every room in the group, so they stay put while you arrange furniture."
+            : "A locked room can't be moved or reshaped on the plan, so it stays put while you arrange furniture."
+        }
+        checked={roomGroup ? roomGroup.locked : Boolean(room.locked)}
+        onChange={(locked) => (roomGroup ? roomGroup.onLock(locked) : patchRoom((r) => ({ ...r, locked: locked || undefined })))}
+      />
+      <Switch
+        label="Context room"
+        hint="Drawn faded, for orientation: where guests arrive, where registration is. Left out of floor area and exits."
+        checked={Boolean(room.context)}
+        onChange={(context) => patchRoom((r) => ({ ...r, context: context || undefined }))}
       />
       <Field label="Walls" as="div" hint="Changing a wall moves the walls after it; the next wall running the same way takes up the difference.">
         <ol className="fp-wall-list">
@@ -1182,7 +1264,14 @@ function RoomFields({
           ))}
         </ol>
       </Field>
-      <OpeningsFields room={room} unitsPerMetre={upm} patchRoom={patchRoom} openingId={openingId} onOpeningId={onOpeningId} />
+      <OpeningsFields
+        room={room}
+        unitsPerMetre={upm}
+        patchRoom={patchRoom}
+        openingId={openingId}
+        onOpeningId={onOpeningId}
+        doorways={doorways}
+      />
       {onFill ? (
         <button type="button" className="btn-sm" onClick={onFill}>
           Fill with seating or tables…
@@ -1194,19 +1283,31 @@ function RoomFields({
 
 const OPENING_KIND_OPTIONS = OPENING_KINDS.map((k) => ({ value: k.value, label: k.label }));
 
+/** Where a room's doors can lead, and the room each one opens into on the plan (by opening id). */
+export type Doorways = {
+  rooms: Array<{ id: string; name: string }>;
+  opensInto: Record<string, string>;
+  /** On a plan: each partition's room on the other side (null: none) and whether it's open. */
+  partitions?: Record<string, { between: string | null; open: boolean }>;
+  /** On a plan: open or close a partition (and the one facing it). */
+  onPartitionOpen?: (openingId: string, open: boolean) => void;
+};
+
 /** Doors, windows and openings: add one, and edit the one picked here or on the plan. */
 function OpeningsFields({
   room,
   unitsPerMetre,
   patchRoom,
   openingId,
-  onOpeningId
+  onOpeningId,
+  doorways
 }: {
   room: FloorplanRoomObject;
   unitsPerMetre: number | null;
   patchRoom: (fn: (r: FloorplanRoomObject) => FloorplanRoomObject, key?: string) => void;
   openingId: string | null;
   onOpeningId?: (id: string | null) => void;
+  doorways?: Doorways;
 }) {
   const upm = unitsPerMetre;
   const lengths = wallLengths(room.points);
@@ -1257,7 +1358,8 @@ function OpeningsFields({
                 <button type="button" className="fp-opening-summary" onClick={() => onOpeningId?.(on ? null : o.id)} aria-expanded={on}>
                   <span>
                     {o.label?.trim() || openingKindLabel(o.kind)}
-                    {o.exit ? <span className="fp-exit-tag">Exit</span> : null}
+                    {o.exit && o.kind !== "partition" ? <span className="fp-exit-tag">Exit</span> : null}
+                    {o.kind === "partition" && doorways?.partitions?.[o.id]?.open ? <span className="fp-exit-tag fp-open-tag">Open</span> : null}
                   </span>
                   <span className="field-hint">
                     Wall {o.wall + 1} · {fmt(o.width)}
@@ -1276,7 +1378,10 @@ function OpeningsFields({
                           const was = OPENING_KINDS.find((k) => k.value === x.kind)?.widthM;
                           const now = OPENING_KINDS.find((k) => k.value === kind)?.widthM;
                           const k = upm ?? DEFAULT_UNITS_PER_METRE;
-                          const usual = was != null && Math.abs(x.width - was * k) < 0.01 * k;
+                          // (A partition's usual width is the whole wall.)
+                          const usual =
+                            was != null &&
+                            (was === Infinity ? x.width >= (lengths[x.wall] ?? 0) - 0.01 * k : Math.abs(x.width - was * k) < 0.01 * k);
                           return { ...x, kind, width: usual && now != null ? now * k : x.width };
                         })
                       }
@@ -1352,10 +1457,55 @@ function OpeningsFields({
                         onChange={(e) => patch(o.id, (x) => ({ ...x, label: e.target.value || undefined }), "opening-label")}
                       />
                     </Field>
-                    {o.kind !== "window" ? (
+                    {o.kind === "partition" ? (
+                      doorways?.onPartitionOpen && doorways.partitions?.[o.id] ? (
+                        <Switch
+                          label="Open"
+                          hint={
+                            doorways.partitions[o.id].between
+                              ? `Between ${room.name?.trim() || "this room"} and ${doorways.partitions[o.id].between}. Open, the two count as one space and Fill an area runs across both.`
+                              : "No room on the other side on this plan, so it's drawn closed."
+                          }
+                          disabled={!doorways.partitions[o.id].between}
+                          checked={doorways.partitions[o.id].open}
+                          onChange={(open) => doorways.onPartitionOpen?.(o.id, open)}
+                        />
+                      ) : (
+                        <p className="field-hint" style={{ margin: 0 }}>
+                          An openable wall. Open or close it on each plan; facing partitions in rooms next door pair up.
+                        </p>
+                      )
+                    ) : null}
+                    {o.kind !== "window" && o.kind !== "partition" ? (
+                      <Field
+                        label="Leads to"
+                        hint={
+                          doorways?.opensInto[o.id]
+                            ? `Opens into ${doorways.opensInto[o.id]} on this plan.`
+                            : "Shown on the door when the room it leads to isn't drawn next to it."
+                        }
+                      >
+                        <select
+                          value={o.leadsTo ?? ""}
+                          onChange={(e) => patch(o.id, (x) => ({ ...x, leadsTo: e.target.value || undefined }))}
+                        >
+                          <option value="">Not set</option>
+                          <option value="outside">Outside</option>
+                          {(doorways?.rooms ?? []).map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.name}
+                            </option>
+                          ))}
+                          {o.leadsTo && o.leadsTo !== "outside" && !doorways?.rooms.some((r) => r.id === o.leadsTo) ? (
+                            <option value={o.leadsTo}>A room not in this venue</option>
+                          ) : null}
+                        </select>
+                      </Field>
+                    ) : null}
+                    {o.kind !== "window" && o.kind !== "partition" ? (
                       <Switch
                         label="Exit"
-                        hint="Counts towards total exit width in the plan measurements."
+                        hint="Counts towards the room's exits, and the plan's unless it opens into another of the plan's rooms."
                         checked={Boolean(o.exit)}
                         onChange={(exit) => patch(o.id, (x) => ({ ...x, exit: exit || undefined }))}
                       />

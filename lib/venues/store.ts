@@ -12,7 +12,7 @@ import { normalizeSignagePack } from "@/lib/signage/venuePack";
 import { withKeyLock } from "@/lib/storage/keyedLock";
 import { isR2Configured, r2DeleteObject, r2GetObjectUtf8, r2ListObjectKeys, r2PutObjectUtf8 } from "@/lib/storage/r2";
 import { migrateLegacyVenues } from "@/lib/venues/migrate";
-import type { Venue, VenueField, VenueRoom } from "@/types";
+import type { Venue, VenueField, VenueFloorplan, VenueMapPosition, VenueRoom } from "@/types";
 
 const PREFIX = "venues/";
 const DIR = path.join(process.cwd(), "data", "venues");
@@ -32,11 +32,36 @@ function normalizeFields(raw: unknown): VenueField[] {
     }));
 }
 
+function normalizeMapPosition(raw: unknown): VenueMapPosition | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.floorId !== "string" || !o.floorId) return undefined;
+  if (typeof o.x !== "number" || !Number.isFinite(o.x) || typeof o.y !== "number" || !Number.isFinite(o.y)) return undefined;
+  return { floorId: o.floorId, x: o.x, y: o.y };
+}
+
+/** The venue map's floors and wall thickness, or undefined until the map has been saved. */
+function normalizeVenueFloorplan(raw: unknown): VenueFloorplan | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const o = raw as Record<string, unknown>;
+  const floors = (Array.isArray(o.floors) ? o.floors : [])
+    .filter((f): f is Record<string, unknown> => Boolean(f) && typeof f === "object" && typeof (f as Record<string, unknown>).id === "string")
+    .map((f) => ({ id: f.id as string, name: text(f.name) ?? "Untitled floor" }));
+  if (!floors.length) return undefined;
+  const t = typeof o.wallThicknessM === "number" && Number.isFinite(o.wallThicknessM) ? o.wallThicknessM : 0.3;
+  return { wallThicknessM: Math.min(2, Math.max(0, t)), floors };
+}
+
 function normalizeRoom(raw: unknown): VenueRoom | null {
   if (!raw || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
   if (typeof o.id !== "string" || !o.id) return null;
-  const floorplan = o.floorplan && typeof o.floorplan === "object" ? (o.floorplan as VenueRoom["floorplan"]) : undefined;
+  let floorplan = o.floorplan && typeof o.floorplan === "object" ? (o.floorplan as VenueRoom["floorplan"]) : undefined;
+  if (floorplan) {
+    const { mapPosition, ...rest } = floorplan;
+    const position = normalizeMapPosition(mapPosition);
+    floorplan = position ? { ...rest, mapPosition: position } : rest;
+  }
   const signage = normalizeSignagePack(o.signage);
   return {
     id: o.id,
@@ -54,6 +79,7 @@ export function normalizeVenue(raw: unknown): Venue | null {
   const o = raw as Record<string, unknown>;
   if (typeof o.id !== "string" || !isSafeProfileId(o.id)) return null;
   const signage = normalizeSignagePack(o.signage);
+  const floorplan = normalizeVenueFloorplan(o.floorplan);
   return {
     id: o.id,
     name: text(o.name) ?? "Untitled venue",
@@ -65,7 +91,8 @@ export function normalizeVenue(raw: unknown): Venue | null {
     fields: normalizeFields(o.fields),
     updatedAt: typeof o.updatedAt === "string" ? o.updatedAt : new Date(0).toISOString(),
     rooms: (Array.isArray(o.rooms) ? o.rooms : []).map(normalizeRoom).filter((r): r is VenueRoom => r != null),
-    ...(signage ? { signage } : {})
+    ...(signage ? { signage } : {}),
+    ...(floorplan ? { floorplan } : {})
   };
 }
 

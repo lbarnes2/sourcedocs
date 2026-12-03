@@ -340,6 +340,29 @@ export function objectsPrintBounds(objects: FloorplanCanvasObject[]): Bounds | n
   return unionBounds(objects.map(objectPrintBounds));
 }
 
+/** How far past the plan's own rooms and furniture a print shows of the context rooms around them (metres). */
+export const CONTEXT_PRINT_REACH_M = 3;
+
+/**
+ * What a plan's print frames: everything on it, except that context rooms (faded neighbours such as a
+ * large atrium) are cut off a few metres past the plan's own rooms and furniture, so a big one doesn't
+ * shrink the rest. The printer clips what reaches past the frame.
+ */
+export function planPrintBounds(objects: FloorplanCanvasObject[], unitsPerMetre: number | null | undefined): Bounds | null {
+  const all = objectsPrintBounds(objects);
+  const context = new Set(objects.filter((o) => o.type === "room" && o.context).map((o) => o.id));
+  if (!context.size || !all) return all;
+  const own = objectsPrintBounds(objects.filter((o) => !context.has(o.id) && !(o.roomId && context.has(o.roomId))));
+  if (!own) return all;
+  const reach = CONTEXT_PRINT_REACH_M * (unitsPerMetre && unitsPerMetre > 0 ? unitsPerMetre : 24);
+  return {
+    minX: Math.max(all.minX, own.minX - reach),
+    minY: Math.max(all.minY, own.minY - reach),
+    maxX: Math.min(all.maxX, own.maxX + reach),
+    maxY: Math.min(all.maxY, own.maxY + reach)
+  };
+}
+
 export function objectsBodyBounds(objects: FloorplanCanvasObject[]): Bounds | null {
   return unionBounds(objects.map(objectBodyBounds));
 }

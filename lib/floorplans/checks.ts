@@ -1,6 +1,8 @@
 import type { FloorplanCanvasObject, FloorplanTableObject } from "@/types";
-import { tableSeatCount } from "@/lib/floorplans/geometry";
-import { isFloorAreaFor, isFurnishing, isObstacle, prepare, preparedCollide } from "@/lib/floorplans/collision";
+import { objectBox, tableSeatCount } from "@/lib/floorplans/geometry";
+import { isFloorAreaFor, isFurnishing, isObstacle, objectOnOutline, prepare, preparedCollide } from "@/lib/floorplans/collision";
+import { pointInPolygon } from "@/lib/floorplans/room";
+import { doorLinks } from "@/lib/floorplans/spaces";
 import { seatingSeatCount, seatingWheelchairCount } from "@/lib/floorplans/seating";
 import { guestCountFor, naturalTableCompare, tableKey, type TableGuestMap } from "@/lib/floorplans/guests";
 
@@ -63,7 +65,11 @@ function furnishingNoun(objects: FloorplanCanvasObject[], ids: Set<string>): str
   return "tables and seating blocks";
 }
 
-export function buildPlanIssues(objects: FloorplanCanvasObject[], guests: TableGuestMap | null): PlanIssue[] {
+export function buildPlanIssues(
+  objects: FloorplanCanvasObject[],
+  guests: TableGuestMap | null,
+  unitsPerMetre?: number | null
+): PlanIssue[] {
   const issues: PlanIssue[] = [];
   const tables = objects.filter((o): o is FloorplanTableObject => o.type === "table");
 
@@ -167,6 +173,30 @@ export function buildPlanIssues(objects: FloorplanCanvasObject[], guests: TableG
         severity: "warning",
         message: `${n} ${furnishingNoun(furnishings, blockedTables)} run${n === 1 ? "s" : ""} into a pillar, stage, bar, door swing or other object.`,
         objectIds: [...Array.from(blockedTables), ...Array.from(blockingObjects)]
+      });
+    }
+
+    // A closed partition is a wall on the day: seats standing across one would be split by it.
+    const closed = doorLinks(objects, unitsPerMetre).filter((l) => l.partition && !l.open);
+    const across = new Set<string>();
+    for (const l of closed) {
+      // The wall gap between the two rooms' walls along the partition (a line where the walls meet).
+      const strip = [l.ends[0], l.ends[1], l.across[1], l.across[0]];
+      for (const f of furnishings) {
+        if (across.has(f.id)) continue;
+        const b = objectBox(f);
+        if (objectOnOutline(f, strip, 0) || pointInPolygon({ x: b.cx, y: b.cy }, strip)) {
+          across.add(f.id);
+        }
+      }
+    }
+    if (across.size) {
+      const n = across.size;
+      issues.push({
+        id: "closed-partition",
+        severity: "warning",
+        message: `${n} ${furnishingNoun(furnishings, across)} stand${n === 1 ? "s" : ""} across a closed partition. Open it, or move ${n === 1 ? "it" : "them"} into one room.`,
+        objectIds: Array.from(across)
       });
     }
   }

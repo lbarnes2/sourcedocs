@@ -58,9 +58,9 @@ import {
 import { LogoPicker } from "@/app/components/LogoPicker";
 import { Callout, Field, Modal, PageHeader, Section, Segmented, Switch, Toasts } from "@/app/components/ui";
 import { FloorplanCanvas, type CanvasView, clampZoom } from "@/app/floorplans/FloorplanCanvas";
-import { Inspector } from "@/app/floorplans/Inspector";
+import { Inspector, type Doorways } from "@/app/floorplans/Inspector";
+import { AddRoomsDialog } from "@/app/floorplans/AddRoomsDialog";
 import { PlanPanel } from "@/app/floorplans/PlanPanel";
-import { RoomThumb, templateSizeText } from "@/app/floorplans/RoomThumb";
 import { MenuButton, MenuItem, MenuLabel, MenuPanel, MenuSeparator } from "@/app/floorplans/Menu";
 import { buildMeasurements, type Measurement } from "@/lib/floorplans/measure";
 import { NumericInput } from "@/app/floorplans/NumericInput";
@@ -69,17 +69,17 @@ import { OBJECT_PRESETS } from "@/app/floorplans/presets";
 import { buildPlanIssues, planTotals, type PlanIssue } from "@/lib/floorplans/checks";
 import { findFreeCentre, seatsBlocked, seatsOnWalls, seatsOutsideRoom } from "@/lib/floorplans/collision";
 import { BANQUET_DEFAULTS, fillAreaWithTables, type BanquetFillSettings } from "@/lib/floorplans/banquet";
-import { isLockedObject, migrateRoomOutlines, pointInPolygon, roomFromWorldPoints, roomLocalBounds, roomWorldPoints } from "@/lib/floorplans/room";
+import { isLockedObject, migrateRoomOutlines, pointInPolygon, roomFromWorldPoints, roomWorldPoints } from "@/lib/floorplans/room";
 import {
-  ROOM_TEMPLATE_UNITS_PER_METRE,
   applyRoomUpdate,
   fixturesInside,
-  objectsFromTemplate,
   findRoomSource,
   pendingRoomUpdates,
   templateContentFromPlan,
   type RoomUpdate
 } from "@/lib/floorplans/roomTemplates";
+import { groupMates, planMapShift, roomsForPlan, type RoomPick } from "@/lib/floorplans/venueMap";
+import { doorDestinations, doorLinks, joinedSpaceRoom, linkKey, type RoomNames } from "@/lib/floorplans/spaces";
 import { CHAIR_PRESETS, CHEVRON_MAX_ANGLE, ROW_SHAPES, seatingRowLengths, withSeatState, type RowShape, type SeatState } from "@/lib/floorplans/seating";
 import {
   GENERATED_SEATING_ID,
@@ -103,6 +103,8 @@ import {
   objectBodyBounds,
   objectBox,
   objectsPrintBounds,
+  planPrintBounds,
+  unionBounds,
   printFit,
   printLayout,
   rotatePoint,
@@ -135,6 +137,7 @@ import type {
   ProjectListItem
 } from "@/types";
 import { floorplanVenueOf } from "@/lib/floorplans/venueRooms";
+import { floorPages, planRoomFloors } from "@/lib/floorplans/floors";
 
 const PAPER_OPTIONS = PAPER_SIZE_OPTIONS.map((o) => ({ value: o.value, label: o.value }));
 const ORIENTATION_OPTIONS = [
@@ -277,6 +280,8 @@ export default function FloorplansPage() {
     facing: TheatreFacing;
     /** The shape being filled, which isn't in the way of its own seating. */
     shapeId?: string;
+    /** Filling rooms joined by open partitions: one room with their joined walls, and the rooms in it. */
+    space?: { room: FloorplanRoomObject; memberIds: string[] };
     kind: FillKind;
   } | null>(null);
   // Which kind of fill a rectangle drawn with the fill tool opens with (the menu it was started from).
@@ -327,7 +332,7 @@ export default function FloorplansPage() {
   const router = useRouter();
   // Venues and their room templates, for "Add a room from a template" and for spotting newer versions.
   const [venues, setVenues] = useState<FloorplanVenue[]>([]);
-  const [templatePicker, setTemplatePicker] = useState<{ venueId: string; templateId: string | null } | null>(null);
+  const [templatePicker, setTemplatePicker] = useState<{ venueId?: string } | null>(null);
   const [saveTemplate, setSaveTemplate] = useState<{
     roomId: string;
     venueId: string;
@@ -371,21 +376,35 @@ export default function FloorplansPage() {
     [guestRecords]
   );
   const totals = useMemo(() => planTotals(objects, tableGuests), [objects, tableGuests]);
+  /** The venue-map floors the plan's rooms are on, lowest first: printing can give each a page. */
+  const roomFloors = useMemo(() => planRoomFloors(objects, venues), [objects, venues]);
+  const planFloors = useMemo(() => {
+    const floors = Object.values(roomFloors).sort((a, b) => a.order - b.order);
+    return [...new Map(floors.map((f) => [f.key, f.name])).values()];
+  }, [roomFloors]);
   const hasTables = objects.some((o) => o.type === "table");
   const wantedScale = fixedPointsPerUnit(print.fixedScale, unitsPerMetre);
 
-  const fit = useMemo(() => {
-    if (objects.length === 0) return null;
+  /** The printed pages: one, or one per floor, each with what it frames on the canvas. */
+  const printPages = useMemo(() => {
+    if (objects.length === 0) return [];
     const layout = printLayout(draft.canvas.paperSize, draft.canvas.orientation, print.legend);
-    return printFit(objectsPrintBounds(objects), layout, wantedScale);
-  }, [objects, draft.canvas.paperSize, draft.canvas.orientation, print.legend, wantedScale]);
-  const frame: Bounds | null = showFrame && fit ? fit.frame : null;
+    const pages = (print.pagePerFloor ? floorPages(objects, roomFloors, unitsPerMetre) : null) ?? [{ floor: null, objects }];
+    const paper = `${draft.canvas.paperSize} ${draft.canvas.orientation}`;
+    return pages.map((p) => ({
+      fit: printFit(planPrintBounds(p.objects, unitsPerMetre), layout, wantedScale),
+      label: p.floor ? `Print area · ${p.floor} · ${paper}` : `Print area · ${paper}`
+    }));
+  }, [objects, roomFloors, unitsPerMetre, draft.canvas.paperSize, draft.canvas.orientation, print.legend, print.pagePerFloor, wantedScale]);
+  const frames = useMemo(() => (showFrame ? printPages.map((p) => ({ bounds: p.fit.frame, label: p.label })) : []), [showFrame, printPages]);
+  const framesRef = useRef(frames);
+  framesRef.current = frames;
 
   // The checks and measurements compare every table with every other, so they follow a drag a moment
   // behind rather than on every frame of it, keeping the drag itself smooth.
   const settledObjects = useDeferredValue(objects);
-  const planIssues = useMemo(() => buildPlanIssues(settledObjects, tableGuests), [settledObjects, tableGuests]);
-  const tooBigToPrint = Boolean(fit && wantedScale != null && !fit.fits);
+  const planIssues = useMemo(() => buildPlanIssues(settledObjects, tableGuests, unitsPerMetre), [settledObjects, tableGuests, unitsPerMetre]);
+  const tooBigToPrint = wantedScale != null && printPages.some((p) => !p.fit.fits);
   const issues = useMemo(() => {
     const list: PlanIssue[] = [...planIssues];
     if (tooBigToPrint) {
@@ -534,20 +553,8 @@ export default function FloorplansPage() {
     const doc = draftRef.current;
     const viewport = canvasViewportRef.current;
     const bounds = objectsPrintBounds(doc.objects);
-    let target = bounds;
-    if (bounds && showFrameRef.current) {
-      // Fit the printed area, not just the objects, so the frame is never cut off.
-      const layout = printLayout(doc.canvas.paperSize, doc.canvas.orientation, resolvePrintOptions(doc.print).legend);
-      const doc2 = resolvePrintOptions(doc.print);
-      const upm = doc.canvas.unitsPerMetre && doc.canvas.unitsPerMetre > 0 ? doc.canvas.unitsPerMetre : null;
-      const f = printFit(bounds, layout, fixedPointsPerUnit(doc2.fixedScale, upm)).frame;
-      target = {
-        minX: Math.min(bounds.minX, f.minX),
-        minY: Math.min(bounds.minY, f.minY),
-        maxX: Math.max(bounds.maxX, f.maxX),
-        maxY: Math.max(bounds.maxY, f.maxY)
-      };
-    }
+    // Fit the printed areas too, not just the objects, so no frame is cut off.
+    const target = bounds && showFrameRef.current ? unionBounds([bounds, ...framesRef.current.map((f) => f.bounds)]) : bounds;
     if (!target || !viewport) {
       setView({ zoom: 1, pan: { x: 0, y: 0 } });
       return;
@@ -617,9 +624,15 @@ export default function FloorplansPage() {
     return v.y < 0 ? "up" : "down";
   }
 
-  function openFill(area: FillArea, marginM: number, shapeId?: string, kind?: FillKind) {
+  function openFill(
+    area: FillArea,
+    marginM: number,
+    shapeId?: string,
+    kind?: FillKind,
+    space?: { room: FloorplanRoomObject; memberIds: string[] }
+  ) {
     setDrawMode(false);
-    setFillPrompt({ area, marginM, facing: facingFor(area), shapeId, kind: kind ?? draft.autoLayout.fillKind ?? "theatre" });
+    setFillPrompt({ area, marginM, facing: facingFor(area), shapeId, space, kind: kind ?? draft.autoLayout.fillKind ?? "theatre" });
   }
 
   function startFillDraw(kind: FillKind) {
@@ -664,32 +677,83 @@ export default function FloorplansPage() {
 
   function openTemplatePicker() {
     setRoomDraw(false);
-    const venue = venues.find((v) => v.rooms.length) ?? venues[0];
-    setTemplatePicker({ venueId: venue?.id ?? "", templateId: venue?.rooms[0]?.id ?? null });
+    // Start on the venue the plan's rooms came from, if any.
+    const fromPlan = draftRef.current.objects.find((o): o is FloorplanRoomObject => o.type === "room" && Boolean(o.source))?.source?.venueId;
+    setTemplatePicker({ venueId: fromPlan });
     // Pick up rooms saved in another tab since this page opened.
     void loadVenues();
   }
 
-  function addRoomFromTemplate(venue: FloorplanVenue, template: FloorplanRoomTemplate) {
+  /** Bring rooms (and their fixtures) in from a venue, lined up as they are on its map. */
+  function addRooms(venue: FloorplanVenue, picks: RoomPick[]) {
     setTemplatePicker(null);
+    if (!picks.length) return;
     const upm = unitsPerMetre ?? DEFAULT_UNITS_PER_METRE;
-    const k = upm / ROOM_TEMPLATE_UNITS_PER_METRE;
-    const b = roomLocalBounds(template.room);
-    const centre = viewCentre();
-    const g = draft.canvas.gridSize;
-    const origin = {
-      x: Math.round((centre.x - ((b.minX + b.maxX) / 2) * k) / g) * g,
-      y: Math.round((centre.y - ((b.minY + b.maxY) / 2) * k) / g) * g
-    };
-    const wasEmpty = !draftRef.current.objects.length;
-    const { room, fixtures } = objectsFromTemplate(venue, template, upm, origin);
-    // The room and its fixtures go underneath everything, so what's in them stays clickable.
-    commitObjects((list) => [room, ...fixtures, ...list]);
-    setSelectedIds([room.id]);
-    if (wasEmpty) fitSoon();
-    // The venue's logo comes with its room, unless the plan already has one.
+    const { rooms, fixtures } = roomsForPlan(venue, picks, draftRef.current.objects, upm, viewCentre(), draft.canvas.gridSize);
+    // Rooms and their fixtures go underneath everything, so what's in them stays clickable.
+    commitObjects((list) => [...rooms, ...fixtures, ...list]);
+    setSelectedIds(rooms.filter((r) => !r.context).map((r) => r.id));
+    fitSoon();
+    // The venue's logo comes with its rooms, unless the plan already has one.
     const logo = venue.logoKey ? venueLogoLibrary.items.find((item) => item.key === venue.logoKey) : undefined;
     if (logo && !draftRef.current.themeSnapshot.venueLogoDataUrl) void applyLogoFromLibrary(logo, "venueLogoDataUrl");
+  }
+
+  /** Venue room names, for door labels such as "To Atrium". */
+  const roomNames = useMemo(() => {
+    const out: RoomNames = {};
+    for (const v of venues) for (const r of v.allRooms ?? v.rooms) out[r.id] = r.name;
+    return out;
+  }, [venues]);
+
+  /** The Inspector's view of a room's doors: where they can lead, and which room each opens into here. */
+  function doorwaysFor(room: FloorplanRoomObject): Doorways {
+    const venue = room.source ? venues.find((v) => v.id === room.source?.venueId) : undefined;
+    const rooms = (venue?.allRooms ?? venue?.rooms ?? []).filter((r) => r.id !== room.source?.templateId).map((r) => ({ id: r.id, name: r.name }));
+    const links = doorLinks(objects, unitsPerMetre);
+    const destinations = doorDestinations(objects, links);
+    const opensInto: Record<string, string> = {};
+    const partitions: NonNullable<Doorways["partitions"]> = {};
+    for (const o of room.openings ?? []) {
+      const to = destinations.get(linkKey(room.id, o.id));
+      if (to) opensInto[o.id] = to.name?.trim() || "another room";
+      if (o.kind === "partition") {
+        const link = links.find((l) => l.roomId === room.id && l.openingId === o.id);
+        partitions[o.id] = { between: to ? to.name?.trim() || "another room" : null, open: Boolean(link?.open) };
+      }
+    }
+    /** Open or close a partition, and the one facing it in the room next door. */
+    const onPartitionOpen = (openingId: string, open: boolean) => {
+      const link = links.find((l) => l.roomId === room.id && l.openingId === openingId);
+      const setOpen = (r: FloorplanRoomObject, id: string): FloorplanRoomObject => ({
+        ...r,
+        openings: (r.openings ?? []).map((x) => (x.id === id ? { ...x, open: open || undefined } : x))
+      });
+      commitObjects((list) =>
+        list.map((o) => {
+          if (o.type !== "room") return o;
+          if (o.id === room.id) return setOpen(o, openingId);
+          if (link?.matchedOpeningId && o.id === link.toRoomId) return setOpen(o, link.matchedOpeningId);
+          return o;
+        })
+      );
+    };
+    return { rooms, opensInto, partitions, onPartitionOpen };
+  }
+
+  /** The Inspector's view of a room's group, or undefined for a room on its own. */
+  function roomGroupFor(room: FloorplanRoomObject) {
+    const mates = groupMates(room, objects);
+    if (!room.group || !mates.length) return undefined;
+    const group = room.group;
+    const all = [room, ...mates];
+    return {
+      names: mates.map((m) => m.name?.trim() || "a room"),
+      locked: all.some((r) => r.locked),
+      onLock: (locked: boolean) =>
+        commitObjects((list) => list.map((o) => (o.type === "room" && o.group === group ? { ...o, locked: locked || undefined } : o))),
+      onDetach: () => commitObjects((list) => list.map((o) => (o.id === room.id && o.type === "room" ? { ...o, group: undefined } : o)))
+    };
   }
 
   const roomUpdates = useMemo(() => pendingRoomUpdates(objects, venues), [objects, venues]);
@@ -735,7 +799,9 @@ export default function FloorplansPage() {
     if (!room.source) return null;
     const found = findRoomSource(venues, room.source);
     if (!found) return "a room template that has since been deleted";
-    return `${found.venue.name} › ${found.template.name}, version ${room.source.version}`;
+    // Rooms from different floors can sit side by side on a plan: say which floor this one is on.
+    const floor = roomFloors[room.id]?.floor;
+    return `${found.venue.name} › ${floor ? `${floor} › ` : ""}${found.template.name}, version ${room.source.version}`;
   }
 
   function openSaveTemplate(room: FloorplanRoomObject) {
@@ -791,7 +857,7 @@ export default function FloorplansPage() {
       const res = await fetch(`/api/floorplans/venues/${encodeURIComponent(venue.id)}/rooms`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(template)
+        body: JSON.stringify({ ...template, ...(existing ? planMapShift(room, existing, venue, draftRef.current.objects, upm) : {}) })
       });
       if (!res.ok) throw new Error(await readResponseError(res, "Could not save the room template."));
       const savedVenue = ((await res.json()) as { venue: FloorplanVenue }).venue;
@@ -830,6 +896,13 @@ export default function FloorplansPage() {
 
   function fillSelectedShape() {
     if (!primary || (primary.type !== "rect" && primary.type !== "room")) return;
+    // A room with an open partition fills the whole space, across the partition.
+    const space = primary.type === "room" ? joinedSpaceRoom(objects, primary.id, unitsPerMetre) : null;
+    if (space) {
+      const box = objectBox(space.room);
+      openFill({ cx: box.cx, cy: box.cy, w: box.w, h: box.h, rotation: 0 }, 1, primary.id, undefined, space);
+      return;
+    }
     const box = objectBox(primary);
     // A room gets a gangway round the walls to start with; any other shape is filled to its edges.
     openFill({ cx: box.cx, cy: box.cy, w: box.w, h: box.h, rotation: box.rotation }, primary.type === "room" ? 1 : 0, primary.id);
@@ -989,6 +1062,8 @@ export default function FloorplansPage() {
           if (room) copy.roomId = room;
           else delete copy.roomId;
         }
+        // A copied room stands on its own rather than joining the original's group.
+        if (copy.type === "room") delete copy.group;
         if (copy.type === "table") {
           copy.tableNumber = nextTableNumber(working);
           if (src.type === "table" && src.label && !/^table\b/i.test(src.label)) copy.label = src.label;
@@ -1989,8 +2064,14 @@ export default function FloorplansPage() {
           initialMargin={fillPrompt.marginM}
           initialFacing={fillPrompt.facing}
           settings={theatre}
-          objects={fillPrompt.shapeId ? objects.filter((o) => o.id !== fillPrompt.shapeId) : objects}
-          room={objects.find((o): o is FloorplanRoomObject => o.id === fillPrompt.shapeId && o.type === "room")}
+          objects={
+            fillPrompt.space
+              ? objects.filter((o) => !fillPrompt.space?.memberIds.includes(o.id))
+              : fillPrompt.shapeId
+                ? objects.filter((o) => o.id !== fillPrompt.shapeId)
+                : objects
+          }
+          room={fillPrompt.space?.room ?? objects.find((o): o is FloorplanRoomObject => o.id === fillPrompt.shapeId && o.type === "room")}
           unitsPerMetre={unitsPerMetre ?? DEFAULT_UNITS_PER_METRE}
           clearance={seatClearance}
           scaled={Boolean(unitsPerMetre)}
@@ -2375,6 +2456,14 @@ export default function FloorplansPage() {
                 checked={print.legend}
                 onChange={(legend) => setPrint({ legend })}
               />
+              {planFloors.length > 1 ? (
+                <Switch
+                  label="A page per floor"
+                  hint={`Prints ${planFloors.slice(0, -1).join(", ")} and ${planFloors[planFloors.length - 1]} on separate pages, each with its own totals.`}
+                  checked={Boolean(print.pagePerFloor)}
+                  onChange={(pagePerFloor) => setPrint({ pagePerFloor })}
+                />
+              ) : null}
               <Switch
                 label="Guest counts on tables"
                 hint={guestFeaturesOff ? "Link a guest list first." : "Shows guests/seats under each table."}
@@ -2508,88 +2597,16 @@ export default function FloorplansPage() {
         </Callout>
       ))}
 
-      {templatePicker ? (() => {
-        const venue = venues.find((v) => v.id === templatePicker.venueId);
-        const template = venue?.rooms.find((r) => r.id === templatePicker.templateId);
-        return (
-          <Modal
-            title="Add a room from a template"
-            onClose={() => setTemplatePicker(null)}
-            footer={
-              <>
-                <button type="button" className="btn-ghost" onClick={() => router.push("/venues")}>
-                  <Building2 size={15} aria-hidden /> Venues
-                </button>
-                <span className="spacer" />
-                <button type="button" onClick={() => setTemplatePicker(null)}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  disabled={!venue || !template}
-                  onClick={() => venue && template && addRoomFromTemplate(venue, template)}
-                >
-                  Add room
-                </button>
-              </>
-            }
-          >
-            {venues.length === 0 ? (
-              <p className="field-hint" style={{ margin: 0 }}>
-                No rooms saved yet. Set them up in Venues, or select a room on a plan and use Save as room template.
-              </p>
-            ) : (
-              <div className="stack">
-                <Field label="Venue">
-                  <select
-                    value={templatePicker.venueId}
-                    onChange={(e) => {
-                      const v = venues.find((x) => x.id === e.target.value);
-                      setTemplatePicker({ venueId: e.target.value, templateId: v?.rooms[0]?.id ?? null });
-                    }}
-                  >
-                    {venues.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name} ({v.rooms.length} room{v.rooms.length === 1 ? "" : "s"})
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                {venue && venue.rooms.length ? (
-                  <ul className="room-pick-list" aria-label="Rooms">
-                    {venue.rooms.map((r) => (
-                      <li key={r.id}>
-                        <button
-                          type="button"
-                          aria-pressed={r.id === templatePicker.templateId}
-                          onClick={() => setTemplatePicker({ ...templatePicker, templateId: r.id })}
-                          onDoubleClick={() => addRoomFromTemplate(venue, r)}
-                        >
-                          <RoomThumb room={r.room} fixtures={r.fixtures} size={64} />
-                          <span className="room-card-text">
-                            <strong>{r.name}</strong>
-                            <span className="field-hint">{templateSizeText(r)}</span>
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="field-hint" style={{ margin: 0 }}>
-                    {venue?.name ?? "This venue"} has no rooms yet.
-                  </p>
-                )}
-                {!unitsPerMetre ? (
-                  <p className="field-hint" style={{ margin: 0 }}>
-                    This plan has no scale set, so the room is added at {DEFAULT_UNITS_PER_METRE} units per metre.
-                  </p>
-                ) : null}
-              </div>
-            )}
-          </Modal>
-        );
-      })() : null}
+      {templatePicker ? (
+        <AddRoomsDialog
+          venues={venues}
+          objects={objects}
+          initialVenueId={templatePicker.venueId}
+          onAdd={addRooms}
+          onClose={() => setTemplatePicker(null)}
+          onOpenVenues={() => router.push("/venues")}
+        />
+      ) : null}
 
       {saveTemplate ? (() => {
         const room = objects.find((o): o is FloorplanRoomObject => o.id === saveTemplate.roomId && o.type === "room");
@@ -2716,8 +2733,8 @@ export default function FloorplansPage() {
                 </MenuItem>
               </MenuButton>
               <MenuButton className="toolbar-btn" icon={<Shapes size={15} aria-hidden />} label="Room" title="Draw the room and add room features">
-                <MenuItem icon={<LibraryBig size={15} />} hint="A saved room, with its doors and fixtures" onSelect={openTemplatePicker}>
-                  Add a room from a template…
+                <MenuItem icon={<LibraryBig size={15} />} hint="Saved rooms, lined up as they are on the venue map" onSelect={openTemplatePicker}>
+                  Add rooms from a venue…
                 </MenuItem>
                 <MenuItem icon={<PencilRuler size={15} />} hint="Click round the walls corner by corner" shortcut="R" onSelect={startRoomDraw}>
                   Draw a room…
@@ -2871,8 +2888,7 @@ export default function FloorplansPage() {
             onViewChange={(updater) => setView(updater)}
             viewportRef={canvasViewportRef}
             panActive={panTool || spaceDown}
-            frame={frame}
-            frameLabel={`Print area · ${draft.canvas.paperSize} ${draft.canvas.orientation}`}
+            frames={frames}
             tableGuests={tableGuests}
             colorByOccupancy={print.colorByOccupancy}
             unitsPerMetre={unitsPerMetre}
@@ -2892,6 +2908,7 @@ fillPrompt ? { polygons: [areaPolygon(fillPrompt.area)] } : canvasHighlight
             onRoomDrawn={onRoomDrawn}
             openingId={openingId}
             onSelectOpening={setOpeningId}
+            roomNames={roomNames}
             seatEdit={seatEdit}
             onEditSeats={editSeats}
             onSeatPaint={paintSeat}
@@ -3004,6 +3021,8 @@ fillPrompt ? { polygons: [areaPolygon(fillPrompt.area)] } : canvasHighlight
               roomTemplate={
                 primary.type === "room" ? { source: roomSourceText(primary), onSave: () => openSaveTemplate(primary) } : undefined
               }
+              roomGroup={primary.type === "room" ? roomGroupFor(primary) : undefined}
+              doorways={primary.type === "room" ? doorwaysFor(primary) : undefined}
               onSeatEdit={(next) => setSeatEdit(next && primary ? { id: primary.id, tool: next } : null)}
               onDelete={deleteSelection}
               onOrder={reorderSelected}
@@ -3055,7 +3074,7 @@ fillPrompt ? { polygons: [areaPolygon(fillPrompt.area)] } : canvasHighlight
                   <WandSparkles size={15} aria-hidden /> Auto layout…
                 </button>
                 <button type="button" onClick={openTemplatePicker}>
-                  <LibraryBig size={15} aria-hidden /> Add a room from a template…
+                  <LibraryBig size={15} aria-hidden /> Add rooms from a venue…
                 </button>
                 <button type="button" onClick={startRoomDraw}>
                   <PencilRuler size={15} aria-hidden /> Draw the room
@@ -3406,7 +3425,7 @@ function FillPrompt({
 
   return (
     <Modal
-      title="Fill an area"
+      title={room?.name?.trim() ? `Fill ${room.name.trim()}` : "Fill an area"}
       size="sm"
       onClose={onCancel}
       footer={

@@ -17,10 +17,11 @@ import {
   seatway,
   type LocalBox
 } from "@/lib/floorplans/seating";
-import { openingPolygon, roomOpenings } from "@/lib/floorplans/openings";
-import { polygonArea, roomWorldPoints } from "@/lib/floorplans/room";
+import { openingPolygon } from "@/lib/floorplans/openings";
+import { roomWorldPoints } from "@/lib/floorplans/room";
+import { doorLinks, planExitOpenings, roomSpaces } from "@/lib/floorplans/spaces";
 import { findStage } from "@/lib/floorplans/theatre";
-import type { FloorplanCanvasObject, FloorplanLimits, FloorplanRoomObject, FloorplanSeatingObject } from "@/types";
+import type { FloorplanCanvasObject, FloorplanLimits, FloorplanSeatingObject } from "@/types";
 
 /** Where a measurement was taken: shapes to outline and/or a dimension line. */
 export type Highlight = { polygons: Point[][]; line?: [Point, Point]; label?: string };
@@ -302,10 +303,11 @@ export function buildMeasurements(
   }
 
   // Exits: doors and openings marked as exits (their width), and shapes marked as exits (their longer side).
-  const exits = objects.filter((o) => o.type === "rect" && o.exit);
-  const exitDoors = objects.flatMap((o) =>
-    o.type === "room" ? roomOpenings(o).filter((g) => g.opening.exit).map((g) => ({ room: o, g })) : []
-  );
+  // Context rooms (and their fixtures) are there for orientation: their exits and floor don't count,
+  // and nor do doors between two rooms that both count (they lead from one to the other, not out).
+  const contextRooms = new Set(objects.filter((o) => o.type === "room" && o.context).map((o) => o.id));
+  const exits = objects.filter((o) => o.type === "rect" && o.exit && !(o.roomId && contextRooms.has(o.roomId)));
+  const exitDoors = planExitOpenings(objects, doorLinks(objects, upm));
   const exitCount = exits.length + exitDoors.length;
   if (exitCount || L.minExitWidthM != null) {
     const width =
@@ -317,7 +319,9 @@ export function buildMeasurements(
       id: "exits",
       label: "Exits",
       value: exitCount ? `${exitCount} · ${fmt(metres)}` : "None marked",
-      detail: exitCount ? "Total width of the doors and shapes marked as exits" : "Mark a door or shape as an exit in its settings",
+      detail: exitCount
+        ? "Total width of the doors and shapes marked as exits (not doors between the plan's rooms)"
+        : "Mark a door or shape as an exit in its settings",
       past: L.minExitWidthM != null && (metres ?? 0) < L.minExitWidthM - 1e-6,
       limit: L.minExitWidthM != null ? `min ${L.minExitWidthM} m` : undefined,
       highlight: exitCount
@@ -327,17 +331,43 @@ export function buildMeasurements(
     });
   }
 
-  // Floor area per seat, from the rooms.
-  const rooms = objects.filter((o): o is FloorplanRoomObject => o.type === "room");
-  if (rooms.length && capacity && upm) {
-    const area = rooms.reduce((sum, o) => sum + polygonArea(o.points), 0) / (upm * upm);
+  // Floor area per seat, from the rooms with seats in them (an empty atrium mustn't make it look roomier).
+  const spaces = roomSpaces(objects, upm);
+  const outlinesOf = (s: (typeof spaces)[number]) => (s.joined ? [s.outline] : s.rooms.map(objectPolygon));
+  const seated = spaces.filter((s) => s.seats > 0);
+  const counted = seated.length ? seated : spaces;
+  if (counted.length && capacity && upm) {
+    const area = counted.reduce((sum, s) => sum + s.area, 0) / (upm * upm);
+    const left = spaces.length - counted.length;
     out.push({
       id: "area",
       label: "Floor area per seat",
       value: `${(area / capacity).toFixed(2)} m²`,
-      detail: `${area.toFixed(0)} m² of room${rooms.length === 1 ? "" : "s"}`,
-      highlight: { polygons: rooms.map(objectPolygon) },
-      objectIds: rooms.map((o) => o.id)
+      detail: `${area.toFixed(0)} m² of room${counted.length === 1 && counted[0].rooms.length === 1 ? "" : "s"}${
+        left ? `; ${left} room${left === 1 ? "" : "s"} without seats left out` : ""
+      }`,
+      highlight: { polygons: counted.flatMap(outlinesOf) },
+      objectIds: counted.flatMap((s) => s.rooms.map((r) => r.id))
+    });
+  }
+
+  // Space by space (a room, or rooms with an open partition between them), once there's more than one.
+  if (spaces.length > 1) {
+    spaces.forEach((s) => {
+      const area = upm ? s.area / (upm * upm) : null;
+      const parts = [
+        area != null ? `${area.toFixed(0)} m²` : "",
+        area != null && s.seats ? `${(area / s.seats).toFixed(2)} m² per seat` : "",
+        s.exits ? `${s.exits} exit${s.exits === 1 ? "" : "s"}, ${fmt(m(s.exitWidth))}` : "no exits marked"
+      ].filter(Boolean);
+      out.push({
+        id: `room-${s.rooms[0].id}`,
+        label: s.name,
+        value: `${s.seats} seat${s.seats === 1 ? "" : "s"}`,
+        detail: parts.join(" · "),
+        highlight: { polygons: outlinesOf(s) },
+        objectIds: s.rooms.map((r) => r.id)
+      });
     });
   }
 

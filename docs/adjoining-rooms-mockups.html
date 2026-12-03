@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Adjoining rooms options</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a design proposal to talk through, calm and exact
+   IDEA an architect's sheet of a venue: one site plan per floor, with rooms lifted out of it
+   PICTURE the conference centre drawn to scale, as each screen would show it
+   COLOUR the app's own: white, ink #101828, accent #0b5068 with its soft tint
+   TYPE Inter throughout, as in the app
+   LAYOUT title and the venue map across the top; decisions; then the screens in build order, problems, model, phases */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1417);--panel:light-dark(#f5f6f8,#152026);--surface:light-dark(#ffffff,#1a262d);--ink:light-dark(#101828,#e7eef1);--muted:light-dark(#667085,#9aabb3);--faint:light-dark(#c7ced8,#3a4a52);--line:light-dark(#e4e7ec,#26343b);--accent:light-dark(#0b5068,#71bfd8);--soft:light-dark(#e8f1f4,#173947);--warn:light-dark(#b54708,#f0a35e);--warnsoft:light-dark(#fffaeb,#3a2a12)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1180px;margin:0 auto}
+.alt{background:var(--panel)}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;text-wrap:balance}
+h2{font-size:26px;line-height:1.15;letter-spacing:-.01em;margin:0 0 10px;text-wrap:balance}
+h3{font-size:17px;margin:0 0 6px}
+p{margin:0 0 12px;max-width:68ch}
+.lede{font-size:18px}
+.hint{color:var(--muted);font-size:14px}
+.top{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(20px,4vw,56px);align-items:center}
+.map svg{width:100%;height:auto;display:block}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:20px}
+.card svg{width:100%;height:auto;display:block;margin:6px 0 12px}
+.verdict{display:inline-block;font-size:13px;font-weight:600;padding:2px 10px;border-radius:99px;margin-bottom:8px}
+.no{background:var(--warnsoft);color:var(--warn)}.yes{background:var(--soft);color:var(--accent)}
+ul{margin:0;padding-left:20px}li{margin:4px 0}
+.agreed{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin-top:14px}
+.agreed div{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px;font-size:15px}
+.agreed b{display:block;color:var(--accent);margin-bottom:2px}
+.mock{display:grid;grid-template-columns:minmax(0,1fr) 270px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--surface);margin-top:16px}
+.bar{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);font-size:14px}
+.bar b{font-weight:600}.sp{flex:1}
+.btn{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:6px;padding:5px 10px;white-space:nowrap}
+.btn.pri{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+.tabs{display:inline-flex;gap:2px;background:var(--panel);border-radius:8px;padding:2px;font-size:13px}
+.tabs i{font-style:normal;padding:3px 10px;border-radius:6px;color:var(--muted);white-space:nowrap}.tabs i.on{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 0 0 1px var(--line)}
+.canvas{background:var(--panel);padding:12px;position:relative}
+.canvas svg{width:100%;height:auto;display:block}
+.side{border-left:1px solid var(--line);padding:14px;font-size:14px}
+.side h3{font-size:14px;margin:0 0 8px}
+.row{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}.row>span:first-child{flex:1}
+.pill{font-size:12px;padding:1px 8px;border-radius:99px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.pill.on{background:var(--soft);color:var(--accent);border-color:transparent;font-weight:600}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;font-size:12px}
+.seg i{font-style:normal;padding:2px 7px;color:var(--muted)}.seg i.on{background:var(--accent);color:var(--bg)}
+.toast{position:absolute;left:24px;bottom:22px;background:var(--ink);color:var(--bg);font-size:13px;padding:6px 10px;border-radius:6px;max-width:calc(100% - 48px)}
+.note{margin-top:12px}
+.probs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:16px}
+.probs .card p{font-size:15px;margin:0}
+pre{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;font:13px/1.5 ui-monospace,Menlo,monospace;margin:0}
+ol.ph{padding-left:22px}ol.ph li{margin:10px 0}
+@media(max-width:860px){.top,.two{grid-template-columns:minmax(0,1fr)}.mock{grid-template-columns:minmax(0,1fr)}.side{border-left:0;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body>
+
+<section class="band">
+  <div class="wrap top">
+    <div>
+      <h1>Adjoining rooms: put each venue's rooms on one map</h1>
+      <p class="lede">Rooms aren't joined to each other. Each room gets a position on its venue's map, with one map per floor. You arrange a venue once by snapping walls together. After that, any combination of rooms on a floor drops into a plan already lined up.</p>
+      <p class="hint">The drawing shows a sample conference centre: six meeting rooms off a central atrium, to scale. Rooms 2 and 3 are divided by an openable wall, and the stairs and lift go up to a first floor.</p>
+    </div>
+    <div class="map" id="hero"></div>
+  </div>
+</section>
+
+<section class="band alt">
+  <div class="wrap">
+    <h2>Agreed on 2 December</h2>
+    <div class="agreed">
+      <div><b>A map, not joins</b>Each room stores one position on its venue's map. Snapping walls together is only how you arrange the map.</div>
+      <div><b>Floors</b>A venue map has floors. Rooms line up only with rooms on the same floor.</div>
+      <div><b>Context rooms</b>Drawn faded for orientation, and left out of counts, areas and exits.</div>
+      <div><b>Openable walls</b>Partitions can be set open on a plan. Two rooms then count as one space, and the fill tools can run across both.</div>
+      <div><b>Move together</b>Rooms placed from the same floor's map form a group and drag as one. Detach takes a room out of its group.</div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>Joining rooms in pairs gets tangled; a map doesn't</h2>
+    <p>Both use the same snapping when you line rooms up. The difference is what gets saved.</p>
+    <div class="two" style="margin-top:16px">
+      <div class="card">
+        <span class="verdict no">Not chosen</span>
+        <h3>A. Join rooms in pairs</h3>
+        <svg viewBox="0 0 400 170" aria-label="Pairwise joins forming a loop">
+          <g font-size="13" font-family="Inter,sans-serif" fill="var(--ink)">
+            <rect x="20" y="10" width="110" height="60" rx="3" fill="var(--surface)" stroke="var(--ink)"/><text x="75" y="45" text-anchor="middle">Room 1</text>
+            <rect x="150" y="10" width="110" height="60" rx="3" fill="var(--surface)" stroke="var(--ink)"/><text x="205" y="45" text-anchor="middle">Room 2</text>
+            <rect x="20" y="100" width="360" height="56" rx="3" fill="var(--surface)" stroke="var(--ink)"/><text x="200" y="133" text-anchor="middle">Atrium</text>
+            <path d="M75 70 V100 M205 70 V100 M130 40 H150" stroke="var(--warn)" stroke-width="3"/>
+            <circle cx="75" cy="85" r="5" fill="var(--warn)"/><circle cx="205" cy="85" r="5" fill="var(--warn)"/><circle cx="140" cy="40" r="5" fill="var(--warn)"/>
+            <text x="300" y="34" fill="var(--warn)" font-size="12">3 joins, 1 loop:</text>
+            <text x="300" y="50" fill="var(--warn)" font-size="12">edit one and the</text>
+            <text x="300" y="66" fill="var(--warn)" font-size="12">others disagree</text>
+          </g>
+        </svg>
+        <ul>
+          <li>Each join stores two edges, an offset and a gap, and loops of joins can contradict each other.</li>
+          <li>Adding a room to a plan means walking the chain of joins to find where it goes.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <span class="verdict yes">Chosen</span>
+        <h3>B. Place rooms on a venue map</h3>
+        <svg viewBox="0 0 400 170" aria-label="Rooms placed on one shared grid">
+          <defs><pattern id="g" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="var(--line)"/></pattern></defs>
+          <rect x="0" y="0" width="400" height="170" fill="url(#g)"/>
+          <g font-size="13" font-family="Inter,sans-serif" fill="var(--ink)">
+            <rect x="20" y="10" width="110" height="60" rx="3" fill="var(--soft)" stroke="var(--accent)"/><text x="75" y="45" text-anchor="middle">Room 1</text>
+            <rect x="133" y="10" width="110" height="60" rx="3" fill="var(--soft)" stroke="var(--accent)"/><text x="188" y="45" text-anchor="middle">Room 2</text>
+            <rect x="20" y="73" width="360" height="60" rx="3" fill="var(--soft)" stroke="var(--accent)"/><text x="200" y="108" text-anchor="middle">Atrium</text>
+            <g font-size="11" fill="var(--accent)"><text x="24" y="24">0, 0</text><text x="137" y="24">12.3, 0</text><text x="24" y="87">0, 11.3</text></g>
+            <text x="270" y="35" fill="var(--accent)" font-size="12">One position</text>
+            <text x="270" y="51" fill="var(--accent)" font-size="12">per room, in metres</text>
+          </g>
+        </svg>
+        <ul>
+          <li>Nothing can fall out of step, and any combination of rooms on a floor lines up, even rooms that don't touch.</li>
+          <li>Rooms not yet on the map work as they do today, so the map is optional.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt">
+  <div class="wrap">
+    <h2>1. Venues → venue → Map: arrange each floor once</h2>
+    <p>You drag the room templates you already have onto a floor. Walls snap to nearby parallel walls, leaving the venue's wall thickness as a gap, and you can slide a room along a wall or type its offset. <b>Draw room</b> starts the corner tool from an existing wall, so a new room can be drawn straight against its neighbour.</p>
+    <div class="mock">
+      <div class="bar"><b>Riverside Conference Centre</b><span class="hint">Details · Rooms · <u>Map</u></span><span class="tabs"><i class="on">Ground floor</i><i>First floor</i><i>+ Floor</i></span><span class="sp"></span><span class="hint">Wall thickness</span><span class="btn">0.3 m</span><span class="btn">Draw room</span><span class="btn pri">Save map</span></div>
+      <div class="canvas"><div id="m1"></div><div class="toast">Room 6: snapped to the atrium's bottom wall, 0.3 m gap</div></div>
+      <div class="side">
+        <h3>Ground floor rooms</h3>
+        <div class="row"><span>Atrium</span><span class="pill on">On map</span></div>
+        <div class="row"><span>Rooms 1–5</span><span class="pill on">On map</span></div>
+        <div class="row"><span>Room 6</span><span class="pill">Placing…</span></div>
+        <h3 style="margin-top:14px">Not on a floor yet</h3>
+        <div class="row"><span>Staff office</span><span class="btn">Place</span></div>
+        <p class="hint note">Facing partitions pair up automatically: the dashed wall between Rooms 2 and 3 is one partition, shared by both rooms.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>2. Floors: each one is its own map, drawn over the floor below</h2>
+    <p>A venue has as many floors as it needs, in order. While you arrange a floor, the floor below shows faded underneath, so the stairs and lift can be lined up. Lining floors up isn't required, but it costs nothing because all floors use the same coordinates. Rooms only ever line up with rooms on their own floor.</p>
+    <div class="mock">
+      <div class="bar"><b>Riverside Conference Centre</b><span class="hint">Details · Rooms · <u>Map</u></span><span class="tabs"><i>Ground floor</i><i class="on">First floor</i><i>+ Floor</i></span><span class="sp"></span><span class="btn">Show floor below ✓</span><span class="btn pri">Save map</span></div>
+      <div class="canvas"><div id="mf"></div></div>
+      <div class="side">
+        <h3>Floors</h3>
+        <div class="row"><span>First floor</span><span class="pill on">3 rooms</span></div>
+        <div class="row"><span>Ground floor</span><span class="pill">7 rooms</span></div>
+        <p class="hint note">You can drag floors to reorder them and rename them (Lower ground, Mezzanine). Stairs and lifts are ordinary fixtures in a room, labelled so a plan reads "Stairs to first floor".</p>
+        <p class="hint">A plan can include rooms from two floors. Each floor comes in as its own group, labelled and set side by side, and the two groups never line up with each other.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt">
+  <div class="wrap">
+    <h2>3. In a plan, Add rooms shows the map; you tick several</h2>
+    <p>Today's single-room picker becomes a map of the venue, one floor at a time. Each room can come in as part of the plan, or as <b>context</b>: drawn faded to show where registration is or which way guests arrive, and left out of the counts.</p>
+    <div class="mock">
+      <div class="bar"><b>Add rooms</b><span class="hint">Riverside Conference Centre ▾</span><span class="tabs"><i class="on">Ground floor</i><i>First floor</i></span><span class="sp"></span><span class="btn">Cancel</span><span class="btn pri">Add 3 rooms</span></div>
+      <div class="canvas"><div id="m2"></div></div>
+      <div class="side">
+        <h3>Bring in as</h3>
+        <div class="row"><span>Atrium</span><span class="seg"><i>Plan</i><i class="on">Context</i><i>–</i></span></div>
+        <div class="row"><span>Room 1</span><span class="seg"><i>Plan</i><i>Context</i><i class="on">–</i></span></div>
+        <div class="row"><span>Room 2</span><span class="seg"><i class="on">Plan</i><i>Context</i><i>–</i></span></div>
+        <div class="row"><span>Room 3</span><span class="seg"><i class="on">Plan</i><i>Context</i><i>–</i></span></div>
+        <div class="row"><span>Rooms 4–6</span><span class="seg"><i>Plan</i><i>Context</i><i class="on">–</i></span></div>
+        <p class="hint note">Clicking a room on the map cycles it through Plan → Context → off. If the plan already has rooms from this floor, the new ones join that group and line up with where it is now.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>4. The plan: one group, counted space by space</h2>
+    <p>Rooms 2 and 3 have the partition open, so they're set out theatre-style as one space, with the atrium faded behind them. Dragging any of the three moves all of them, along with their fixtures. Measurements are worked out per space, so the empty atrium can't make the area per seat look better than it is.</p>
+    <div class="mock">
+      <div class="bar"><b>Product launch: Rooms 2–3</b><span class="sp"></span><span class="btn">Add rooms</span><span class="btn">Fill an area</span><span class="btn pri">Export PDF</span></div>
+      <div class="canvas"><div id="m3"></div><div class="toast">Moving the group: Rooms 2, 3 and the atrium · Detach to move one room</div></div>
+      <div class="side" id="meas"></div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt">
+  <div class="wrap">
+    <h2>5. Openable walls: set open or closed on each plan</h2>
+    <p>In a room template, a partition is a new kind of wall opening. It usually runs the full length of the wall, but it doesn't have to. On the map, two partitions that face each other across the wall gap pair up on their own, so there's nothing extra to set up. On a plan, select the partition to open or close it.</p>
+    <div class="mock">
+      <div class="bar"><b>Product launch: Rooms 2–3</b><span class="sp"></span><span class="btn">Add rooms</span><span class="btn">Fill an area</span></div>
+      <div class="canvas"><div id="m4"></div></div>
+      <div class="side">
+        <h3>Partition</h3>
+        <p class="hint" style="margin:0 0 8px">Between Room 2 and Room 3 · 10.8 m</p>
+        <div class="row"><span>State</span><span class="seg"><i class="on">Closed</i><i>Open</i></span></div>
+        <div class="row"><span>Label</span><span class="hint">Airwall A</span></div>
+        <h3 style="margin-top:14px">When open</h3>
+        <ul class="hint" style="padding-left:18px">
+          <li>The wall isn't drawn, and the gap between the rooms becomes floor.</li>
+          <li>Both rooms count as one space: "Rooms 2–3", with seats, area and exits added together.</li>
+          <li>Fill an area runs across both rooms, using their combined outline.</li>
+          <li>If the room on the other side isn't on the plan, the partition stays closed and is drawn as a wall.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>Problems still to handle</h2>
+    <div class="probs" style="margin-top:14px">
+      <div class="card"><h3>Wall thickness</h3><p>Templates are drawn to inside dimensions, so two rooms that share a wall sit a wall's width apart. Each venue has one wall thickness (say 0.3 m), used as the snap gap. Any one gap can still be dragged or typed differently.</p></div>
+      <div class="card"><h3>Doors between rooms</h3><p>Each doorway gets a <b>leads to</b> setting: outside, or a named room. It's drawn once, and it counts towards exit width only when it leads outside, or into a room that isn't on the plan.</p></div>
+      <div class="card"><h3>What moves with a group</h3><p>Today, dragging a room leaves its own pillars and bars behind. A group drag moves the rooms, their fixtures, and the tables and seating standing inside them. Hold Alt to move only the rooms, for example to straighten a group under existing furniture.</p></div>
+      <div class="card"><h3>Same way up</h3><p>For a map to work, every room in a venue has to be drawn the same way up, so positions are offsets only. Turning a room 90° on the map can come later if a template was drawn sideways.</p></div>
+      <div class="card"><h3>Template updates</h3><p><b>Update room</b> still works one room at a time, and the room keeps its place in its group. If the room's map position has changed too, the banner says so and offers to line it up again.</p></div>
+      <div class="card"><h3>Printing big venues</h3><p>Print frames the rooms in the plan and crops context rooms a few metres past them. A plan with two floors could later print one page per floor.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt">
+  <div class="wrap two">
+    <div>
+      <h2>What changes in the data</h2>
+      <p>Everything is optional. Plans you already have keep working, and nothing needs migrating. Moving a room on the map doesn't change its template version.</p>
+<pre>// types/venues.ts: the venue's Floorplans section
+interface VenueFloorplan {
+  wallThicknessM: number;
+  /** In order, lowest first. */
+  floors: { id: string; name: string }[];
+}
+// the room's Floorplans section gains
+mapPosition?: { floorId: string; x: number; y: number }; // metres
+
+// types/floorplans.ts
+interface FloorplanRoomObject {
+  /** Drawn faded; left out of counts, areas and exits. */
+  context?: boolean;
+  /** Rooms placed together from one floor's map move as one.
+      Cleared by Detach. */
+  group?: string;
+}
+type FloorplanOpeningKind = … | "partition";
+interface FloorplanOpening {
+  /** Doorways: outside, or a room's id. */
+  leadsTo?: "outside" | string;
+  /** Partitions: open on this plan. Its partner is the
+      partition facing it, found from the walls. */
+  open?: boolean;
+}
+
+// Placing room B next to room A from the same floor:
+// B.origin = A.origin + (B.mapPosition − A.mapPosition) × unitsPerMetre</pre>
+    </div>
+    <div>
+      <h2>Suggested order</h2>
+      <ol class="ph">
+        <li><b>Venue map with floors.</b> A Map tab on the venue page that reuses the canvas with only room tools. It has floor tabs, wall-to-wall snapping, wall thickness, the floor below shown faded, and a list of rooms not on a floor.</li>
+        <li><b>Add rooms to a plan.</b> The map picker, several rooms at once, context rooms, groups that drag together (fixing fixtures being left behind), and Detach.</li>
+        <li><b>Counting per space.</b> Measurements per room, doorways that "lead to" somewhere, and exits counted correctly.</li>
+        <li><b>Openable walls.</b> A partition opening in templates, automatic pairing, open and closed states on plans, merged spaces in measurements, and Fill an area across an open partition. The merged outline needs a polygon union, from a small library or written for snapped walls.</li>
+        <li><b>Later.</b> Drawing a room against a wall, print cropping, and one page per floor.</li>
+      </ol>
+      <p class="hint">Each phase can be its own set of commits on a <code>feature/adjoining-rooms</code> branch, merged together, as room templates were.</p>
+    </div>
+  </div>
+</section>
+
+<script>
+{
+  const S = 10;
+  const GROUND = [
+    { id: "r1", n: "Room 1", x: 0, y: 0, w: 12, h: 11, d: "b" },
+    { id: "r2", n: "Room 2", x: 12.3, y: 0, w: 12, h: 11, d: "b" },
+    { id: "r3", n: "Room 3", x: 24.6, y: 0, w: 12, h: 11, d: "b" },
+    { id: "at", n: "Atrium", x: 0, y: 11.3, w: 36.6, h: 12, d: "l", dl: "Entrance" },
+    { id: "r4", n: "Room 4", x: 0, y: 23.6, w: 12, h: 11, d: "t" },
+    { id: "r5", n: "Room 5", x: 12.3, y: 23.6, w: 12, h: 11, d: "t" },
+    { id: "r6", n: "Room 6", x: 24.6, y: 23.6, w: 12, h: 11, d: "t" }
+  ];
+  const FIRST = [
+    { id: "f1", n: "Boardroom", x: 24.6, y: 0, w: 12, h: 11, d: "b" },
+    { id: "f2", n: "Gallery bar", x: 0, y: 11.3, w: 20, h: 12, d: "r" },
+    { id: "f3", n: "Landing", x: 20.3, y: 11.3, w: 16.3, h: 12 }
+  ];
+  const CORE = [
+    { n: "Stairs", x: 32.4, y: 11.9, w: 3.6, h: 4.2 },
+    { n: "Lift", x: 33.4, y: 19.4, w: 2.6, h: 3.2 }
+  ];
+  const px = (v) => +(v * S).toFixed(1);
+
+  function door(r, dx, dy) {
+    const x = r.x + dx, y = r.y + dy, h = 0.8;
+    if (r.d === "b") { const c = x + r.w / 2, yy = y + r.h; return `<path d="M${px(c - h)} ${px(yy)}H${px(c + h)}" stroke="var(--panel)" stroke-width="4"/><path d="M${px(c - h)} ${px(yy)}V${px(yy - 1.6)}A${px(1.6)} ${px(1.6)} 0 0 1 ${px(c + h)} ${px(yy)}" fill="none" stroke="var(--muted)"/>`; }
+    if (r.d === "t") { const c = x + r.w / 2; return `<path d="M${px(c - h)} ${px(y)}H${px(c + h)}" stroke="var(--panel)" stroke-width="4"/><path d="M${px(c - h)} ${px(y)}V${px(y + 1.6)}A${px(1.6)} ${px(1.6)} 0 0 0 ${px(c + h)} ${px(y)}" fill="none" stroke="var(--muted)"/>`; }
+    if (r.d === "l" || r.d === "r") {
+      const wx = r.d === "l" ? x : x + r.w, c = y + r.h / 2;
+      return `<path d="M${px(wx)} ${px(c - 1.2)}V${px(c + 1.2)}" stroke="var(--panel)" stroke-width="4"/>` + (r.dl ? `<text x="${px(wx) + 6}" y="${px(c) + 4}" font-size="11" fill="var(--muted)">${r.dl}</text>` : "");
+    }
+    return "";
+  }
+
+  // Theatre rows between x0 and x1, facing a stage at the top; aisles spread evenly.
+  function seats(x0, x1, y0, aisles) {
+    const cols = Math.floor((x1 - x0 - 2.2) / 0.56), skip = new Set();
+    for (let k = 1; k <= aisles; k++) { const c = Math.round((k * cols) / (aisles + 1)); skip.add(c); skip.add(c + 1); }
+    const mid = (x0 + x1) / 2, sw = aisles > 1 ? 9 : 6;
+    let out = `<rect x="${px(mid - sw / 2)}" y="${px(y0 + 0.5)}" width="${px(sw)}" height="${px(1.2)}" fill="var(--faint)"/>`, n = 0;
+    const left = x0 + (x1 - x0 - (cols - 1) * 0.56) / 2;
+    for (let row = 0; row < 8; row++) for (let i = 0; i < cols; i++) {
+      if (skip.has(i)) continue;
+      out += `<rect x="${px(left + i * 0.56) - 2.2}" y="${px(y0 + 2.6 + row * 0.92)}" width="4.4" height="4.4" rx="1" fill="var(--accent)"/>`;
+      n++;
+    }
+    return { out, n };
+  }
+
+  function venue(o) {
+    const rooms = o.rooms || GROUND, vb = o.vb || [-2, -2, 40.6, 38.6];
+    let body = `<defs><pattern id="h${o.key}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V6" stroke="var(--faint)" stroke-width="1.5"/></pattern></defs>`;
+    const counts = {};
+    if (o.under) for (const r of GROUND) body += `<rect x="${px(r.x)}" y="${px(r.y)}" width="${px(r.w)}" height="${px(r.h)}" fill="none" stroke="var(--faint)" stroke-dasharray="4 3"/><text x="${px(r.x + 1)}" y="${px(r.y + r.h - 1)}" font-size="10" fill="var(--muted)" opacity=".8">${r.n}</text>`;
+    for (const r of rooms) {
+      const st = (o.state || {})[r.id] || o.def || "base";
+      if (st === "hide") continue;
+      const drag = o.drag === r.id, dx = drag ? 1.4 : 0, dy = drag ? 2.2 : 0;
+      const fill = st === "plan" ? "var(--soft)" : st === "ctx" ? `url(#h${o.key})` : st === "off" ? "transparent" : "var(--surface)";
+      const stroke = drag ? "var(--accent)" : st === "plan" ? "var(--accent)" : st === "ctx" || st === "off" ? "var(--faint)" : "var(--ink)";
+      if (drag) body += `<rect x="${px(r.x)}" y="${px(r.y)}" width="${px(r.w)}" height="${px(r.h)}" fill="none" stroke="var(--faint)" stroke-dasharray="3 3"/>`;
+      body += `<rect x="${px(r.x + dx)}" y="${px(r.y + dy)}" width="${px(r.w)}" height="${px(r.h)}" fill="${fill}" stroke="${stroke}" stroke-width="${st === "plan" ? 3 : 2}"${drag ? ' stroke-dasharray="6 4"' : ""}/>`;
+      if (!drag) body += door(r, dx, dy);
+    }
+    if (o.core !== false) for (const c of CORE) {
+      body += `<rect x="${px(c.x)}" y="${px(c.y)}" width="${px(c.w)}" height="${px(c.h)}" fill="var(--panel)" stroke="var(--muted)"/>`;
+      if (c.n === "Stairs") for (let i = 1; i < 7; i++) body += `<path d="M${px(c.x)} ${px(c.y + i * 0.6)}h${px(c.w)}" stroke="var(--faint)"/>`;
+      else body += `<path d="M${px(c.x)} ${px(c.y)}L${px(c.x + c.w)} ${px(c.y + c.h)}M${px(c.x + c.w)} ${px(c.y)}L${px(c.x)} ${px(c.y + c.h)}" stroke="var(--faint)"/>`;
+      body += `<text x="${px(c.x - 0.4)}" y="${px(c.y + c.h / 2) + 4}" text-anchor="end" font-size="11" fill="var(--muted)" paint-order="stroke" stroke="var(--panel)" stroke-width="3">${c.n}</text>`;
+    }
+    if (o.partition) {
+      const open = o.partition === "open", x = px(24.45);
+      body += `<rect x="${px(24.2)}" y="${px(0.1)}" width="${px(0.5)}" height="${px(10.8)}" fill="${open ? "var(--soft)" : "var(--panel)"}"/>`;
+      if (!open) body += `<path d="M${x} ${px(0.1)}V${px(10.9)}" stroke="${o.partSel ? "var(--accent)" : "var(--muted)"}" stroke-width="${o.partSel ? 4 : 2}" stroke-dasharray="6 4"/>`;
+      if (o.partSel) body += `<circle cx="${x}" cy="${px(0.1)}" r="5" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/><circle cx="${x}" cy="${px(10.9)}" r="5" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/>`;
+    }
+    if (o.seats === "merged") { const s = seats(12.3, 36.6, 0, 3); body += s.out; counts.merged = s.n; }
+    if (o.seats === "split") for (const r of rooms.filter((r) => (o.state || {})[r.id] === "plan")) { const s = seats(r.x, r.x + r.w, r.y, 1); body += s.out; counts[r.id] = s.n; }
+    for (const r of rooms) {
+      const st = (o.state || {})[r.id] || o.def || "base";
+      if (st === "hide") continue;
+      const drag = o.drag === r.id, dx = drag ? 1.4 : 0, dy = drag ? 2.2 : 0;
+      let label = st === "ctx" ? r.n + " (context)" : r.n, lx = px(r.x + dx + r.w / 2), ly = px(r.y + dy + r.h / 2) + 5;
+      if (o.seats && st === "plan") ly = px(r.y + r.h) - 6;
+      if (o.seats === "merged" && r.id === "r3") continue;
+      if (o.seats === "merged" && r.id === "r2") { label = "Rooms 2–3"; lx = px(24.45); }
+      if (r.id === "at" || r.id === "f3") lx = px(r.x + (r.id === "at" ? r.w / 2 - 3 : r.w / 2 - 3));
+      const lc = st === "ctx" || st === "off" ? "var(--muted)" : st === "plan" ? "var(--accent)" : "var(--ink)";
+      body += `<text x="${lx}" y="${ly}" text-anchor="middle" font-size="${r.w > 15 ? 15 : 13}" font-weight="600" fill="${lc}" paint-order="stroke" stroke="var(--panel)" stroke-width="4">${label}</text>`;
+      if (o.pick && st === "plan") body += `<circle cx="${px(r.x + r.w) - 14}" cy="${px(r.y) + 14}" r="8" fill="var(--accent)"/><path d="M${px(r.x + r.w) - 18} ${px(r.y) + 14}l3 3 5-6" stroke="var(--panel)" stroke-width="2" fill="none"/>`;
+    }
+    if (o.snap) body += `<path d="M${px(-1)} ${px(23.3)}H${px(38)}" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="2 3"/><path d="M${px(37.6)} ${px(23.3)}V${px(23.6)}" stroke="var(--accent)" stroke-width="2"/><text x="${px(37.9)}" y="${px(23.6) + 3}" font-size="11" fill="var(--accent)">0.3 m</text>`;
+    if (o.groupBox) { const [a, b, c, d] = o.groupBox; body += `<rect x="${px(a)}" y="${px(b)}" width="${px(c)}" height="${px(d)}" fill="none" stroke="var(--accent)" stroke-dasharray="2 4" rx="6"/>`; }
+    return { svg: `<svg viewBox="${vb.map(px).join(" ")}" font-family="Inter,sans-serif" role="img" aria-label="${o.label}">${body}</svg>`, counts };
+  }
+
+  const put = (id, o) => { const v = venue(o); document.getElementById(id).innerHTML = v.svg; return v; };
+  put("hero", { key: "a", partition: "closed", state: { r2: "plan", r3: "plan", at: "ctx" }, label: "Ground floor map of the sample conference centre" });
+  put("m1", { key: "b", drag: "r6", snap: true, partition: "closed", vb: [-2, -2, 43, 39.5], label: "Venue map editor with Room 6 being dragged into place" });
+  put("mf", { key: "f", rooms: FIRST, under: true, vb: [-2, -2, 40.6, 38.6], label: "First floor map drawn over a faded ground floor, stairs and lift lined up" });
+  put("m2", { key: "c", pick: true, def: "off", partition: "closed", state: { r2: "plan", r3: "plan", at: "ctx" }, label: "Add rooms picker with Rooms 2 and 3 ticked and the atrium as context" });
+  const plan = put("m3", { key: "d", seats: "merged", def: "hide", partition: "open", state: { r2: "plan", r3: "plan", at: "ctx" }, vb: [10.3, -2, 28.3, 27.5], groupBox: [11.6, -0.7, 25.7, 24.7], label: "Plan of Rooms 2 and 3 as one space with theatre seating and the atrium faded" });
+  put("m4", { key: "e", seats: "split", def: "hide", partition: "closed", partSel: true, state: { r2: "plan", r3: "plan" }, core: false, vb: [10.3, -2, 28.3, 15], label: "Rooms 2 and 3 with the partition closed and selected" });
+
+  const n = plan.counts.merged;
+  document.getElementById("meas").innerHTML =
+    `<h3>Measurements</h3>` +
+    `<div class="row"><span><b>Rooms 2–3</b><br><span class="hint">Partition open · 267 m² · ${(267 / n).toFixed(2)} m² per seat · exits 3.2 m</span></span><span class="pill on">${n} seats</span></div>` +
+    `<div class="row"><span>Atrium<br><span class="hint">Context: not counted</span></span><span class="pill">–</span></div>` +
+    `<p class="hint note">267 m² is both rooms plus the 0.3 m strip where the partition stands. With the partition closed, this panel shows Room 2 and Room 3 on separate lines, with a total.</p>`;
+}
+</script>
+</body>
+</html>

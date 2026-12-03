@@ -82,22 +82,28 @@ const seatingObjectSchema = objectBase.extend({
 const roomObjectSchema = objectBase.extend({
   type: z.literal("room"),
   name: z.string().max(200).optional(),
+  nameAt: z.object({ x: z.number().min(-40_000).max(40_000), y: z.number().min(-40_000).max(40_000) }).optional(),
+  hideName: z.boolean().optional(),
   points: z
     .array(z.object({ x: z.number().min(-40_000).max(40_000), y: z.number().min(-40_000).max(40_000) }))
     .min(3)
     .max(500),
   locked: z.boolean().optional(),
+  context: z.boolean().optional(),
+  group: z.string().min(1).max(100).optional(),
   openings: z
     .array(
       z.object({
         id: z.string().min(1).max(100),
-        kind: z.enum(["door", "double-door", "window", "opening"]),
+        kind: z.enum(["door", "double-door", "window", "opening", "partition"]),
         wall: z.number().int().min(0).max(500),
         offset: z.number().min(0).max(100_000),
         width: z.number().min(1).max(10_000),
         swing: z.enum(["in", "out"]).optional(),
         hinge: z.enum(["start", "end"]).optional(),
         exit: z.boolean().optional(),
+        leadsTo: z.string().min(1).max(100).optional(),
+        open: z.boolean().optional(),
         label: z.string().max(200).optional()
       })
     )
@@ -121,7 +127,8 @@ export const floorplanPrintOptionsSchema = z.object({
   colorByOccupancy: z.boolean(),
   guestListPage: z.boolean(),
   scaleBar: z.boolean(),
-  fixedScale: z.number().min(1).max(5000).nullable().optional()
+  fixedScale: z.number().min(1).max(5000).nullable().optional(),
+  pagePerFloor: z.boolean().optional()
 });
 
 export const floorplanCanvasObjectSchema = z.discriminatedUnion("type", [
@@ -267,6 +274,28 @@ export const floorplanRoomTemplateSchema = z.object({
   updatedAt: z.string().max(100),
   notes: z.string().max(5_000).optional(),
   room: roomObjectSchema,
-  fixtures: z.array(floorplanCanvasObjectSchema).max(500)
+  fixtures: z.array(floorplanCanvasObjectSchema).max(500),
+  /**
+   * How far (metres) the room's origin moved on its own walls since it was loaded (moving the left or
+   * top wall moves the origin). The room's place on the venue map moves by the same, so it stays put.
+   */
+  mapShift: z.object({ x: z.number().finite().min(-10_000).max(10_000), y: z.number().finite().min(-10_000).max(10_000) }).optional()
 });
 
+
+const mapIdSchema = z.string().trim().min(1).max(100);
+
+/** Saving a venue's map: its floors and wall thickness, and where each room sits (null takes it off the map). */
+export const venueMapSchema = z.object({
+  wallThicknessM: z.number().min(0).max(2),
+  floors: z
+    .array(z.object({ id: mapIdSchema, name: z.string().trim().min(1, "Give every floor a name.").max(100) }))
+    .min(1, "A venue map needs at least one floor.")
+    .max(50),
+  positions: z.record(
+    mapIdSchema,
+    z.object({ floorId: mapIdSchema, x: z.number().finite().min(-100_000).max(100_000), y: z.number().finite().min(-100_000).max(100_000) }).nullable()
+  )
+});
+
+export type VenueMapPayload = z.infer<typeof venueMapSchema>;

@@ -1,5 +1,6 @@
 import type { PaperOrientation, PaperSize } from "./paper";
 import type { ThemeSettings } from "./index";
+import type { VenueFloor, VenueMapPosition } from "./venues";
 
 export type FloorplanObjectType = "table" | "rect" | "circle" | "text" | "seating" | "room";
 
@@ -115,6 +116,10 @@ export interface FloorplanSeatingObject extends FloorplanBaseObject {
 export interface FloorplanRoomObject extends FloorplanBaseObject {
   type: "room";
   name?: string;
+  /** Where the name is drawn: its middle, relative to x/y like the corners. Unset: the top-left corner. */
+  nameAt?: { x: number; y: number };
+  /** Leave the name off the plan (and the printout), e.g. where furniture or a door would cover it. */
+  hideName?: boolean;
   points: Array<{ x: number; y: number }>;
   /** Locked rooms can't be moved or reshaped on the canvas (they can still be selected). */
   locked?: boolean;
@@ -122,6 +127,13 @@ export interface FloorplanRoomObject extends FloorplanBaseObject {
   openings?: FloorplanOpening[];
   /** The room template this room was copied from. */
   source?: FloorplanRoomSource;
+  /** Drawn faded for orientation (where guests arrive, where registration is); left out of areas and exits. */
+  context?: boolean;
+  /**
+   * Rooms brought in together from one floor of a venue map share a group: they're lined up with each
+   * other and move as one. Detach clears it.
+   */
+  group?: string;
 }
 
 /** Where a room on a plan came from, so the plan can offer to update it when the template changes. */
@@ -148,6 +160,8 @@ export interface FloorplanRoomTemplate {
   notes?: string;
   room: FloorplanRoomObject;
   fixtures: FloorplanCanvasObject[];
+  /** Where the room sits on its venue's map, if it's on one of the venue's floors. */
+  mapPosition?: VenueMapPosition;
 }
 
 export interface FloorplanVenue {
@@ -157,9 +171,14 @@ export interface FloorplanVenue {
   logoKey?: string | null;
   updatedAt: string;
   rooms: FloorplanRoomTemplate[];
+  /** The venue map's floors, lowest first (empty until the map is saved). */
+  floors?: VenueFloor[];
+  /** Every room in the venue, with a floor plan or not: what a door can lead to. */
+  allRooms?: Array<{ id: string; name: string }>;
 }
 
-export type FloorplanOpeningKind = "door" | "double-door" | "window" | "opening";
+/** A partition is an openable wall (an airwall): set open or closed on each plan. */
+export type FloorplanOpeningKind = "door" | "double-door" | "window" | "opening" | "partition";
 
 /**
  * A door, window or opening in a room's wall. It belongs to a wall by index and sits `offset` along it
@@ -178,6 +197,16 @@ export interface FloorplanOpening {
   hinge?: "start" | "end";
   /** Counts towards the plan's total exit width. */
   exit?: boolean;
+  /**
+   * Doors and openings: where they go when the room on the other side isn't drawn next to it.
+   * "outside", or a room's id in the same venue. On a plan, a room lined up against the wall wins.
+   */
+  leadsTo?: string;
+  /**
+   * Partitions: open on this plan (not kept in room templates). Open, the wall isn't drawn and the rooms
+   * either side count as one space; with no room on the other side it stays closed.
+   */
+  open?: boolean;
   /** e.g. "Fire exit 2", "Main doors". */
   label?: string;
 }
@@ -216,6 +245,8 @@ export interface FloorplanPrintOptions {
   scaleBar: boolean;
   /** Print at a true 1:N scale (needs `canvas.unitsPerMetre`); null fits the plan to the page. */
   fixedScale?: number | null;
+  /** A page for each venue-map floor the plan's rooms are on (when they're on two or more). */
+  pagePerFloor?: boolean;
 }
 
 /** The theatre-seating generator's form, saved with the plan. Lengths in metres. */

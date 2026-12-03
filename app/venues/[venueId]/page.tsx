@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ChevronDown, ChevronsDownUp, ChevronsUpDown, Combine, Copy, GripVertical, LayoutGrid, ListPlus, NotebookText, Plus, Printer, Save, Signpost, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronsDownUp, ChevronsUpDown, Combine, Copy, GripVertical, LayoutGrid, ListPlus, Map as MapIcon, NotebookText, Plus, Printer, Save, Signpost, Trash2 } from "lucide-react";
 import { type DragEvent, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { LogoPicker, type LogoPickerItem } from "@/app/components/LogoPicker";
 import { Callout, Field, Modal, Section, Segmented, Toasts } from "@/app/components/ui";
@@ -572,6 +572,15 @@ export default function VenueDetailPage() {
                     {allRoomsOpen ? "Collapse all" : "Expand all"}
                   </button>
                 ) : null}
+                <button
+                  type="button"
+                  className="btn-sm"
+                  disabled={busy || !venue.rooms.some((r) => r.floorplan)}
+                  title={venue.rooms.some((r) => r.floorplan) ? "Put the rooms on floors, lined up with each other" : "Draw a room's floor plan first"}
+                  onClick={() => void leaveTo(`/floorplans/rooms/${encodeURIComponent(venue.id)}/map`)}
+                >
+                  <MapIcon size={14} aria-hidden /> Venue map
+                </button>
                 <button type="button" className="btn-sm" onClick={addRoom}>
                   <Plus size={14} aria-hidden /> Add room
                 </button>

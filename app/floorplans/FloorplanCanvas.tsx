@@ -3,6 +3,7 @@
 import { type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_FILLS,
+  DEFAULT_UNITS_PER_METRE,
   OCCUPANCY_COLORS,
   OUTLINE_COLOR,
   TEXT_DEFAULT_COLOR,
@@ -32,8 +33,10 @@ import {
 import {
   insertCorner,
   isLockedObject,
+  MOVED_NAME_SIZE_M,
   normaliseRoom,
   pointAlong,
+  pointInPolygon,
   polygonArea,
   removeCorner,
   roomWorldPoints,
@@ -54,6 +57,16 @@ import {
   wallThickness,
   type OpeningGeometry
 } from "@/lib/floorplans/openings";
+import {
+  borrowedOpenings,
+  doorLinks,
+  isBorrowedOpening,
+  linkKey,
+  openPartitions,
+  planOpeningLabels,
+  withBorrowedOpenings,
+  type RoomNames
+} from "@/lib/floorplans/spaces";
 import type { FloorplanCanvasObject, FloorplanRoomObject } from "@/types";
 
 export type CanvasView = { zoom: number; pan: Point };
@@ -87,6 +100,8 @@ type Interaction =
   | { kind: "corner"; id: string; index: number; startObj: FloorplanRoomObject; moved: boolean }
   /** Sliding a door or window along the walls. */
   | { kind: "opening"; id: string; openingId: string; startObj: FloorplanRoomObject; startClient: Point; moved: boolean }
+  /** Moving a room's name: where its middle was on the plan when the drag began. */
+  | { kind: "name"; id: string; startObj: FloorplanRoomObject; startCentre: Point; startClient: Point; moved: boolean }
   | { kind: "pinch"; startDistance: number; startMid: Point; startView: CanvasView }
   /** Measuring between two points with the tape. */
   | { kind: "measure"; start: Point };
@@ -105,9 +120,8 @@ interface Props {
   viewportRef: RefObject<HTMLDivElement | null>;
   /** Background drags pan instead of drawing a selection box. */
   panActive: boolean;
-  /** Canvas-space rectangle that will be printed, or null to hide it. */
-  frame: Bounds | null;
-  frameLabel: string;
+  /** Canvas-space rectangles that will be printed, one per page (none to hide them). */
+  frames: Array<{ bounds: Bounds; label: string }>;
   tableGuests: TableGuestMap | null;
   colorByOccupancy: boolean;
   /** Canvas units per metre; enables the scale bar and size readout. */
@@ -129,6 +143,8 @@ interface Props {
   roomDraw?: boolean;
   /** The finished room's corners on the plan, or null when drawing was cancelled. */
   onRoomDrawn?: (points: Point[] | null) => void;
+  /** Where a corner of the room being drawn snaps to for the pointer at `p`, before the usual snapping (null: nowhere). */
+  sketchSnap?: (p: Point, radius: number) => Point | null;
   /** The door or window selected in the selected room, if any. */
   openingId?: string | null;
   onSelectOpening?: (openingId: string | null) => void;
@@ -138,6 +154,20 @@ interface Props {
   onEditSeats?: (id: string) => void;
   /** Set chair positions in a block; `stroke` is the same for every call in one press-and-drag. */
   onSeatPaint?: (id: string, key: string, state: SeatState, stroke: number) => void;
+  /**
+   * Rooms move as whole pieces: no corner or door handles, the floor inside takes the pointer, and
+   * clicking a room's fixture picks the room (the venue map).
+   */
+  rigidRooms?: boolean;
+  /**
+   * Snapping for a drag in place of the grid and alignment guides (Shift still turns it off). Gets the
+   * objects as they were when the drag began, the pointer's move and the snap distance in plan units.
+   */
+  snapMove?: (moving: FloorplanCanvasObject[], dx: number, dy: number, threshold: number) => { dx: number; dy: number; guides: Array<{ a: Point; b: Point }> };
+  /** Drawn under the objects, in plan units (e.g. the floor below on the venue map). */
+  underlay?: ReactNode;
+  /** Venue room names, for door labels such as "To Atrium". */
+  roomNames?: RoomNames | null;
 }
 
 /** The lucide "accessible" wheelchair symbol, drawn in a 24-unit box. */
@@ -234,12 +264,13 @@ function nearestOnWalls(objects: FloorplanCanvasObject[], p: Point): { p: Point;
 type RoomSketch = { points: Point[]; hover: Point | null; typed: string };
 
 export function FloorplanCanvas(props: Props) {
-  const { objects, selectedIds, gridSize, view, viewportRef, frame, frameLabel, tableGuests, colorByOccupancy, unitsPerMetre } = props;
+  const { objects, selectedIds, gridSize, view, viewportRef, frames, tableGuests, colorByOccupancy, unitsPerMetre } = props;
   const latest = useRef(props);
   latest.current = props;
   const interaction = useRef<Interaction | null>(null);
   const pointers = useRef(new Map<number, Point>());
   const [guides, setGuides] = useState<Guide[]>([]);
+  const [snapGuides, setSnapGuides] = useState<Array<{ a: Point; b: Point }>>([]);
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   /** Press-and-drag over chairs while editing seats: every chair passed over gets `state`. */
   const paint = useRef<{ id: string; state: SeatState; stroke: number } | null>(null);
@@ -329,6 +360,8 @@ export function FloorplanCanvas(props: Props) {
     const near = CORNER_SNAP_PX / p.view.zoom;
     if (pts.length >= 3 && Math.hypot(raw.x - pts[0].x, raw.y - pts[0].y) < near * 1.5) return pts[0];
     if (free) return raw;
+    const snapped = p.sketchSnap?.(raw, near);
+    if (snapped) return snapped;
     if (!pts.length) return p.snapToGrid ? { x: snapTo(raw.x, p.gridSize), y: snapTo(raw.y, p.gridSize) } : raw;
     const last = pts[pts.length - 1];
     const dir = snapAngle(last, raw, 45);
@@ -402,6 +435,34 @@ export function FloorplanCanvas(props: Props) {
       id: room.id,
       openingId,
       startObj: room,
+      startClient: { x: event.clientX, y: event.clientY },
+      moved: false
+    };
+  }
+
+  /** The room with its name's middle moved to `centre` on the plan, kept within the room's box. */
+  function movedName(room: FloorplanRoomObject, centre: Point): FloorplanRoomObject {
+    const pts = roomWorldPoints(room);
+    const xs = pts.map((q) => q.x);
+    const ys = pts.map((q) => q.y);
+    const x = Math.max(Math.min(...xs), Math.min(Math.max(...xs), centre.x));
+    const y = Math.max(Math.min(...ys), Math.min(Math.max(...ys), centre.y));
+    const tidy = (v: number) => Math.round(v * 100) / 100;
+    return { ...room, nameAt: { x: tidy(x - room.x), y: tidy(y - room.y) } };
+  }
+
+  function startName(event: ReactPointerEvent<HTMLElement>, room: FloorplanRoomObject) {
+    const p = latest.current;
+    if (interaction.current || event.button !== 0 || p.measureMode || p.roomDraw) return;
+    event.stopPropagation();
+    event.preventDefault();
+    if (p.selectedIds.length !== 1 || p.selectedIds[0] !== room.id) p.onSelect([room.id]);
+    const r = event.currentTarget.getBoundingClientRect();
+    interaction.current = {
+      kind: "name",
+      id: room.id,
+      startObj: room,
+      startCentre: toCanvas(r.left + r.width / 2, r.top + r.height / 2),
       startClient: { x: event.clientX, y: event.clientY },
       moved: false
     };
@@ -481,6 +542,18 @@ export function FloorplanCanvas(props: Props) {
           p.onBeginGesture();
         }
         replaceObjects(new Map([[act.id, movedOpening(act.startObj, act.openingId, toCanvas(event.clientX, event.clientY), event.shiftKey)]]));
+        return;
+      }
+
+      if (act.kind === "name") {
+        if (!act.moved && Math.hypot(event.clientX - act.startClient.x, event.clientY - act.startClient.y) < DRAG_THRESHOLD_PX) return;
+        if (!act.moved) {
+          act.moved = true;
+          p.onBeginGesture();
+        }
+        const a = toCanvas(act.startClient.x, act.startClient.y);
+        const b = toCanvas(event.clientX, event.clientY);
+        replaceObjects(new Map([[act.id, movedName(act.startObj, { x: act.startCentre.x + b.x - a.x, y: act.startCentre.y + b.y - a.y })]]));
         return;
       }
 
@@ -582,6 +655,14 @@ export function FloorplanCanvas(props: Props) {
         const pt = toCanvas(event.clientX, event.clientY);
         let dx = pt.x - act.startPoint.x;
         let dy = pt.y - act.startPoint.y;
+        if (p.snapMove) {
+          const snapped = free ? { dx, dy, guides: [] } : p.snapMove(Array.from(act.start.values()), dx, dy, (GUIDE_THRESHOLD_PX * 1.5) / p.view.zoom);
+          setSnapGuides(snapped.guides);
+          const moved = new Map<string, FloorplanCanvasObject>();
+          act.start.forEach((obj, id) => moved.set(id, { ...obj, x: obj.x + snapped.dx, y: obj.y + snapped.dy } as FloorplanCanvasObject));
+          replaceObjects(moved);
+          return;
+        }
         const primary = act.start.get(act.primaryId);
         if (primary && p.snapToGrid && !free) {
           dx = snapTo(primary.x + dx, p.gridSize) - primary.x;
@@ -709,6 +790,7 @@ export function FloorplanCanvas(props: Props) {
       }
       interaction.current = null;
       setGuides([]);
+      setSnapGuides([]);
       setMarquee(null);
     }
 
@@ -724,7 +806,7 @@ export function FloorplanCanvas(props: Props) {
       if (event.key !== "Escape" || !act) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if ((act.kind === "drag" || act.kind === "resize" || act.kind === "rotate" || act.kind === "corner" || act.kind === "opening") && act.moved) {
+      if ((act.kind === "drag" || act.kind === "resize" || act.kind === "rotate" || act.kind === "corner" || act.kind === "opening" || act.kind === "name") && act.moved) {
         latest.current.onCancelGesture();
       }
       if (act.kind === "marquee") latest.current.onSelect(act.base);
@@ -732,6 +814,7 @@ export function FloorplanCanvas(props: Props) {
       if (act.kind === "measure") setTape(null);
       interaction.current = null;
       setGuides([]);
+      setSnapGuides([]);
       setMarquee(null);
     }
 
@@ -842,10 +925,13 @@ export function FloorplanCanvas(props: Props) {
     };
   }
 
-  function onObjectPointerDown(event: ReactPointerEvent<HTMLButtonElement>, id: string) {
+  function onObjectPointerDown(event: ReactPointerEvent<HTMLButtonElement>, hitId: string) {
     const p = latest.current;
     if (interaction.current) return;
     event.stopPropagation();
+    // On the venue map a fixture is part of its room: pressing it picks up the room.
+    const owner = p.rigidRooms ? p.objects.find((o) => o.id === hitId)?.roomId : undefined;
+    const id = owner ?? hitId;
     // While its seats are being edited, a block stays put; chairs handle their own clicks.
     if (p.seatEdit?.id === id) return;
     if (p.roomDraw && event.button === 0 && !p.panActive) {
@@ -878,6 +964,30 @@ export function FloorplanCanvas(props: Props) {
       // A locked room, and its fixtures, stay put, even when dragged along with other things.
       if (ids.includes(o.id) && !isLockedObject(o, p.objects)) start.set(o.id, o);
     });
+    // Rooms lined up together from a venue map move as one.
+    const groups = new Set<string>();
+    start.forEach((o) => {
+      if (o.type === "room" && o.group) groups.add(o.group);
+    });
+    if (groups.size) {
+      p.objects.forEach((o) => {
+        if (o.type === "room" && o.group && groups.has(o.group) && !start.has(o.id) && !isLockedObject(o, p.objects)) start.set(o.id, o);
+      });
+    }
+    // A room's pillars, bars and other fixtures go where it goes.
+    p.objects.forEach((o) => {
+      if (o.roomId && start.get(o.roomId)?.type === "room" && !start.has(o.id)) start.set(o.id, o);
+    });
+    // So do the tables, seating and labels standing in it, unless Alt is held (to move just the walls).
+    const movingRooms = Array.from(start.values()).filter((o): o is FloorplanRoomObject => o.type === "room");
+    if (movingRooms.length && !event.altKey && !p.rigidRooms) {
+      const floors = movingRooms.map((r) => roomWorldPoints(r));
+      p.objects.forEach((o) => {
+        if (start.has(o.id) || o.type === "room" || isLockedObject(o, p.objects)) return;
+        const b = objectBox(o);
+        if (floors.some((poly) => pointInPolygon({ x: b.cx, y: b.cy }, poly))) start.set(o.id, o);
+      });
+    }
     if (!start.size) return;
     interaction.current = {
       kind: "drag",
@@ -942,9 +1052,28 @@ export function FloorplanCanvas(props: Props) {
    * the plan. Handlers inside a drawing read live state through `latest`, so reusing one is safe.
    */
   const drawings = useRef(new WeakMap<FloorplanCanvasObject, { deps: unknown[]; node: ReactNode }>());
+  /** Context rooms: drawn faded, with their fixtures. */
+  const contextRoomIds = useMemo(() => new Set(objects.filter((o) => o.type === "room" && o.context).map((o) => o.id)), [objects]);
+  /** Doorways between rooms: the gaps they make in the walls facing them, and each door's label. */
+  const roomNames = props.roomNames;
+  const doorways = useMemo(() => {
+    const links = doorLinks(objects, unitsPerMetre);
+    return { borrowed: borrowedOpenings(links), labels: planOpeningLabels(objects, links, roomNames), open: openPartitions(links) };
+  }, [objects, unitsPerMetre, roomNames]);
+  /** What a room's drawing takes from the rooms around it (so it's redrawn when that changes). */
+  function doorwayKey(room: FloorplanRoomObject): string {
+    const cuts = (doorways.borrowed.get(room.id) ?? []).map((o) => `${o.wall},${o.offset.toFixed(2)},${o.width.toFixed(2)}`);
+    const labels = (room.openings ?? []).map((o) => {
+      const open = doorways.open.get(linkKey(room.id, o.id));
+      return `${doorways.labels.get(linkKey(room.id, o.id)) ?? ""}${open ? `/open${open.strip ? open.strip.map((p) => `,${p.x.toFixed(2)},${p.y.toFixed(2)}`).join("") : ""}` : ""}`;
+    });
+    return `${cuts.join(";")}|${labels.join(";")}`;
+  }
   function drawObject(obj: FloorplanCanvasObject): ReactNode {
     const editing = obj.type === "seating" && props.seatEdit?.id === obj.id ? props.seatEdit : null;
-    const deps = [selectedSet.has(obj.id), inv, unitsPerMetre, tableGuests, colorByOccupancy, editing];
+    const faded = obj.type === "room" ? Boolean(obj.context) : Boolean(obj.roomId && contextRoomIds.has(obj.roomId));
+    const around = obj.type === "room" ? doorwayKey(obj) : "";
+    const deps = [selectedSet.has(obj.id), single?.id === obj.id, inv, unitsPerMetre, tableGuests, colorByOccupancy, editing, faded, around];
     const kept = drawings.current.get(obj);
     if (kept && kept.deps.every((d, i) => d === deps[i])) return kept.node;
     const node = renderObject(obj);
@@ -964,7 +1093,9 @@ export function FloorplanCanvas(props: Props) {
     };
     const common = {
       type: "button" as const,
-      className: `fp-obj${selected ? " fp-obj--selected" : ""}`,
+      className: `fp-obj${selected ? " fp-obj--selected" : ""}${
+        (obj.type === "room" && obj.context) || (obj.roomId && contextRoomIds.has(obj.roomId)) ? " fp-obj--context" : ""
+      }`,
       onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => onObjectPointerDown(event, obj.id),
       // Selection is handled on pointerdown; this just keeps keyboard activation (Enter / Space) working.
       onKeyDown: (event: React.KeyboardEvent) => {
@@ -987,25 +1118,56 @@ export function FloorplanCanvas(props: Props) {
       const name = obj.name?.trim();
       const walls = roomWalls(obj);
       const local = { x: -(box.cx - box.w / 2), y: -(box.cy - box.h / 2) };
-      const openings = roomOpenings(obj, walls);
+      // Drawn with the doorways of rooms next door cut through its walls too.
+      const drawn = withBorrowedOpenings(obj, doorways.borrowed, doorways.open);
+      const openings = roomOpenings(drawn, walls);
       return (
         <button
           key={obj.id}
           {...common}
-          className={`${common.className} fp-obj--outline fp-obj--room${obj.locked ? " fp-obj--locked" : ""}`}
+          className={`${common.className} fp-obj--outline fp-obj--room${obj.locked ? " fp-obj--locked" : ""}${props.rigidRooms ? " fp-obj--room-solid" : ""}`}
           aria-label={name ? `Room: ${name}` : "Room"}
           style={wrapper}
         >
           <svg className="fp-room" width={box.w} height={box.h} viewBox={`0 0 ${box.w} ${box.h}`} aria-hidden="true">
             <path d={d} className="fp-room-floor" />
-            <path d={wallRunsPath(obj, walls, (q) => ({ x: q.x + local.x, y: q.y + local.y }))} className="fp-room-wall" strokeWidth={wall} />
+            {/* Open partitions: the floor carries on across the wall gap. */}
+            {(obj.openings ?? []).map((o) => {
+              const strip = doorways.open.get(linkKey(obj.id, o.id))?.strip;
+              return strip ? (
+                <path key={`strip-${o.id}`} d={`M ${strip.map((q) => `${q.x + local.x} ${q.y + local.y}`).join(" L ")} Z`} className="fp-room-floor fp-partition-floor" />
+              ) : null;
+            })}
+            <path d={wallRunsPath(drawn, walls, (q) => ({ x: q.x + local.x, y: q.y + local.y }))} className="fp-room-wall" strokeWidth={wall} />
+            {/* …and the walls either side of the gap carry on across it. */}
+            {(obj.openings ?? []).map((o) => {
+              const strip = doorways.open.get(linkKey(obj.id, o.id))?.strip;
+              if (!strip) return null;
+              const [s0, s1, s2, s3] = strip.map((q) => ({ x: q.x + local.x, y: q.y + local.y }));
+              return <path key={`ends-${o.id}`} d={`M ${s0.x} ${s0.y} L ${s3.x} ${s3.y} M ${s1.x} ${s1.y} L ${s2.x} ${s2.y}`} className="fp-room-wall" strokeWidth={wall} />;
+            })}
             {openings.map((g) => (
-              <OpeningMark key={g.opening.id} g={g} wall={wall} inv={inv} offset={local} />
+              <OpeningMark
+                key={g.opening.id}
+                g={g}
+                wall={wall}
+                inv={inv}
+                offset={local}
+                label={isBorrowedOpening(g.opening) ? "" : (doorways.labels.get(linkKey(obj.id, g.opening.id)) ?? "")}
+                open={doorways.open.has(linkKey(obj.id, g.opening.id))}
+              />
             ))}
             <path d={d} className="fp-room-hit" strokeWidth={Math.max(wall, 10 * inv)} />
           </svg>
-          {name ? (
-            <span className="fp-room-name" style={{ fontSize: 12 * inv, left: 6 * inv + wall / 2, top: 4 * inv + wall / 2 }}>
+          {/* The venue map always names its rooms. While the room is picked, its name is drawn above the
+              furniture instead (renderRoomOverlay), where it can be grabbed. */}
+          {name && (props.rigidRooms || (!obj.hideName && single?.id !== obj.id)) ? (
+            <span
+              className={`fp-room-name${props.rigidRooms ? "" : " fp-room-name--grab"}`}
+              style={nameStyle(obj, { x: 0, y: 0 }, { x: ox, y: oy })}
+              title={props.rigidRooms ? undefined : "Drag to move the name"}
+              onPointerDown={props.rigidRooms ? undefined : (e) => startName(e, obj)}
+            >
               {name}
             </span>
           ) : null}
@@ -1343,18 +1505,42 @@ export function FloorplanCanvas(props: Props) {
     );
   }
 
+  /**
+   * Where a room's name goes in a layer: `boxMin` is the room's top-left corner and `origin` its x/y, both
+   * in that layer. A name that was moved is centred on its spot and drawn to scale, as it prints (but never
+   * too small to read); otherwise it sits inside the top-left corner at a fixed size on screen.
+   */
+  function nameStyle(room: FloorplanRoomObject, boxMin: Point, origin: Point): CSSProperties {
+    const wall = wallThickness(unitsPerMetre);
+    const toScale = MOVED_NAME_SIZE_M * (unitsPerMetre ?? DEFAULT_UNITS_PER_METRE);
+    return room.nameAt
+      ? { fontSize: Math.max(9 * inv, toScale), left: origin.x + room.nameAt.x, top: origin.y + room.nameAt.y, transform: "translate(-50%, -50%)" }
+      : { fontSize: 12 * inv, left: boxMin.x + 6 * inv + wall / 2, top: boxMin.y + 4 * inv + wall / 2 };
+  }
+
   function renderRoomOverlay(room: FloorplanRoomObject) {
     const world = roomWorldPoints(room);
+    const name = room.name?.trim();
     const lengths = wallLengths(world);
     const labelOffsets = wallLabelOffsets(room, 24 * inv);
     const hs = handleSize;
-    const editable = !room.locked;
+    const editable = !room.locked && !props.rigidRooms;
     return (
       <>
         <svg className="fp-room-overlay" width={1} height={1} aria-hidden="true">
           <path d={`M ${world.map((p) => `${p.x} ${p.y}`).join(" L ")} Z`} strokeWidth={1.5 * inv} />
         </svg>
         {renderWallDimensions(room)}
+        {name && !room.hideName && !props.rigidRooms ? (
+          <span
+            className="fp-room-name fp-room-name--grab fp-room-name--picked"
+            style={{ ...nameStyle(room, { x: Math.min(...world.map((q) => q.x)), y: Math.min(...world.map((q) => q.y)) }, { x: room.x, y: room.y }), outlineWidth: inv, outlineOffset: 2 * inv }}
+            title="Drag to move the name"
+            onPointerDown={(e) => startName(e, room)}
+          >
+            {name}
+          </span>
+        ) : null}
         {roomWalls(room).map((w, i) => {
           // Clear of any doors and windows on the wall, so neither hides the other.
           const along = labelOffsets[i];
@@ -1386,7 +1572,7 @@ export function FloorplanCanvas(props: Props) {
             </div>
           );
         })}
-        {roomOpenings(room).map((g) => {
+        {(props.rigidRooms ? [] : roomOpenings(room)).map((g) => {
           const selected = props.openingId === g.opening.id;
           const along = (Math.atan2(g.wall.uy, g.wall.ux) * 180) / Math.PI;
           return (
@@ -1576,8 +1762,9 @@ export function FloorplanCanvas(props: Props) {
         className="fp-world"
         style={{ transform: `translate(${view.pan.x}px, ${view.pan.y}px) scale(${view.zoom})` }}
       >
-        {frame ? (
+        {frames.map(({ bounds: frame, label }, i) => (
           <div
+            key={i}
             className="fp-frame"
             style={{
               left: frame.minX,
@@ -1588,10 +1775,11 @@ export function FloorplanCanvas(props: Props) {
             }}
           >
             <span className="fp-frame-label" style={{ fontSize: 11 * inv, top: -16 * inv }}>
-              {frameLabel}
+              {label}
             </span>
           </div>
-        ) : null}
+        ))}
+        {props.underlay}
         {objects.map(drawObject)}
         {props.highlight ? (
           <svg className="fp-highlight" width={1} height={1} aria-hidden="true">
@@ -1633,6 +1821,13 @@ export function FloorplanCanvas(props: Props) {
           >
             {sizeChip.text}
           </div>
+        ) : null}
+        {snapGuides.length ? (
+          <svg className="fp-snap-guides" width={1} height={1} aria-hidden="true">
+            {snapGuides.map((g, i) => (
+              <line key={i} x1={g.a.x} y1={g.a.y} x2={g.b.x} y2={g.b.y} strokeWidth={2 * inv} strokeDasharray={`${4 * inv} ${3 * inv}`} />
+            ))}
+          </svg>
         ) : null}
         {guides.map((g, i) => (
           <div
@@ -1699,14 +1894,28 @@ function HighlightLabel({ highlight, inv }: { highlight: Highlight; inv: number 
 }
 
 /** A door (leaf and swing), window or opening drawn in the gap in a room's wall. */
-function OpeningMark({ g, wall, inv, offset }: { g: OpeningGeometry; wall: number; inv: number; offset: Point }) {
+function OpeningMark({
+  g,
+  wall,
+  inv,
+  offset,
+  label,
+  open
+}: {
+  g: OpeningGeometry;
+  wall: number;
+  inv: number;
+  offset: Point;
+  label: string;
+  /** Partitions: open on this plan (nothing drawn across the gap). */
+  open: boolean;
+}) {
   const o = g.opening;
   const p = (q: Point) => ({ x: q.x + offset.x, y: q.y + offset.y });
   const a = p(g.start);
   const b = p(g.end);
   const n = { x: g.wall.nx, y: g.wall.ny };
   const cls = `fp-opening${o.exit ? " fp-opening--exit" : ""}`;
-  const label = o.label?.trim() || (o.exit ? "Exit" : "");
   // Labels go outside the room, beyond the wall.
   const away = wall + 9 * inv + outsideReach(g);
   const labelAt = p({ x: g.centre.x - n.x * away, y: g.centre.y - n.y * away });
@@ -1724,6 +1933,9 @@ function OpeningMark({ g, wall, inv, offset }: { g: OpeningGeometry; wall: numbe
           strokeWidth={Math.max(0.8, wall * 0.35)}
         />
       ))}
+      {o.kind === "partition" && !open ? (
+        <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="fp-partition" strokeWidth={wall} strokeDasharray={`${wall * 1.2} ${wall * 0.8}`} />
+      ) : null}
       {o.kind === "window" ? (
         <>
           <polygon
