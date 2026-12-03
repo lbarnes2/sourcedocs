@@ -17,7 +17,8 @@ export async function PUT(request: Request, context: Ctx) {
     return NextResponse.json({ error: `Invalid room — ${errorMessage(parsed.error, "check the fields")}` }, { status: 400 });
   }
   try {
-    const venue = await updateVenue(id, (stored) => withRoomTemplate(stored, parsed.data));
+    const { mapShift, ...template } = parsed.data;
+    const venue = await updateVenue(id, (stored) => withRoomTemplate(stored, template, mapShift));
     return NextResponse.json({ venue: floorplanVenueOf(venue) });
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Failed to save the room.") }, { status: 400 });

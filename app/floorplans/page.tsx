@@ -78,7 +78,7 @@ import {
   templateContentFromPlan,
   type RoomUpdate
 } from "@/lib/floorplans/roomTemplates";
-import { groupMates, roomsForPlan, type RoomPick } from "@/lib/floorplans/venueMap";
+import { groupMates, planMapShift, roomsForPlan, type RoomPick } from "@/lib/floorplans/venueMap";
 import { doorDestinations, doorLinks, joinedSpaceRoom, linkKey, type RoomNames } from "@/lib/floorplans/spaces";
 import { CHAIR_PRESETS, CHEVRON_MAX_ANGLE, ROW_SHAPES, seatingRowLengths, withSeatState, type RowShape, type SeatState } from "@/lib/floorplans/seating";
 import {
@@ -103,6 +103,7 @@ import {
   objectBodyBounds,
   objectBox,
   objectsPrintBounds,
+  planPrintBounds,
   printFit,
   printLayout,
   rotatePoint,
@@ -135,6 +136,7 @@ import type {
   ProjectListItem
 } from "@/types";
 import { floorplanVenueOf } from "@/lib/floorplans/venueRooms";
+import { planRoomFloors } from "@/lib/floorplans/floors";
 
 const PAPER_OPTIONS = PAPER_SIZE_OPTIONS.map((o) => ({ value: o.value, label: o.value }));
 const ORIENTATION_OPTIONS = [
@@ -373,20 +375,25 @@ export default function FloorplansPage() {
     [guestRecords]
   );
   const totals = useMemo(() => planTotals(objects, tableGuests), [objects, tableGuests]);
+  /** The venue-map floors the plan's rooms are on, lowest first: printing can give each a page. */
+  const planFloors = useMemo(() => {
+    const floors = Object.values(planRoomFloors(objects, venues)).sort((a, b) => a.order - b.order);
+    return [...new Map(floors.map((f) => [f.key, f.name])).values()];
+  }, [objects, venues]);
   const hasTables = objects.some((o) => o.type === "table");
   const wantedScale = fixedPointsPerUnit(print.fixedScale, unitsPerMetre);
 
   const fit = useMemo(() => {
     if (objects.length === 0) return null;
     const layout = printLayout(draft.canvas.paperSize, draft.canvas.orientation, print.legend);
-    return printFit(objectsPrintBounds(objects), layout, wantedScale);
-  }, [objects, draft.canvas.paperSize, draft.canvas.orientation, print.legend, wantedScale]);
+    return printFit(planPrintBounds(objects, unitsPerMetre), layout, wantedScale);
+  }, [objects, unitsPerMetre, draft.canvas.paperSize, draft.canvas.orientation, print.legend, wantedScale]);
   const frame: Bounds | null = showFrame && fit ? fit.frame : null;
 
   // The checks and measurements compare every table with every other, so they follow a drag a moment
   // behind rather than on every frame of it, keeping the drag itself smooth.
   const settledObjects = useDeferredValue(objects);
-  const planIssues = useMemo(() => buildPlanIssues(settledObjects, tableGuests), [settledObjects, tableGuests]);
+  const planIssues = useMemo(() => buildPlanIssues(settledObjects, tableGuests, unitsPerMetre), [settledObjects, tableGuests, unitsPerMetre]);
   const tooBigToPrint = Boolean(fit && wantedScale != null && !fit.fits);
   const issues = useMemo(() => {
     const list: PlanIssue[] = [...planIssues];
@@ -542,7 +549,7 @@ export default function FloorplansPage() {
       const layout = printLayout(doc.canvas.paperSize, doc.canvas.orientation, resolvePrintOptions(doc.print).legend);
       const doc2 = resolvePrintOptions(doc.print);
       const upm = doc.canvas.unitsPerMetre && doc.canvas.unitsPerMetre > 0 ? doc.canvas.unitsPerMetre : null;
-      const f = printFit(bounds, layout, fixedPointsPerUnit(doc2.fixedScale, upm)).frame;
+      const f = printFit(planPrintBounds(doc.objects, upm), layout, fixedPointsPerUnit(doc2.fixedScale, upm)).frame;
       target = {
         minX: Math.min(bounds.minX, f.minX),
         minY: Math.min(bounds.minY, f.minY),
@@ -850,7 +857,7 @@ export default function FloorplansPage() {
       const res = await fetch(`/api/floorplans/venues/${encodeURIComponent(venue.id)}/rooms`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(template)
+        body: JSON.stringify({ ...template, ...(existing ? planMapShift(room, existing, venue, draftRef.current.objects, upm) : {}) })
       });
       if (!res.ok) throw new Error(await readResponseError(res, "Could not save the room template."));
       const savedVenue = ((await res.json()) as { venue: FloorplanVenue }).venue;
@@ -2449,6 +2456,14 @@ export default function FloorplansPage() {
                 checked={print.legend}
                 onChange={(legend) => setPrint({ legend })}
               />
+              {planFloors.length > 1 ? (
+                <Switch
+                  label="A page per floor"
+                  hint={`Prints ${planFloors.join(", ")} on pages of their own.`}
+                  checked={Boolean(print.pagePerFloor)}
+                  onChange={(pagePerFloor) => setPrint({ pagePerFloor })}
+                />
+              ) : null}
               <Switch
                 label="Guest counts on tables"
                 hint={guestFeaturesOff ? "Link a guest list first." : "Shows guests/seats under each table."}

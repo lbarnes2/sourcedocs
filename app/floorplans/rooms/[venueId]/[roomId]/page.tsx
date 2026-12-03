@@ -292,7 +292,13 @@ export default function RoomTemplateEditorPage() {
       const res = await fetch(`/api/floorplans/venues/${encodeURIComponent(venueId)}/rooms`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(next)
+        // Moving the left or top wall moves the room's origin; its place on the venue map follows.
+        body: JSON.stringify({
+          ...next,
+          ...(template && (room.x !== template.room.x || room.y !== template.room.y)
+            ? { mapShift: { x: (room.x - template.room.x) / UPM, y: (room.y - template.room.y) / UPM } }
+            : {})
+        })
       });
       if (!res.ok) throw new Error(await readResponseError(res, "Could not save the room."));
       const savedVenue = ((await res.json()) as { venue: FloorplanVenue }).venue;

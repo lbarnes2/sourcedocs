@@ -241,6 +241,8 @@ export interface FloorplanPrintOptions {
   scaleBar: boolean;
   /** Print at a true 1:N scale (needs `canvas.unitsPerMetre`); null fits the plan to the page. */
   fixedScale?: number | null;
+  /** A page for each venue-map floor the plan's rooms are on (when they're on two or more). */
+  pagePerFloor?: boolean;
 }
 
 /** The theatre-seating generator's form, saved with the plan. Lengths in metres. */

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowDown, ArrowLeft, ArrowUp, Hand, Layers, Maximize, MousePointer2, Plus, Redo2, Save, Trash2, Undo2 } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Hand, Layers, Maximize, MousePointer2, PencilRuler, Plus, Redo2, Save, Trash2, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Callout, Field, Modal, Section, Tabs, Toasts } from "@/app/components/ui";
 import { FloorplanCanvas, type CanvasView, clampZoom } from "@/app/floorplans/FloorplanCanvas";
@@ -10,8 +10,8 @@ import { NumericInput } from "@/app/floorplans/NumericInput";
 import { RoomThumb, templateSizeText } from "@/app/floorplans/RoomThumb";
 import { objectsPrintBounds, unionBounds } from "@/lib/floorplans/geometry";
 import { objectPolygon } from "@/lib/floorplans/measure";
-import { roomWorldPoints } from "@/lib/floorplans/room";
-import { ROOM_TEMPLATE_UNITS_PER_METRE } from "@/lib/floorplans/roomTemplates";
+import { roomFromWorldPoints, roomWorldPoints, type Point } from "@/lib/floorplans/room";
+import { ROOM_TEMPLATE_UNITS_PER_METRE, templateContentFromPlan } from "@/lib/floorplans/roomTemplates";
 import {
   floorObjects,
   placeBeside,
@@ -19,12 +19,13 @@ import {
   positionsForSave,
   roomsOffMap,
   snapRoomMove,
+  snapToWallFaces,
   venueMapSettings,
   type MapPlacements
 } from "@/lib/floorplans/venueMap";
 import { templateOf } from "@/lib/floorplans/venueRooms";
 import { readResponseError } from "@/lib/http/readError";
-import type { FloorplanCanvasObject, FloorplanRoomObject, Venue, VenueFloor } from "@/types";
+import type { FloorplanCanvasObject, FloorplanRoomObject, FloorplanRoomTemplate, Venue, VenueFloor } from "@/types";
 
 const UPM = ROOM_TEMPLATE_UNITS_PER_METRE;
 const GRID = UPM / 2;
@@ -67,6 +68,10 @@ export default function VenueMapPage() {
   const [view, setView] = useState<CanvasView>({ zoom: 1, pan: { x: 0, y: 0 } });
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [panTool, setPanTool] = useState(false);
+  const [roomDraw, setRoomDraw] = useState(false);
+  /** A room just drawn on the map, waiting for its name. */
+  const [drawn, setDrawn] = useState<{ points: Point[]; name: string } | null>(null);
+  const [creating, setCreating] = useState(false);
   const [spaceDown, setSpaceDown] = useState(false);
   const [showBelow, setShowBelow] = useState(true);
   const [snapLabel, setSnapLabel] = useState<string | null>(null);
@@ -278,6 +283,67 @@ export default function VenueMapPage() {
     requestAnimationFrame(() => zoomToFit());
   }
 
+  function startRoomDraw() {
+    setRoomDraw(true);
+    setPanTool(false);
+    setSelectedIds([]);
+  }
+
+  function onRoomDrawn(points: Point[] | null) {
+    setRoomDraw(false);
+    if (!points || points.length < 3 || !venue) return;
+    const taken = new Set(venue.rooms.map((r) => r.name.trim().toLowerCase()));
+    let n = venue.rooms.length + 1;
+    while (taken.has(`room ${n}`)) n += 1;
+    setDrawn({ points, name: `Room ${n}` });
+  }
+
+  // Corners of a room being drawn stand the wall thickness off the rooms already on this floor.
+  const sketchSnap = useCallback((p: Point, radius: number) => {
+    const others = objectsRef.current.filter((o): o is FloorplanRoomObject => o.type === "room");
+    return snapToWallFaces(p, others, (stateRef.current?.wallThicknessM ?? 0) * UPM, radius * 1.75, UPM * 0.1);
+  }, []);
+
+  /** Add the drawn room to the venue, with its floor plan, and put it on this floor where it was drawn. */
+  async function createDrawnRoom() {
+    if (!drawn || !venue || !floor) return;
+    const name = drawn.name.trim();
+    if (!name) return;
+    setCreating(true);
+    setError("");
+    try {
+      const shape = { ...roomFromWorldPoints(drawn.points), name };
+      const template: FloorplanRoomTemplate = {
+        id: crypto.randomUUID(),
+        name,
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        ...templateContentFromPlan(shape, [], UPM),
+        // Exactly where it was drawn: rounding could pull it off the wall it was drawn against.
+        mapPosition: { floorId: floor.id, x: shape.x / UPM, y: shape.y / UPM }
+      };
+      const res = await fetch(`/api/floorplans/venues/${encodeURIComponent(venue.id)}/rooms`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(template)
+      });
+      if (!res.ok) throw new Error(await readResponseError(res, "Could not add the room."));
+      // The map works on the whole venue: load it again for the new room, keeping the map's unsaved changes.
+      const again = await fetch(`/api/venues/${encodeURIComponent(venue.id)}`);
+      if (!again.ok) throw new Error(await readResponseError(again, "The room was added, but the venue didn't reload. Refresh the page."));
+      setVenue(((await again.json()) as { venue: Venue }).venue);
+      const floorIdNow = floor.id;
+      commit((s) => ({ ...s, placements: { ...s.placements, [template.id]: { floorId: floorIdNow, x: shape.x, y: shape.y } } }));
+      setSelectedIds([template.id]);
+      setDrawn(null);
+      setNotice(`Added ${name} to the venue. Edit its floor plan to add doors and fixtures.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add the room.");
+    } finally {
+      setCreating(false);
+    }
+  }
+
   function takeOff(ids: string[]) {
     if (!ids.length) return;
     commit((s) => {
@@ -403,7 +469,8 @@ export default function VenueMapPage() {
       return;
     }
     if (event.key === "Escape") {
-      setSelectedIds([]);
+      if (roomDraw) setRoomDraw(false);
+      else setSelectedIds([]);
       return;
     }
     if (event.key.startsWith("Arrow") && validSelected.length) {
@@ -414,6 +481,12 @@ export default function VenueMapPage() {
     }
     if (!event.altKey && !event.shiftKey && (key === "v" || key === "h")) {
       setPanTool(key === "h");
+      setRoomDraw(false);
+      return;
+    }
+    if (!event.altKey && !event.shiftKey && key === "r" && floor) {
+      if (roomDraw) setRoomDraw(false);
+      else startRoomDraw();
       return;
     }
     if (event.key === " " && !event.repeat) {
@@ -538,9 +611,12 @@ export default function VenueMapPage() {
             <div className="btn-group" role="group" aria-label="Tools">
               <button
                 type="button"
-                className={`icon-btn${!panTool ? " icon-btn--on" : ""}`}
-                aria-pressed={!panTool}
-                onClick={() => setPanTool(false)}
+                className={`icon-btn${!panTool && !roomDraw ? " icon-btn--on" : ""}`}
+                aria-pressed={!panTool && !roomDraw}
+                onClick={() => {
+                  setPanTool(false);
+                  setRoomDraw(false);
+                }}
                 title="Select and move (V)"
                 aria-label="Select tool"
               >
@@ -550,11 +626,25 @@ export default function VenueMapPage() {
                 type="button"
                 className={`icon-btn${panTool ? " icon-btn--on" : ""}`}
                 aria-pressed={panTool}
-                onClick={() => setPanTool((v) => !v)}
+                onClick={() => {
+                  setPanTool((v) => !v);
+                  setRoomDraw(false);
+                }}
                 title="Hand: drag to pan (H, or hold Space)"
                 aria-label="Hand tool"
               >
                 <Hand size={16} />
+              </button>
+              <button
+                type="button"
+                className={`icon-btn${roomDraw ? " icon-btn--on" : ""}`}
+                aria-pressed={roomDraw}
+                disabled={!floor}
+                onClick={() => (roomDraw ? setRoomDraw(false) : startRoomDraw())}
+                title="Draw a new room: click round its walls corner by corner. Corners snap against the walls of rooms already here (R)"
+                aria-label="Draw a room"
+              >
+                <PencilRuler size={16} />
               </button>
               <button
                 type="button"
@@ -592,6 +682,9 @@ export default function VenueMapPage() {
             onLive={onLive}
             rigidRooms
             snapMove={snapMove}
+            roomDraw={roomDraw}
+            onRoomDrawn={onRoomDrawn}
+            sketchSnap={sketchSnap}
             underlay={underlay}
             emptyHint={
               <span>
@@ -748,6 +841,36 @@ export default function VenueMapPage() {
           )}
         </aside>
       </div>
+
+      {drawn ? (
+        <Modal
+          title="Add the room to the venue"
+          onClose={() => !creating && setDrawn(null)}
+          size="sm"
+          footer={
+            <>
+              <span className="spacer" />
+              <button type="button" disabled={creating} onClick={() => setDrawn(null)}>
+                Cancel
+              </button>
+              <button type="button" className="btn-primary" disabled={creating || !drawn.name.trim()} onClick={() => void createDrawnRoom()}>
+                {creating ? "Adding…" : "Add room"}
+              </button>
+            </>
+          }
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void createDrawnRoom();
+            }}
+          >
+            <Field label="Room name" hint={`It goes on ${floor?.name.trim() || "this floor"} where you drew it. Add doors and fixtures in its floor plan.`}>
+              <input autoFocus value={drawn.name} maxLength={200} onChange={(e) => setDrawn({ ...drawn, name: e.target.value })} />
+            </Field>
+          </form>
+        </Modal>
+      ) : null}
 
       {askDelete ? (
         <Modal

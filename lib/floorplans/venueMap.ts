@@ -351,3 +351,90 @@ export function groupMates(room: FloorplanRoomObject, objects: FloorplanCanvasOb
   if (!room.group) return [];
   return objects.filter((o): o is FloorplanRoomObject => o.type === "room" && o.group === room.group && o.id !== room.id);
 }
+
+/**
+ * Saving a plan's room back to its template moves the template's origin to the room's (when its left or
+ * top wall moved, say). Where the plan shows where the room sits on the venue map, because it is in a group
+ * with another room from the same map floor, this is how far its map position should move so it stays put.
+ * Nothing when the room isn't on the map, has no mate to measure from, or hasn't moved.
+ */
+export function planMapShift(
+  room: FloorplanRoomObject,
+  template: FloorplanRoomTemplate,
+  venue: FloorplanVenue,
+  objects: FloorplanCanvasObject[],
+  unitsPerMetre: number
+): { mapShift: { x: number; y: number } } | Record<string, never> {
+  const at = template.mapPosition;
+  if (!at) return {};
+  for (const mate of groupMates(room, objects)) {
+    if (mate.source?.venueId !== venue.id || mate.source.templateId === template.id) continue;
+    const pos = venue.rooms.find((r) => r.id === mate.source?.templateId)?.mapPosition;
+    if (pos?.floorId !== at.floorId) continue;
+    const x = pos.x + (room.x - mate.x) / unitsPerMetre - at.x;
+    const y = pos.y + (room.y - mate.y) / unitsPerMetre - at.y;
+    if (Math.abs(x) < 0.001 && Math.abs(y) < 0.001) return {};
+    return { mapShift: { x, y } };
+  }
+  return {};
+}
+
+/**
+ * The outside faces of rooms' walls, `gap` (the wall thickness) out from their inside lines: where a new
+ * room's inside walls go to stand against them. A face's ends line up with the room's inside corners, so
+ * a room drawn alongside lines up with it (as rooms in a row do).
+ */
+function wallFaces(rooms: FloorplanRoomObject[], gap: number) {
+  const corners: Point[] = [];
+  const edges: Array<{ a: Point; b: Point }> = [];
+  for (const room of rooms) {
+    for (const w of roomWalls(room)) {
+      if (w.len <= 0) continue;
+      const a = { x: w.a.x - w.nx * gap, y: w.a.y - w.ny * gap };
+      const b = { x: w.b.x - w.nx * gap, y: w.b.y - w.ny * gap };
+      edges.push({ a, b });
+      corners.push(a, b);
+    }
+  }
+  return { corners, edges };
+}
+
+/**
+ * Where a corner of a room being drawn on the map goes for the pointer at `p`: onto the end of a nearby
+ * wall's outside face, else onto the outside face itself (anywhere along its line), so the new
+ * room stands the wall thickness away; along a face, in `step`s from the face's corner. Null when no wall
+ * is within `radius`.
+ */
+export function snapToWallFaces(p: Point, rooms: FloorplanRoomObject[], gap: number, radius: number, step = 0): Point | null {
+  const { corners, edges } = wallFaces(rooms, gap);
+  let best: Point | null = null;
+  let bd = radius;
+  for (const c of corners) {
+    const d = Math.hypot(c.x - p.x, c.y - p.y);
+    if (d < bd) {
+      bd = d;
+      best = c;
+    }
+  }
+  if (best) return best;
+  bd = radius * 0.8;
+  for (const { a, b } of edges) {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    if (!len2) continue;
+    const len = Math.sqrt(len2);
+    const along = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len;
+    const t = (step > 0 ? Math.round(along / step) * step : along) / len;
+    // Along the face, or a little past its ends (a room drawn on beyond the wall's end).
+    const reach = radius / len;
+    if (t < -reach || t > 1 + reach) continue;
+    const q = { x: a.x + t * dx, y: a.y + t * dy };
+    const d = Math.hypot(q.x - p.x, q.y - p.y);
+    if (d < bd) {
+      bd = d;
+      best = q;
+    }
+  }
+  return best;
+}

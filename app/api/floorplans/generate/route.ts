@@ -8,7 +8,9 @@ import { isValidProjectUuid } from "@/lib/projects/projectKeys";
 import { getProject } from "@/lib/projects/store";
 import { getVenue } from "@/lib/venues/store";
 import type { RoomNames } from "@/lib/floorplans/spaces";
-import type { FloorplanDocument } from "@/types";
+import { planRoomFloors, type RoomFloors } from "@/lib/floorplans/floors";
+import { floorplanVenueOf } from "@/lib/floorplans/venueRooms";
+import type { FloorplanDocument, Venue } from "@/types";
 
 const bodySchema = z.object({
   floorplan: floorplanDocumentSchema
@@ -25,25 +27,32 @@ async function loadTableGuests(projectId: string | null | undefined): Promise<Ta
   }
 }
 
-/** Names of the rooms in the venues the plan's rooms came from, for labels like "To Atrium". */
-async function loadRoomNames(doc: FloorplanDocument): Promise<RoomNames | null> {
+/**
+ * The venues the plan's rooms came from: their room names label doors ("To Atrium"), and their maps say
+ * which floor each room is on. Optional extras: a venue that can't be read just leaves them out.
+ */
+async function loadPlanVenues(doc: FloorplanDocument): Promise<{ roomNames: RoomNames | null; roomFloors: RoomFloors | null }> {
+  const perFloor = Boolean(doc.print?.pagePerFloor);
   const venueIds = new Set<string>();
   for (const o of doc.objects) {
-    if (o.type === "room" && o.source && o.openings?.some((g) => g.leadsTo && g.leadsTo !== "outside")) venueIds.add(o.source.venueId);
+    if (o.type !== "room" || !o.source) continue;
+    if (perFloor || o.openings?.some((g) => g.leadsTo && g.leadsTo !== "outside")) venueIds.add(o.source.venueId);
   }
-  if (!venueIds.size) return null;
-  const names: RoomNames = {};
-  await Promise.all(
-    [...venueIds].map(async (id) => {
-      try {
-        const venue = await getVenue(id);
-        for (const room of venue?.rooms ?? []) names[room.id] = room.name;
-      } catch {
-        /* labels just leave the room name out */
-      }
-    })
-  );
-  return names;
+  if (!venueIds.size) return { roomNames: null, roomFloors: null };
+  const venues = (
+    await Promise.all(
+      [...venueIds].map(async (id) => {
+        try {
+          return await getVenue(id);
+        } catch {
+          return null;
+        }
+      })
+    )
+  ).filter((v): v is Venue => v != null);
+  const roomNames: RoomNames = {};
+  for (const venue of venues) for (const room of venue.rooms) roomNames[room.id] = room.name;
+  return { roomNames, roomFloors: perFloor ? planRoomFloors(doc.objects, venues.map(floorplanVenueOf)) : null };
 }
 
 export async function POST(request: Request) {
@@ -51,8 +60,8 @@ export async function POST(request: Request) {
     const raw = await request.json();
     const parsed = bodySchema.parse(raw);
     const tableGuests = await loadTableGuests(parsed.floorplan.projectId);
-    const roomNames = await loadRoomNames(parsed.floorplan as FloorplanDocument);
-    const pdfBytes = await renderFloorplanDocumentPdf(parsed.floorplan, { tableGuests, roomNames });
+    const { roomNames, roomFloors } = await loadPlanVenues(parsed.floorplan as FloorplanDocument);
+    const pdfBytes = await renderFloorplanDocumentPdf(parsed.floorplan, { tableGuests, roomNames, roomFloors });
     return new NextResponse(Buffer.from(pdfBytes), {
       status: 200,
       headers: {

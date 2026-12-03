@@ -321,6 +321,11 @@ function shapeOnEdges(sh: Shape, polygon: Point[], gap: number): boolean {
   );
 }
 
+/** Whether any part of an object stands across a polygon's edges (or within `gap` of them). */
+export function objectOnOutline(obj: FloorplanCanvasObject, polygon: Point[], gap: number): boolean {
+  return objectShapes(obj).some((sh) => shapeOnEdges(sh, polygon, gap));
+}
+
 /** Whether any part of an object stands across a room's walls (or within `gap` of them). */
 export function objectOnWalls(obj: FloorplanCanvasObject, room: FloorplanRoomObject, gap: number): boolean {
   const walls = roomWorldPoints(room);

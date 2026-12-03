@@ -125,7 +125,8 @@ export const floorplanPrintOptionsSchema = z.object({
   colorByOccupancy: z.boolean(),
   guestListPage: z.boolean(),
   scaleBar: z.boolean(),
-  fixedScale: z.number().min(1).max(5000).nullable().optional()
+  fixedScale: z.number().min(1).max(5000).nullable().optional(),
+  pagePerFloor: z.boolean().optional()
 });
 
 export const floorplanCanvasObjectSchema = z.discriminatedUnion("type", [
@@ -271,7 +272,16 @@ export const floorplanRoomTemplateSchema = z.object({
   updatedAt: z.string().max(100),
   notes: z.string().max(5_000).optional(),
   room: roomObjectSchema,
-  fixtures: z.array(floorplanCanvasObjectSchema).max(500)
+  fixtures: z.array(floorplanCanvasObjectSchema).max(500),
+  /**
+   * How far (metres) the room's origin moved on its own walls since it was loaded (moving the left or
+   * top wall moves the origin). The room's place on the venue map moves by the same, so it stays put.
+   */
+  mapShift: z.object({ x: z.number().finite().min(-10_000).max(10_000), y: z.number().finite().min(-10_000).max(10_000) }).optional(),
+  /** A new room drawn on the venue map: where it goes (metres). Ignored for a room the venue already has. */
+  mapPosition: z
+    .object({ floorId: z.string().trim().min(1).max(100), x: z.number().finite().min(-10_000).max(10_000), y: z.number().finite().min(-10_000).max(10_000) })
+    .optional()
 });
 
 

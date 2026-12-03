@@ -140,6 +140,8 @@ interface Props {
   roomDraw?: boolean;
   /** The finished room's corners on the plan, or null when drawing was cancelled. */
   onRoomDrawn?: (points: Point[] | null) => void;
+  /** Where a corner of the room being drawn snaps to for the pointer at `p`, before the usual snapping (null: nowhere). */
+  sketchSnap?: (p: Point, radius: number) => Point | null;
   /** The door or window selected in the selected room, if any. */
   openingId?: string | null;
   onSelectOpening?: (openingId: string | null) => void;
@@ -355,6 +357,8 @@ export function FloorplanCanvas(props: Props) {
     const near = CORNER_SNAP_PX / p.view.zoom;
     if (pts.length >= 3 && Math.hypot(raw.x - pts[0].x, raw.y - pts[0].y) < near * 1.5) return pts[0];
     if (free) return raw;
+    const snapped = p.sketchSnap?.(raw, near);
+    if (snapped) return snapped;
     if (!pts.length) return p.snapToGrid ? { x: snapTo(raw.x, p.gridSize), y: snapTo(raw.y, p.gridSize) } : raw;
     const last = pts[pts.length - 1];
     const dir = snapAngle(last, raw, 45);

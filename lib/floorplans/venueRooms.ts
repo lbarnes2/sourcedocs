@@ -37,18 +37,27 @@ export function floorplanVenueOf(venue: Venue): FloorplanVenue {
  * from the client: a new floor plan starts at 1, and one whose walls or fixtures changed goes up by one.
  * The room's name and notes follow the template; its custom fields and other tools' sections are kept.
  */
-export function withRoomTemplate(venue: Venue, template: FloorplanRoomTemplate): Venue {
+export function withRoomTemplate(venue: Venue, template: FloorplanRoomTemplate, mapShift?: { x: number; y: number }): Venue {
   const now = new Date().toISOString();
   const stored = venue.rooms.find((r) => r.id === template.id);
   const before = stored?.floorplan;
   const content = { room: template.room, fixtures: template.fixtures };
-  // The room keeps its place on the venue map: that's the map's to change, not the template's.
-  const kept = before?.mapPosition ? { mapPosition: before.mapPosition } : {};
+  // The room keeps its place on the venue map: that's the map's to change, not the template's. When its
+  // origin moved (its left or top wall did), the place moves with it so the walls stay where they were.
+  const at = before?.mapPosition;
+  const round = (v: number) => Math.round(v * 1000) / 1000;
+  const kept = at ? { mapPosition: at } : {};
+  const shifted = at
+    ? { mapPosition: mapShift ? { ...at, x: round(at.x + mapShift.x), y: round(at.y + mapShift.y) } : at }
+    : {};
+  // Unchanged walls mean an unmoved origin, whatever the client worked out.
+  // A room drawn straight onto the venue map comes with its place, on a floor the map has.
+  const placed = template.mapPosition && venue.floorplan?.floors?.some((f) => f.id === template.mapPosition?.floorId);
   const floorplan = !before
-    ? { version: 1, updatedAt: now, ...content }
+    ? { version: 1, updatedAt: now, ...content, ...(placed ? { mapPosition: template.mapPosition } : {}) }
     : sameTemplateContent(before, content)
       ? { version: before.version, updatedAt: before.updatedAt, ...content, ...kept }
-      : { version: before.version + 1, updatedAt: now, ...content, ...kept };
+      : { version: before.version + 1, updatedAt: now, ...content, ...shifted };
   const room: VenueRoom = {
     ...(stored ?? { id: template.id, fields: [] }),
     name: template.name,
