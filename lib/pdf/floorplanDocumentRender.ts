@@ -35,6 +35,16 @@ import {
 import { planTotals } from "@/lib/floorplans/checks";
 import { doorLeafPath, outsideReach, roomOpenings, roomWalls, wallRunsPath } from "@/lib/floorplans/openings";
 import { roomWorldPoints } from "@/lib/floorplans/room";
+import {
+  borrowedOpenings,
+  doorLinks,
+  isBorrowedOpening,
+  linkKey,
+  planOpeningLabels,
+  roomSpaces,
+  withBorrowedOpenings,
+  type RoomNames
+} from "@/lib/floorplans/spaces";
 import { seatingNameBand, seatingPositions, seatingSeats } from "@/lib/floorplans/seating";
 
 /** The wheelchair symbol (same drawing as on the canvas), in a 24-unit box. */
@@ -122,6 +132,8 @@ async function embedLogoFromDataUrl(
 export interface FloorplanRenderOptions {
   /** Guest list for the linked project; enables counts, occupancy colours and the guest list page. */
   tableGuests?: TableGuestMap | null;
+  /** Venue room names, for door labels such as "To Atrium". */
+  roomNames?: RoomNames | null;
 }
 
 type Rgb = ReturnType<typeof rgb>;
@@ -177,6 +189,8 @@ function drawLegend(
   layout: ReturnType<typeof printLayout>,
   opts: {
     summary: string;
+    /** Seats room by room, added after the totals when the line has room for it. */
+    rooms?: string;
     occupancyKey: boolean;
     scaleBar: { points: number; label: string } | null;
     scaleNote: string | null;
@@ -193,7 +207,9 @@ function drawLegend(
   });
   const textColor = rgb(0.2, 0.26, 0.33);
   const statuses = opts.occupancyKey ? (Object.keys(OCCUPANCY_COLORS) as Array<keyof typeof OCCUPANCY_COLORS>) : [];
-  const summaryW = fonts.bold.widthOfTextAtSize(opts.summary, 9.5);
+  const withRooms = opts.rooms ? `${opts.summary}  ·  ${opts.rooms}` : opts.summary;
+  const summary = fonts.bold.widthOfTextAtSize(withRooms, 9.5) <= right - left ? withRooms : opts.summary;
+  const summaryW = fonts.bold.widthOfTextAtSize(summary, 9.5);
   const keyW = statuses.reduce((w, status) => w + 13 + fonts.body.widthOfTextAtSize(OCCUPANCY_LABELS[status], 8.5) + 12, 0);
   const scaleW = scaleMarksWidth(fonts, opts.scaleBar, opts.scaleNote);
   // One line when everything fits; otherwise totals and key on top, the scale underneath on the right.
@@ -201,7 +217,7 @@ function drawLegend(
   const topBase = oneLine ? base : base + 6.5;
   const scaleBase = oneLine ? base : base - 7;
 
-  page.drawText(opts.summary, { x: left, y: topBase, size: 9.5, font: fonts.bold, color: textColor });
+  page.drawText(summary, { x: left, y: topBase, size: 9.5, font: fonts.bold, color: textColor });
   let cursor = left + summaryW + 22;
   statuses.forEach((status) => {
     page.drawRectangle({
@@ -448,6 +464,11 @@ export async function renderFloorplanDocumentPdf(
   const seatsByTable = new Map<string, number>();
 
   const contextRoomIds = new Set(docInput.objects.filter((o) => o.type === "room" && o.context).map((o) => o.id));
+  // Doorways between rooms cut through the wall facing them too; labels say where doors lead.
+  const links = doorLinks(docInput.objects, docInput.canvas.unitsPerMetre);
+  const borrowed = borrowedOpenings(links);
+  const openingLabels = planOpeningLabels(docInput.objects, links, renderOptions.roomNames);
+  const doorLabels: Array<() => void> = [];
   for (const item of docInput.objects) {
     const box = objectBox(item);
     const faded = item.type === "room" ? !!item.context : !!item.roomId && contextRoomIds.has(item.roomId);
@@ -597,8 +618,9 @@ export async function renderFloorplanDocumentPdf(
       const walls = roomWalls(item);
       // pdf-lib draws SVG paths with y flipped about the origin, so plan points go to (x, -y) on the page.
       const toSvg = (q: { x: number; y: number }) => ({ x: toX(q.x), y: -toY(q.y) });
-      page.drawSvgPath(wallRunsPath(item, walls, toSvg), { x: 0, y: 0, borderColor: wallColor, borderWidth: wall });
-      for (const g of roomOpenings(item, walls)) {
+      const drawn = withBorrowedOpenings(item, borrowed);
+      page.drawSvgPath(wallRunsPath(drawn, walls, toSvg), { x: 0, y: 0, borderColor: wallColor, borderWidth: wall });
+      for (const g of roomOpenings(drawn, walls)) {
         const color = g.opening.exit ? exitColor : wallColor;
         const n = { x: g.wall.nx, y: g.wall.ny };
         const half = wall / 2 / scale;
@@ -632,13 +654,14 @@ export async function renderFloorplanDocumentPdf(
           // toX/toY flip the page vertically, and the (x, -y) for pdf-lib flips it back: net, no mirror.
           page.drawSvgPath(doorLeafPath(leaf, toSvg, scale), { x: 0, y: 0, borderColor: color, borderWidth: Math.max(0.4, wall * 0.25) });
         }
-        const label = g.opening.label?.trim() || (g.opening.exit ? "Exit" : "");
+        const label = isBorrowedOpening(g.opening) ? "" : (openingLabels.get(linkKey(item.id, g.opening.id)) ?? "");
         if (label) {
           const away = (wall + 8) / scale + outsideReach(g);
           const p = { x: toX(g.centre.x - n.x * away), y: toY(g.centre.y - n.y * away) };
           const size = 7;
           const w = bodyBold.widthOfTextAtSize(label, size);
-          page.drawText(label, { x: p.x - w / 2, y: p.y - size * 0.35, size, font: bodyBold, color });
+          // Drawn last, so a room next door (whose floor is drawn later) doesn't cover it.
+          doorLabels.push(() => page.drawText(label, { x: p.x - w / 2, y: p.y - size * 0.35, size, font: bodyBold, color }));
         }
       }
       const name = item.name?.trim();
@@ -743,6 +766,8 @@ export async function renderFloorplanDocumentPdf(
     });
   }
 
+  for (const draw of doorLabels) draw();
+
   let scaleNote: string | null = null;
   if (unitsPerMetre && (print.scaleBar || print.fixedScale)) {
     if (wantedScale != null && fit.fits) scaleNote = `1:${print.fixedScale}`;
@@ -764,8 +789,17 @@ export async function renderFloorplanDocumentPdf(
       parts.push(`${totals.wheelchairSpaces} wheelchair space${totals.wheelchairSpaces === 1 ? "" : "s"}`);
     }
     if (totals.guests != null) parts.push(`${totals.guests} guests`);
+    const spaces = roomSpaces(docInput.objects);
+    const rooms =
+      spaces.length > 1 && spaces.some((sp) => sp.seats)
+        ? spaces
+            .filter((sp) => sp.seats)
+            .map((sp, i) => `${sp.room.name?.trim() || `Room ${i + 1}`}: ${sp.seats}`)
+            .join(", ")
+        : undefined;
     drawLegend(page, { body: bodyFont, bold: bodyBold }, layout, {
       summary: parts.join("  ·  "),
+      rooms,
       occupancyKey: print.colorByOccupancy && guests != null,
       scaleBar,
       scaleNote

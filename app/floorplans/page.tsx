@@ -58,7 +58,7 @@ import {
 import { LogoPicker } from "@/app/components/LogoPicker";
 import { Callout, Field, Modal, PageHeader, Section, Segmented, Switch, Toasts } from "@/app/components/ui";
 import { FloorplanCanvas, type CanvasView, clampZoom } from "@/app/floorplans/FloorplanCanvas";
-import { Inspector } from "@/app/floorplans/Inspector";
+import { Inspector, type Doorways } from "@/app/floorplans/Inspector";
 import { AddRoomsDialog } from "@/app/floorplans/AddRoomsDialog";
 import { PlanPanel } from "@/app/floorplans/PlanPanel";
 import { MenuButton, MenuItem, MenuLabel, MenuPanel, MenuSeparator } from "@/app/floorplans/Menu";
@@ -79,6 +79,7 @@ import {
   type RoomUpdate
 } from "@/lib/floorplans/roomTemplates";
 import { groupMates, roomsForPlan, type RoomPick } from "@/lib/floorplans/venueMap";
+import { doorDestinations, doorLinks, linkKey, type RoomNames } from "@/lib/floorplans/spaces";
 import { CHAIR_PRESETS, CHEVRON_MAX_ANGLE, ROW_SHAPES, seatingRowLengths, withSeatState, type RowShape, type SeatState } from "@/lib/floorplans/seating";
 import {
   GENERATED_SEATING_ID,
@@ -683,6 +684,26 @@ export default function FloorplansPage() {
     // The venue's logo comes with its rooms, unless the plan already has one.
     const logo = venue.logoKey ? venueLogoLibrary.items.find((item) => item.key === venue.logoKey) : undefined;
     if (logo && !draftRef.current.themeSnapshot.venueLogoDataUrl) void applyLogoFromLibrary(logo, "venueLogoDataUrl");
+  }
+
+  /** Venue room names, for door labels such as "To Atrium". */
+  const roomNames = useMemo(() => {
+    const out: RoomNames = {};
+    for (const v of venues) for (const r of v.allRooms ?? v.rooms) out[r.id] = r.name;
+    return out;
+  }, [venues]);
+
+  /** The Inspector's view of a room's doors: where they can lead, and which room each opens into here. */
+  function doorwaysFor(room: FloorplanRoomObject): Doorways {
+    const venue = room.source ? venues.find((v) => v.id === room.source?.venueId) : undefined;
+    const rooms = (venue?.allRooms ?? venue?.rooms ?? []).filter((r) => r.id !== room.source?.templateId).map((r) => ({ id: r.id, name: r.name }));
+    const destinations = doorDestinations(objects, doorLinks(objects, unitsPerMetre));
+    const opensInto: Record<string, string> = {};
+    for (const o of room.openings ?? []) {
+      const to = destinations.get(linkKey(room.id, o.id));
+      if (to) opensInto[o.id] = to.name?.trim() || "another room";
+    }
+    return { rooms, opensInto };
   }
 
   /** The Inspector's view of a room's group, or undefined for a room on its own. */
@@ -2830,6 +2851,7 @@ fillPrompt ? { polygons: [areaPolygon(fillPrompt.area)] } : canvasHighlight
             onRoomDrawn={onRoomDrawn}
             openingId={openingId}
             onSelectOpening={setOpeningId}
+            roomNames={roomNames}
             seatEdit={seatEdit}
             onEditSeats={editSeats}
             onSeatPaint={paintSeat}
@@ -2943,6 +2965,7 @@ fillPrompt ? { polygons: [areaPolygon(fillPrompt.area)] } : canvasHighlight
                 primary.type === "room" ? { source: roomSourceText(primary), onSave: () => openSaveTemplate(primary) } : undefined
               }
               roomGroup={primary.type === "room" ? roomGroupFor(primary) : undefined}
+              doorways={primary.type === "room" ? doorwaysFor(primary) : undefined}
               onSeatEdit={(next) => setSeatEdit(next && primary ? { id: primary.id, tool: next } : null)}
               onDelete={deleteSelection}
               onOrder={reorderSelected}

@@ -169,6 +169,8 @@ export interface FloorplanVenue {
   rooms: FloorplanRoomTemplate[];
   /** The venue map's floors, lowest first (empty until the map is saved). */
   floors?: VenueFloor[];
+  /** Every room in the venue, with a floor plan or not: what a door can lead to. */
+  allRooms?: Array<{ id: string; name: string }>;
 }
 
 export type FloorplanOpeningKind = "door" | "double-door" | "window" | "opening";
@@ -190,6 +192,11 @@ export interface FloorplanOpening {
   hinge?: "start" | "end";
   /** Counts towards the plan's total exit width. */
   exit?: boolean;
+  /**
+   * Doors and openings: where they go when the room on the other side isn't drawn next to it.
+   * "outside", or a room's id in the same venue. On a plan, a room lined up against the wall wins.
+   */
+  leadsTo?: string;
   /** e.g. "Fire exit 2", "Main doors". */
   label?: string;
 }

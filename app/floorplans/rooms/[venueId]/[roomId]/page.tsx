@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Hand, Maximize, MousePointer2, PencilRuler, Redo2, RulerDimensionLine, Save, Shapes, Square, Type, Undo2 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Callout, Field, Section, Toasts } from "@/app/components/ui";
 import { FloorplanCanvas, type CanvasView, clampZoom } from "@/app/floorplans/FloorplanCanvas";
 import { Inspector } from "@/app/floorplans/Inspector";
@@ -41,6 +41,12 @@ export default function RoomTemplateEditorPage() {
   const [isNew, setIsNew] = useState(params.roomId === "new");
 
   const [venue, setVenue] = useState<FloorplanVenue | null>(null);
+  /** Doors can lead to the venue's other rooms, named on the door when printed on their own. */
+  const roomNames = useMemo(() => Object.fromEntries((venue?.allRooms ?? []).map((r) => [r.id, r.name])), [venue]);
+  const doorways = useMemo(
+    () => ({ rooms: (venue?.allRooms ?? []).filter((r) => r.id !== params.roomId), opensInto: {} }),
+    [venue, params.roomId]
+  );
   const [loadError, setLoadError] = useState("");
   const [template, setTemplate] = useState<FloorplanRoomTemplate | null>(null);
   const [name, setName] = useState("");
@@ -584,6 +590,7 @@ export default function RoomTemplateEditorPage() {
             onRoomDrawn={onRoomDrawn}
             openingId={openingId}
             onSelectOpening={setOpeningId}
+            roomNames={roomNames}
             emptyHint={
               <span>
                 Draw the room&apos;s walls with <strong>Room → Draw a room</strong> (R), then add its doors, windows and fixtures.
@@ -606,6 +613,7 @@ export default function RoomTemplateEditorPage() {
               onOpeningId={setOpeningId}
               onDelete={deleteSelection}
               onOrder={reorderSelected}
+              doorways={doorways}
             />
           ) : (
             <Section title="Room template" description={size ?? "No walls yet"}>

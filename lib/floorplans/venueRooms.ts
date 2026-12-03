@@ -27,7 +27,8 @@ export function floorplanVenueOf(venue: Venue): FloorplanVenue {
       .filter((t): t is FloorplanRoomTemplate => t != null)
       // A place on a floor the venue no longer has counts as not on the map.
       .map(({ mapPosition, ...t }) => (mapPosition && known.has(mapPosition.floorId) ? { ...t, mapPosition } : t)),
-    floors
+    floors,
+    allRooms: venue.rooms.map((r) => ({ id: r.id, name: r.name }))
   };
 }
 

@@ -100,6 +100,8 @@ interface Props {
   roomTemplate?: { source: string | null; onSave: () => void };
   /** The selected room's group (rooms lined up from a venue map): the other rooms' names, locking and detaching. */
   roomGroup?: { names: string[]; locked: boolean; onLock: (locked: boolean) => void; onDetach: () => void };
+  /** Doors: the rooms they can lead to, and the room each opens into on this plan (by opening id). */
+  doorways?: Doorways;
 }
 
 /** "Room 2", "Room 2 and the Atrium", "Room 2, Room 3 and the Atrium". */
@@ -300,7 +302,8 @@ export function Inspector({
   openingId,
   onOpeningId,
   roomTemplate,
-  roomGroup
+  roomGroup,
+  doorways
 }: Props) {
   const patchTable = (fn: (t: FloorplanTableObject) => FloorplanTableObject, key?: string) =>
     onPatch((o) => (o.type === "table" ? fn(o) : o), key);
@@ -356,6 +359,7 @@ export function Inspector({
             onOpeningId={onOpeningId}
             roomTemplate={selectionCount === 1 ? roomTemplate : undefined}
             roomGroup={selectionCount === 1 ? roomGroup : undefined}
+            doorways={selectionCount === 1 ? doorways : undefined}
           />
         ) : null}
 
@@ -1106,7 +1110,8 @@ function RoomFields({
   openingId,
   onOpeningId,
   roomTemplate,
-  roomGroup
+  roomGroup,
+  doorways
 }: {
   room: FloorplanRoomObject;
   unitsPerMetre: number | null;
@@ -1117,6 +1122,8 @@ function RoomFields({
   onOpeningId?: (id: string | null) => void;
   roomTemplate?: { source: string | null; onSave: () => void };
   roomGroup?: { names: string[]; locked: boolean; onLock: (locked: boolean) => void; onDetach: () => void };
+  /** Doors: the rooms they can lead to, and the room each opens into on this plan (by opening id). */
+  doorways?: Doorways;
 }) {
   const lengths = wallLengths(room.points);
   const upm = unitsPerMetre;
@@ -1212,7 +1219,14 @@ function RoomFields({
           ))}
         </ol>
       </Field>
-      <OpeningsFields room={room} unitsPerMetre={upm} patchRoom={patchRoom} openingId={openingId} onOpeningId={onOpeningId} />
+      <OpeningsFields
+        room={room}
+        unitsPerMetre={upm}
+        patchRoom={patchRoom}
+        openingId={openingId}
+        onOpeningId={onOpeningId}
+        doorways={doorways}
+      />
       {onFill ? (
         <button type="button" className="btn-sm" onClick={onFill}>
           Fill with seating or tables…
@@ -1224,19 +1238,24 @@ function RoomFields({
 
 const OPENING_KIND_OPTIONS = OPENING_KINDS.map((k) => ({ value: k.value, label: k.label }));
 
+/** Where a room's doors can lead, and the room each one opens into on the plan (by opening id). */
+export type Doorways = { rooms: Array<{ id: string; name: string }>; opensInto: Record<string, string> };
+
 /** Doors, windows and openings: add one, and edit the one picked here or on the plan. */
 function OpeningsFields({
   room,
   unitsPerMetre,
   patchRoom,
   openingId,
-  onOpeningId
+  onOpeningId,
+  doorways
 }: {
   room: FloorplanRoomObject;
   unitsPerMetre: number | null;
   patchRoom: (fn: (r: FloorplanRoomObject) => FloorplanRoomObject, key?: string) => void;
   openingId: string | null;
   onOpeningId?: (id: string | null) => void;
+  doorways?: Doorways;
 }) {
   const upm = unitsPerMetre;
   const lengths = wallLengths(room.points);
@@ -1383,9 +1402,35 @@ function OpeningsFields({
                       />
                     </Field>
                     {o.kind !== "window" ? (
+                      <Field
+                        label="Leads to"
+                        hint={
+                          doorways?.opensInto[o.id]
+                            ? `Opens into ${doorways.opensInto[o.id]} on this plan.`
+                            : "Shown on the door when the room it leads to isn't drawn next to it."
+                        }
+                      >
+                        <select
+                          value={o.leadsTo ?? ""}
+                          onChange={(e) => patch(o.id, (x) => ({ ...x, leadsTo: e.target.value || undefined }))}
+                        >
+                          <option value="">Not set</option>
+                          <option value="outside">Outside</option>
+                          {(doorways?.rooms ?? []).map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.name}
+                            </option>
+                          ))}
+                          {o.leadsTo && o.leadsTo !== "outside" && !doorways?.rooms.some((r) => r.id === o.leadsTo) ? (
+                            <option value={o.leadsTo}>A room not in this venue</option>
+                          ) : null}
+                        </select>
+                      </Field>
+                    ) : null}
+                    {o.kind !== "window" ? (
                       <Switch
                         label="Exit"
-                        hint="Counts towards total exit width in the plan measurements."
+                        hint="Counts towards the room's exits, and the plan's unless it opens into another of the plan's rooms."
                         checked={Boolean(o.exit)}
                         onChange={(exit) => patch(o.id, (x) => ({ ...x, exit: exit || undefined }))}
                       />

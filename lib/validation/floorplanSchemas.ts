@@ -100,6 +100,7 @@ const roomObjectSchema = objectBase.extend({
         swing: z.enum(["in", "out"]).optional(),
         hinge: z.enum(["start", "end"]).optional(),
         exit: z.boolean().optional(),
+        leadsTo: z.string().min(1).max(100).optional(),
         label: z.string().max(200).optional()
       })
     )

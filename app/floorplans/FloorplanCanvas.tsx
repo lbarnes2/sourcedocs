@@ -55,6 +55,15 @@ import {
   wallThickness,
   type OpeningGeometry
 } from "@/lib/floorplans/openings";
+import {
+  borrowedOpenings,
+  doorLinks,
+  isBorrowedOpening,
+  linkKey,
+  planOpeningLabels,
+  withBorrowedOpenings,
+  type RoomNames
+} from "@/lib/floorplans/spaces";
 import type { FloorplanCanvasObject, FloorplanRoomObject } from "@/types";
 
 export type CanvasView = { zoom: number; pan: Point };
@@ -151,6 +160,8 @@ interface Props {
   snapMove?: (moving: FloorplanCanvasObject[], dx: number, dy: number, threshold: number) => { dx: number; dy: number; guides: Array<{ a: Point; b: Point }> };
   /** Drawn under the objects, in plan units (e.g. the floor below on the venue map). */
   underlay?: ReactNode;
+  /** Venue room names, for door labels such as "To Atrium". */
+  roomNames?: RoomNames | null;
 }
 
 /** The lucide "accessible" wheelchair symbol, drawn in a 24-unit box. */
@@ -995,10 +1006,23 @@ export function FloorplanCanvas(props: Props) {
   const drawings = useRef(new WeakMap<FloorplanCanvasObject, { deps: unknown[]; node: ReactNode }>());
   /** Context rooms: drawn faded, with their fixtures. */
   const contextRoomIds = useMemo(() => new Set(objects.filter((o) => o.type === "room" && o.context).map((o) => o.id)), [objects]);
+  /** Doorways between rooms: the gaps they make in the walls facing them, and each door's label. */
+  const roomNames = props.roomNames;
+  const doorways = useMemo(() => {
+    const links = doorLinks(objects, unitsPerMetre);
+    return { borrowed: borrowedOpenings(links), labels: planOpeningLabels(objects, links, roomNames) };
+  }, [objects, unitsPerMetre, roomNames]);
+  /** What a room's drawing takes from the rooms around it (so it's redrawn when that changes). */
+  function doorwayKey(room: FloorplanRoomObject): string {
+    const cuts = (doorways.borrowed.get(room.id) ?? []).map((o) => `${o.wall},${o.offset.toFixed(2)},${o.width.toFixed(2)}`);
+    const labels = (room.openings ?? []).map((o) => doorways.labels.get(linkKey(room.id, o.id)) ?? "");
+    return `${cuts.join(";")}|${labels.join(";")}`;
+  }
   function drawObject(obj: FloorplanCanvasObject): ReactNode {
     const editing = obj.type === "seating" && props.seatEdit?.id === obj.id ? props.seatEdit : null;
     const faded = obj.type === "room" ? Boolean(obj.context) : Boolean(obj.roomId && contextRoomIds.has(obj.roomId));
-    const deps = [selectedSet.has(obj.id), inv, unitsPerMetre, tableGuests, colorByOccupancy, editing, faded];
+    const around = obj.type === "room" ? doorwayKey(obj) : "";
+    const deps = [selectedSet.has(obj.id), inv, unitsPerMetre, tableGuests, colorByOccupancy, editing, faded, around];
     const kept = drawings.current.get(obj);
     if (kept && kept.deps.every((d, i) => d === deps[i])) return kept.node;
     const node = renderObject(obj);
@@ -1043,7 +1067,9 @@ export function FloorplanCanvas(props: Props) {
       const name = obj.name?.trim();
       const walls = roomWalls(obj);
       const local = { x: -(box.cx - box.w / 2), y: -(box.cy - box.h / 2) };
-      const openings = roomOpenings(obj, walls);
+      // Drawn with the doorways of rooms next door cut through its walls too.
+      const drawn = withBorrowedOpenings(obj, doorways.borrowed);
+      const openings = roomOpenings(drawn, walls);
       return (
         <button
           key={obj.id}
@@ -1054,9 +1080,16 @@ export function FloorplanCanvas(props: Props) {
         >
           <svg className="fp-room" width={box.w} height={box.h} viewBox={`0 0 ${box.w} ${box.h}`} aria-hidden="true">
             <path d={d} className="fp-room-floor" />
-            <path d={wallRunsPath(obj, walls, (q) => ({ x: q.x + local.x, y: q.y + local.y }))} className="fp-room-wall" strokeWidth={wall} />
+            <path d={wallRunsPath(drawn, walls, (q) => ({ x: q.x + local.x, y: q.y + local.y }))} className="fp-room-wall" strokeWidth={wall} />
             {openings.map((g) => (
-              <OpeningMark key={g.opening.id} g={g} wall={wall} inv={inv} offset={local} />
+              <OpeningMark
+                key={g.opening.id}
+                g={g}
+                wall={wall}
+                inv={inv}
+                offset={local}
+                label={isBorrowedOpening(g.opening) ? "" : (doorways.labels.get(linkKey(obj.id, g.opening.id)) ?? "")}
+              />
             ))}
             <path d={d} className="fp-room-hit" strokeWidth={Math.max(wall, 10 * inv)} />
           </svg>
@@ -1763,14 +1796,13 @@ function HighlightLabel({ highlight, inv }: { highlight: Highlight; inv: number 
 }
 
 /** A door (leaf and swing), window or opening drawn in the gap in a room's wall. */
-function OpeningMark({ g, wall, inv, offset }: { g: OpeningGeometry; wall: number; inv: number; offset: Point }) {
+function OpeningMark({ g, wall, inv, offset, label }: { g: OpeningGeometry; wall: number; inv: number; offset: Point; label: string }) {
   const o = g.opening;
   const p = (q: Point) => ({ x: q.x + offset.x, y: q.y + offset.y });
   const a = p(g.start);
   const b = p(g.end);
   const n = { x: g.wall.nx, y: g.wall.ny };
   const cls = `fp-opening${o.exit ? " fp-opening--exit" : ""}`;
-  const label = o.label?.trim() || (o.exit ? "Exit" : "");
   // Labels go outside the room, beyond the wall.
   const away = wall + 9 * inv + outsideReach(g);
   const labelAt = p({ x: g.centre.x - n.x * away, y: g.centre.y - n.y * away });
