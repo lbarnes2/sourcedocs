@@ -93,7 +93,7 @@ const roomObjectSchema = objectBase.extend({
     .array(
       z.object({
         id: z.string().min(1).max(100),
-        kind: z.enum(["door", "double-door", "window", "opening"]),
+        kind: z.enum(["door", "double-door", "window", "opening", "partition"]),
         wall: z.number().int().min(0).max(500),
         offset: z.number().min(0).max(100_000),
         width: z.number().min(1).max(10_000),
@@ -101,6 +101,7 @@ const roomObjectSchema = objectBase.extend({
         hinge: z.enum(["start", "end"]).optional(),
         exit: z.boolean().optional(),
         leadsTo: z.string().min(1).max(100).optional(),
+        open: z.boolean().optional(),
         label: z.string().max(200).optional()
       })
     )

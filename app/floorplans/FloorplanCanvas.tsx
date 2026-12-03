@@ -60,6 +60,7 @@ import {
   doorLinks,
   isBorrowedOpening,
   linkKey,
+  openPartitions,
   planOpeningLabels,
   withBorrowedOpenings,
   type RoomNames
@@ -1010,12 +1011,15 @@ export function FloorplanCanvas(props: Props) {
   const roomNames = props.roomNames;
   const doorways = useMemo(() => {
     const links = doorLinks(objects, unitsPerMetre);
-    return { borrowed: borrowedOpenings(links), labels: planOpeningLabels(objects, links, roomNames) };
+    return { borrowed: borrowedOpenings(links), labels: planOpeningLabels(objects, links, roomNames), open: openPartitions(links) };
   }, [objects, unitsPerMetre, roomNames]);
   /** What a room's drawing takes from the rooms around it (so it's redrawn when that changes). */
   function doorwayKey(room: FloorplanRoomObject): string {
     const cuts = (doorways.borrowed.get(room.id) ?? []).map((o) => `${o.wall},${o.offset.toFixed(2)},${o.width.toFixed(2)}`);
-    const labels = (room.openings ?? []).map((o) => doorways.labels.get(linkKey(room.id, o.id)) ?? "");
+    const labels = (room.openings ?? []).map((o) => {
+      const open = doorways.open.get(linkKey(room.id, o.id));
+      return `${doorways.labels.get(linkKey(room.id, o.id)) ?? ""}${open ? `/open${open.strip ? open.strip.map((p) => `,${p.x.toFixed(2)},${p.y.toFixed(2)}`).join("") : ""}` : ""}`;
+    });
     return `${cuts.join(";")}|${labels.join(";")}`;
   }
   function drawObject(obj: FloorplanCanvasObject): ReactNode {
@@ -1080,7 +1084,21 @@ export function FloorplanCanvas(props: Props) {
         >
           <svg className="fp-room" width={box.w} height={box.h} viewBox={`0 0 ${box.w} ${box.h}`} aria-hidden="true">
             <path d={d} className="fp-room-floor" />
+            {/* Open partitions: the floor carries on across the wall gap. */}
+            {(obj.openings ?? []).map((o) => {
+              const strip = doorways.open.get(linkKey(obj.id, o.id))?.strip;
+              return strip ? (
+                <path key={`strip-${o.id}`} d={`M ${strip.map((q) => `${q.x + local.x} ${q.y + local.y}`).join(" L ")} Z`} className="fp-room-floor fp-partition-floor" />
+              ) : null;
+            })}
             <path d={wallRunsPath(drawn, walls, (q) => ({ x: q.x + local.x, y: q.y + local.y }))} className="fp-room-wall" strokeWidth={wall} />
+            {/* …and the walls either side of the gap carry on across it. */}
+            {(obj.openings ?? []).map((o) => {
+              const strip = doorways.open.get(linkKey(obj.id, o.id))?.strip;
+              if (!strip) return null;
+              const [s0, s1, s2, s3] = strip.map((q) => ({ x: q.x + local.x, y: q.y + local.y }));
+              return <path key={`ends-${o.id}`} d={`M ${s0.x} ${s0.y} L ${s3.x} ${s3.y} M ${s1.x} ${s1.y} L ${s2.x} ${s2.y}`} className="fp-room-wall" strokeWidth={wall} />;
+            })}
             {openings.map((g) => (
               <OpeningMark
                 key={g.opening.id}
@@ -1089,6 +1107,7 @@ export function FloorplanCanvas(props: Props) {
                 inv={inv}
                 offset={local}
                 label={isBorrowedOpening(g.opening) ? "" : (doorways.labels.get(linkKey(obj.id, g.opening.id)) ?? "")}
+                open={doorways.open.has(linkKey(obj.id, g.opening.id))}
               />
             ))}
             <path d={d} className="fp-room-hit" strokeWidth={Math.max(wall, 10 * inv)} />
@@ -1796,7 +1815,22 @@ function HighlightLabel({ highlight, inv }: { highlight: Highlight; inv: number 
 }
 
 /** A door (leaf and swing), window or opening drawn in the gap in a room's wall. */
-function OpeningMark({ g, wall, inv, offset, label }: { g: OpeningGeometry; wall: number; inv: number; offset: Point; label: string }) {
+function OpeningMark({
+  g,
+  wall,
+  inv,
+  offset,
+  label,
+  open
+}: {
+  g: OpeningGeometry;
+  wall: number;
+  inv: number;
+  offset: Point;
+  label: string;
+  /** Partitions: open on this plan (nothing drawn across the gap). */
+  open: boolean;
+}) {
   const o = g.opening;
   const p = (q: Point) => ({ x: q.x + offset.x, y: q.y + offset.y });
   const a = p(g.start);
@@ -1820,6 +1854,9 @@ function OpeningMark({ g, wall, inv, offset, label }: { g: OpeningGeometry; wall
           strokeWidth={Math.max(0.8, wall * 0.35)}
         />
       ))}
+      {o.kind === "partition" && !open ? (
+        <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="fp-partition" strokeWidth={wall} strokeDasharray={`${wall * 1.2} ${wall * 0.8}`} />
+      ) : null}
       {o.kind === "window" ? (
         <>
           <polygon

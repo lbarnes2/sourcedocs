@@ -79,7 +79,7 @@ import {
   type RoomUpdate
 } from "@/lib/floorplans/roomTemplates";
 import { groupMates, roomsForPlan, type RoomPick } from "@/lib/floorplans/venueMap";
-import { doorDestinations, doorLinks, linkKey, type RoomNames } from "@/lib/floorplans/spaces";
+import { doorDestinations, doorLinks, joinedSpaceRoom, linkKey, type RoomNames } from "@/lib/floorplans/spaces";
 import { CHAIR_PRESETS, CHEVRON_MAX_ANGLE, ROW_SHAPES, seatingRowLengths, withSeatState, type RowShape, type SeatState } from "@/lib/floorplans/seating";
 import {
   GENERATED_SEATING_ID,
@@ -277,6 +277,8 @@ export default function FloorplansPage() {
     facing: TheatreFacing;
     /** The shape being filled, which isn't in the way of its own seating. */
     shapeId?: string;
+    /** Filling rooms joined by open partitions: one room with their joined walls, and the rooms in it. */
+    space?: { room: FloorplanRoomObject; memberIds: string[] };
     kind: FillKind;
   } | null>(null);
   // Which kind of fill a rectangle drawn with the fill tool opens with (the menu it was started from).
@@ -617,9 +619,15 @@ export default function FloorplansPage() {
     return v.y < 0 ? "up" : "down";
   }
 
-  function openFill(area: FillArea, marginM: number, shapeId?: string, kind?: FillKind) {
+  function openFill(
+    area: FillArea,
+    marginM: number,
+    shapeId?: string,
+    kind?: FillKind,
+    space?: { room: FloorplanRoomObject; memberIds: string[] }
+  ) {
     setDrawMode(false);
-    setFillPrompt({ area, marginM, facing: facingFor(area), shapeId, kind: kind ?? draft.autoLayout.fillKind ?? "theatre" });
+    setFillPrompt({ area, marginM, facing: facingFor(area), shapeId, space, kind: kind ?? draft.autoLayout.fillKind ?? "theatre" });
   }
 
   function startFillDraw(kind: FillKind) {
@@ -697,13 +705,35 @@ export default function FloorplansPage() {
   function doorwaysFor(room: FloorplanRoomObject): Doorways {
     const venue = room.source ? venues.find((v) => v.id === room.source?.venueId) : undefined;
     const rooms = (venue?.allRooms ?? venue?.rooms ?? []).filter((r) => r.id !== room.source?.templateId).map((r) => ({ id: r.id, name: r.name }));
-    const destinations = doorDestinations(objects, doorLinks(objects, unitsPerMetre));
+    const links = doorLinks(objects, unitsPerMetre);
+    const destinations = doorDestinations(objects, links);
     const opensInto: Record<string, string> = {};
+    const partitions: NonNullable<Doorways["partitions"]> = {};
     for (const o of room.openings ?? []) {
       const to = destinations.get(linkKey(room.id, o.id));
       if (to) opensInto[o.id] = to.name?.trim() || "another room";
+      if (o.kind === "partition") {
+        const link = links.find((l) => l.roomId === room.id && l.openingId === o.id);
+        partitions[o.id] = { between: to ? to.name?.trim() || "another room" : null, open: Boolean(link?.open) };
+      }
     }
-    return { rooms, opensInto };
+    /** Open or close a partition, and the one facing it in the room next door. */
+    const onPartitionOpen = (openingId: string, open: boolean) => {
+      const link = links.find((l) => l.roomId === room.id && l.openingId === openingId);
+      const setOpen = (r: FloorplanRoomObject, id: string): FloorplanRoomObject => ({
+        ...r,
+        openings: (r.openings ?? []).map((x) => (x.id === id ? { ...x, open: open || undefined } : x))
+      });
+      commitObjects((list) =>
+        list.map((o) => {
+          if (o.type !== "room") return o;
+          if (o.id === room.id) return setOpen(o, openingId);
+          if (link?.matchedOpeningId && o.id === link.toRoomId) return setOpen(o, link.matchedOpeningId);
+          return o;
+        })
+      );
+    };
+    return { rooms, opensInto, partitions, onPartitionOpen };
   }
 
   /** The Inspector's view of a room's group, or undefined for a room on its own. */
@@ -859,6 +889,13 @@ export default function FloorplansPage() {
 
   function fillSelectedShape() {
     if (!primary || (primary.type !== "rect" && primary.type !== "room")) return;
+    // A room with an open partition fills the whole space, across the partition.
+    const space = primary.type === "room" ? joinedSpaceRoom(objects, primary.id, unitsPerMetre) : null;
+    if (space) {
+      const box = objectBox(space.room);
+      openFill({ cx: box.cx, cy: box.cy, w: box.w, h: box.h, rotation: 0 }, 1, primary.id, undefined, space);
+      return;
+    }
     const box = objectBox(primary);
     // A room gets a gangway round the walls to start with; any other shape is filled to its edges.
     openFill({ cx: box.cx, cy: box.cy, w: box.w, h: box.h, rotation: box.rotation }, primary.type === "room" ? 1 : 0, primary.id);
@@ -2020,8 +2057,14 @@ export default function FloorplansPage() {
           initialMargin={fillPrompt.marginM}
           initialFacing={fillPrompt.facing}
           settings={theatre}
-          objects={fillPrompt.shapeId ? objects.filter((o) => o.id !== fillPrompt.shapeId) : objects}
-          room={objects.find((o): o is FloorplanRoomObject => o.id === fillPrompt.shapeId && o.type === "room")}
+          objects={
+            fillPrompt.space
+              ? objects.filter((o) => !fillPrompt.space?.memberIds.includes(o.id))
+              : fillPrompt.shapeId
+                ? objects.filter((o) => o.id !== fillPrompt.shapeId)
+                : objects
+          }
+          room={fillPrompt.space?.room ?? objects.find((o): o is FloorplanRoomObject => o.id === fillPrompt.shapeId && o.type === "room")}
           unitsPerMetre={unitsPerMetre ?? DEFAULT_UNITS_PER_METRE}
           clearance={seatClearance}
           scaled={Boolean(unitsPerMetre)}

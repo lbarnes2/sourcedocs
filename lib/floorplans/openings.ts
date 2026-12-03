@@ -9,11 +9,17 @@ export const OPENING_KINDS: ReadonlyArray<{ value: FloorplanOpeningKind; label: 
   { value: "door", label: "Door", widthM: 0.9 },
   { value: "double-door", label: "Double door", widthM: 1.8 },
   { value: "window", label: "Window", widthM: 1.5 },
-  { value: "opening", label: "Opening", widthM: 1.2 }
+  { value: "opening", label: "Opening", widthM: 1.2 },
+  // Partitions start as the whole wall.
+  { value: "partition", label: "Partition", widthM: Infinity }
 ];
 
 export function openingKindLabel(kind: FloorplanOpeningKind): string {
   return OPENING_KINDS.find((k) => k.value === kind)?.label ?? "Opening";
+}
+
+export function isPartition(o: FloorplanOpening): boolean {
+  return o.kind === "partition";
 }
 
 export function isDoor(o: FloorplanOpening): boolean {

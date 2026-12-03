@@ -73,8 +73,10 @@ export function templateContentFromPlan(
   const ox = room.x;
   const oy = room.y;
   const { source: _source, locked: _locked, group: _group, context: _context, ...bare } = room;
+  // Whether a partition is open is up to each plan.
+  const openings = bare.openings?.map(({ open: _open, ...o }) => o);
   return {
-    room: scaleObject({ ...bare, x: 0, y: 0 }, k),
+    room: scaleObject({ ...bare, ...(openings ? { openings } : {}), x: 0, y: 0 }, k),
     fixtures: fixtures.map((f) => {
       const { roomId: _roomId, ...rest } = f;
       return scaleObject({ ...rest, x: f.x - ox, y: f.y - oy } as FloorplanCanvasObject, k);
@@ -164,7 +166,17 @@ export function pendingRoomUpdates(objects: FloorplanCanvasObject[], venues: Flo
 export function applyRoomUpdate(objects: FloorplanCanvasObject[], update: RoomUpdate, unitsPerMetre: number): FloorplanCanvasObject[] {
   const { room, venue, template } = update;
   const fresh = objectsFromTemplate(venue, template, unitsPerMetre, { x: room.x, y: room.y }, room.id);
-  const next: FloorplanRoomObject = { ...normaliseRoom(fresh.room), locked: room.locked, group: room.group, context: room.context };
+  const updated = normaliseRoom(fresh.room);
+  // Partitions the plan had open stay open.
+  const wasOpen = new Set((room.openings ?? []).filter((o) => o.open).map((o) => o.id));
+  const openings = updated.openings?.map((o) => (o.kind === "partition" && wasOpen.has(o.id) ? { ...o, open: true } : o));
+  const next: FloorplanRoomObject = {
+    ...updated,
+    ...(openings ? { openings } : {}),
+    locked: room.locked,
+    group: room.group,
+    context: room.context
+  };
   const kept = objects.filter((o) => o.roomId !== room.id);
   const at = kept.findIndex((o) => o.id === room.id);
   const out = kept.map((o) => (o.id === room.id ? next : o));

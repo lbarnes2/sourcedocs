@@ -2826,6 +2826,17 @@ button.fp-obj--seating:focus-visible .fp-seating {
   stroke-linejoin: miter;
 }
 
+/* A closed partition (openable wall): a dashed run of wall. */
+.fp-partition {
+  stroke: #5b6b7d;
+  stroke-linecap: butt;
+  opacity: 0.75;
+}
+
+button.fp-obj--room:hover .fp-partition {
+  stroke: var(--accent);
+}
+
 .fp-room-hit {
   fill: none;
   stroke: transparent;
@@ -4261,6 +4272,10 @@ button.fp-opening-summary {
   color: #fff;
   font-size: 0.7rem;
   font-weight: 700;
+}
+
+.fp-open-tag {
+  background: var(--accent);
 }
 
 /* ==========================================================================

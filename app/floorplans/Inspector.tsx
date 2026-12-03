@@ -1239,7 +1239,14 @@ function RoomFields({
 const OPENING_KIND_OPTIONS = OPENING_KINDS.map((k) => ({ value: k.value, label: k.label }));
 
 /** Where a room's doors can lead, and the room each one opens into on the plan (by opening id). */
-export type Doorways = { rooms: Array<{ id: string; name: string }>; opensInto: Record<string, string> };
+export type Doorways = {
+  rooms: Array<{ id: string; name: string }>;
+  opensInto: Record<string, string>;
+  /** On a plan: each partition's room on the other side (null: none) and whether it's open. */
+  partitions?: Record<string, { between: string | null; open: boolean }>;
+  /** On a plan: open or close a partition (and the one facing it). */
+  onPartitionOpen?: (openingId: string, open: boolean) => void;
+};
 
 /** Doors, windows and openings: add one, and edit the one picked here or on the plan. */
 function OpeningsFields({
@@ -1306,7 +1313,8 @@ function OpeningsFields({
                 <button type="button" className="fp-opening-summary" onClick={() => onOpeningId?.(on ? null : o.id)} aria-expanded={on}>
                   <span>
                     {o.label?.trim() || openingKindLabel(o.kind)}
-                    {o.exit ? <span className="fp-exit-tag">Exit</span> : null}
+                    {o.exit && o.kind !== "partition" ? <span className="fp-exit-tag">Exit</span> : null}
+                    {o.kind === "partition" && doorways?.partitions?.[o.id]?.open ? <span className="fp-exit-tag fp-open-tag">Open</span> : null}
                   </span>
                   <span className="field-hint">
                     Wall {o.wall + 1} · {fmt(o.width)}
@@ -1325,7 +1333,10 @@ function OpeningsFields({
                           const was = OPENING_KINDS.find((k) => k.value === x.kind)?.widthM;
                           const now = OPENING_KINDS.find((k) => k.value === kind)?.widthM;
                           const k = upm ?? DEFAULT_UNITS_PER_METRE;
-                          const usual = was != null && Math.abs(x.width - was * k) < 0.01 * k;
+                          // (A partition's usual width is the whole wall.)
+                          const usual =
+                            was != null &&
+                            (was === Infinity ? x.width >= (lengths[x.wall] ?? 0) - 0.01 * k : Math.abs(x.width - was * k) < 0.01 * k);
                           return { ...x, kind, width: usual && now != null ? now * k : x.width };
                         })
                       }
@@ -1401,7 +1412,26 @@ function OpeningsFields({
                         onChange={(e) => patch(o.id, (x) => ({ ...x, label: e.target.value || undefined }), "opening-label")}
                       />
                     </Field>
-                    {o.kind !== "window" ? (
+                    {o.kind === "partition" ? (
+                      doorways?.onPartitionOpen && doorways.partitions?.[o.id] ? (
+                        <Switch
+                          label="Open"
+                          hint={
+                            doorways.partitions[o.id].between
+                              ? `Between ${room.name?.trim() || "this room"} and ${doorways.partitions[o.id].between}. Open, the two count as one space and Fill an area runs across both.`
+                              : "No room on the other side on this plan, so it's drawn closed."
+                          }
+                          disabled={!doorways.partitions[o.id].between}
+                          checked={doorways.partitions[o.id].open}
+                          onChange={(open) => doorways.onPartitionOpen?.(o.id, open)}
+                        />
+                      ) : (
+                        <p className="field-hint" style={{ margin: 0 }}>
+                          An openable wall. Open or close it on each plan; facing partitions in rooms next door pair up.
+                        </p>
+                      )
+                    ) : null}
+                    {o.kind !== "window" && o.kind !== "partition" ? (
                       <Field
                         label="Leads to"
                         hint={
@@ -1427,7 +1457,7 @@ function OpeningsFields({
                         </select>
                       </Field>
                     ) : null}
-                    {o.kind !== "window" ? (
+                    {o.kind !== "window" && o.kind !== "partition" ? (
                       <Switch
                         label="Exit"
                         hint="Counts towards the room's exits, and the plan's unless it opens into another of the plan's rooms."

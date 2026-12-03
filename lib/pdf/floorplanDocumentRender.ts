@@ -40,6 +40,7 @@ import {
   doorLinks,
   isBorrowedOpening,
   linkKey,
+  openPartitions,
   planOpeningLabels,
   roomSpaces,
   withBorrowedOpenings,
@@ -468,6 +469,7 @@ export async function renderFloorplanDocumentPdf(
   const links = doorLinks(docInput.objects, docInput.canvas.unitsPerMetre);
   const borrowed = borrowedOpenings(links);
   const openingLabels = planOpeningLabels(docInput.objects, links, renderOptions.roomNames);
+  const partitionsOpen = openPartitions(links);
   const doorLabels: Array<() => void> = [];
   for (const item of docInput.objects) {
     const box = objectBox(item);
@@ -618,8 +620,27 @@ export async function renderFloorplanDocumentPdf(
       const walls = roomWalls(item);
       // pdf-lib draws SVG paths with y flipped about the origin, so plan points go to (x, -y) on the page.
       const toSvg = (q: { x: number; y: number }) => ({ x: toX(q.x), y: -toY(q.y) });
+      // Open partitions: the floor carries on across the wall gap.
+      for (const o of item.openings ?? []) {
+        const strip = partitionsOpen.get(linkKey(item.id, o.id))?.strip;
+        if (strip) {
+          const floor = tone(rgb(0.965, 0.97, 0.98));
+          drawPolygon(page, strip.map((q) => ({ x: toX(q.x), y: toY(q.y) })), { color: floor, borderColor: floor, borderWidth: 0 });
+        }
+      }
       const drawn = withBorrowedOpenings(item, borrowed);
       page.drawSvgPath(wallRunsPath(drawn, walls, toSvg), { x: 0, y: 0, borderColor: wallColor, borderWidth: wall });
+      // Open partitions: the walls either side of the gap carry on across it.
+      for (const o of item.openings ?? []) {
+        const strip = partitionsOpen.get(linkKey(item.id, o.id))?.strip;
+        if (!strip) continue;
+        for (const [p, q] of [
+          [strip[0], strip[3]],
+          [strip[1], strip[2]]
+        ]) {
+          page.drawSvgPath(`M ${toSvg(p).x} ${toSvg(p).y} L ${toSvg(q).x} ${toSvg(q).y}`, { x: 0, y: 0, borderColor: wallColor, borderWidth: wall });
+        }
+      }
       for (const g of roomOpenings(drawn, walls)) {
         const color = g.opening.exit ? exitColor : wallColor;
         const n = { x: g.wall.nx, y: g.wall.ny };
@@ -630,6 +651,17 @@ export async function renderFloorplanDocumentPdf(
             end: { x: toX(q.x + n.x * half), y: toY(q.y + n.y * half) },
             thickness: Math.max(0.5, wall * 0.35),
             color
+          });
+        }
+        if (g.opening.kind === "partition" && !partitionsOpen.has(linkKey(item.id, g.opening.id))) {
+          // Closed partition: a dashed run of wall.
+          page.drawLine({
+            start: { x: toX(g.start.x), y: toY(g.start.y) },
+            end: { x: toX(g.end.x), y: toY(g.end.y) },
+            thickness: wall,
+            color: wallColor,
+            opacity: 0.8,
+            dashArray: [wall * 1.2, wall * 0.8]
           });
         }
         if (g.opening.kind === "window") {
@@ -789,12 +821,12 @@ export async function renderFloorplanDocumentPdf(
       parts.push(`${totals.wheelchairSpaces} wheelchair space${totals.wheelchairSpaces === 1 ? "" : "s"}`);
     }
     if (totals.guests != null) parts.push(`${totals.guests} guests`);
-    const spaces = roomSpaces(docInput.objects);
+    const spaces = roomSpaces(docInput.objects, docInput.canvas.unitsPerMetre);
     const rooms =
       spaces.length > 1 && spaces.some((sp) => sp.seats)
         ? spaces
             .filter((sp) => sp.seats)
-            .map((sp, i) => `${sp.room.name?.trim() || `Room ${i + 1}`}: ${sp.seats}`)
+            .map((sp) => `${sp.name}: ${sp.seats}`)
             .join(", ")
         : undefined;
     drawLegend(page, { body: bodyFont, bold: bodyBold }, layout, {

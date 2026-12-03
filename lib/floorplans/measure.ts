@@ -332,7 +332,8 @@ export function buildMeasurements(
   }
 
   // Floor area per seat, from the rooms with seats in them (an empty atrium mustn't make it look roomier).
-  const spaces = roomSpaces(objects);
+  const spaces = roomSpaces(objects, upm);
+  const outlinesOf = (s: (typeof spaces)[number]) => (s.joined ? [s.outline] : s.rooms.map(objectPolygon));
   const seated = spaces.filter((s) => s.seats > 0);
   const counted = seated.length ? seated : spaces;
   if (counted.length && capacity && upm) {
@@ -342,17 +343,17 @@ export function buildMeasurements(
       id: "area",
       label: "Floor area per seat",
       value: `${(area / capacity).toFixed(2)} m²`,
-      detail: `${area.toFixed(0)} m² of room${counted.length === 1 ? "" : "s"}${
-        left ? `; ${left} room${left === 1 ? "" : "s"} without seats left out` : ""
+      detail: `${area.toFixed(0)} m² of room${counted.length === 1 && counted[0].rooms.length === 1 ? "" : "s"}${
+        left ? `; ${left} space${left === 1 ? "" : "s"} without seats left out` : ""
       }`,
-      highlight: { polygons: counted.map((s) => objectPolygon(s.room)) },
-      objectIds: counted.map((s) => s.room.id)
+      highlight: { polygons: counted.flatMap(outlinesOf) },
+      objectIds: counted.flatMap((s) => s.rooms.map((r) => r.id))
     });
   }
 
-  // Room by room, once there's more than one room to count.
+  // Space by space (a room, or rooms with an open partition between them), once there's more than one.
   if (spaces.length > 1) {
-    spaces.forEach((s, i) => {
+    spaces.forEach((s) => {
       const area = upm ? s.area / (upm * upm) : null;
       const parts = [
         area != null ? `${area.toFixed(0)} m²` : "",
@@ -360,12 +361,12 @@ export function buildMeasurements(
         s.exits ? `${s.exits} exit${s.exits === 1 ? "" : "s"}, ${fmt(m(s.exitWidth))}` : "no exits marked"
       ].filter(Boolean);
       out.push({
-        id: `room-${s.room.id}`,
-        label: s.room.name?.trim() || `Room ${i + 1}`,
+        id: `room-${s.rooms[0].id}`,
+        label: s.name,
         value: `${s.seats} seat${s.seats === 1 ? "" : "s"}`,
         detail: parts.join(" · "),
-        highlight: { polygons: [objectPolygon(s.room)] },
-        objectIds: [s.room.id]
+        highlight: { polygons: outlinesOf(s) },
+        objectIds: s.rooms.map((r) => r.id)
       });
     });
   }

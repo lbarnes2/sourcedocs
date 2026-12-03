@@ -173,7 +173,8 @@ export interface FloorplanVenue {
   allRooms?: Array<{ id: string; name: string }>;
 }
 
-export type FloorplanOpeningKind = "door" | "double-door" | "window" | "opening";
+/** A partition is an openable wall (an airwall): set open or closed on each plan. */
+export type FloorplanOpeningKind = "door" | "double-door" | "window" | "opening" | "partition";
 
 /**
  * A door, window or opening in a room's wall. It belongs to a wall by index and sits `offset` along it
@@ -197,6 +198,11 @@ export interface FloorplanOpening {
    * "outside", or a room's id in the same venue. On a plan, a room lined up against the wall wins.
    */
   leadsTo?: string;
+  /**
+   * Partitions: open on this plan (not kept in room templates). Open, the wall isn't drawn and the rooms
+   * either side count as one space; with no room on the other side it stays closed.
+   */
+  open?: boolean;
   /** e.g. "Fire exit 2", "Main doors". */
   label?: string;
 }
