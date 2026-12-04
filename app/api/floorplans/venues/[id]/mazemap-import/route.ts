@@ -3,13 +3,15 @@ import { z } from "zod";
 import { getAppSettings } from "@/lib/appSettings/store";
 import { withMazemapRooms, type MazemapImportResult } from "@/lib/floorplans/mazemapRooms";
 import { errorMessage } from "@/lib/http/errorMessage";
-import { campusRooms, MazemapError } from "@/lib/mazemap/client";
+import { MazemapError } from "@/lib/mazemap/client";
+import { buildingCopy } from "@/lib/mazemap/snapshot";
 import { updateVenue } from "@/lib/venues/store";
 
 type Ctx = { params: Promise<{ id: string }> };
 
 const bodySchema = z.object({
   campusId: z.number().int().positive(),
+  buildingId: z.number().int(),
   poiIds: z.array(z.number().int().positive()).min(1, "Pick at least one room.").max(200)
 });
 
@@ -18,25 +20,24 @@ export async function POST(request: Request, context: Ctx) {
   const { id } = await context.params;
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: errorMessage(parsed.error, "Pick some rooms.") }, { status: 400 });
-  const { campusId, poiIds } = parsed.data;
+  const { campusId, buildingId, poiIds } = parsed.data;
   const settings = await getAppSettings();
   const mazemap = settings.mazemap;
   if (!mazemap?.campuses.some((c) => c.id === campusId)) {
     return NextResponse.json({ error: "That campus isn't one of the connected MazeMap's." }, { status: 400 });
   }
+  // From the saved copy of the campus: what the picker showed.
   let picked;
   let buildings;
   try {
     const wanted = new Set(poiIds);
-    const all = await campusRooms(campusId, mazemap.link);
-    picked = all.filter((r) => wanted.has(r.poiId));
-    const buildingIds = new Set(picked.map((r) => r.buildingId));
-    buildings = all.filter((r) => buildingIds.has(r.buildingId));
+    buildings = (await buildingCopy(campusId, mazemap.link, buildingId)).rooms;
+    picked = buildings.filter((r) => wanted.has(r.poiId));
   } catch (error) {
     const message = error instanceof MazemapError ? error.message : "Couldn't load rooms from MazeMap.";
     return NextResponse.json({ error: message }, { status: 502 });
   }
-  if (!picked.length) return NextResponse.json({ error: "MazeMap no longer has those rooms." }, { status: 400 });
+  if (!picked.length) return NextResponse.json({ error: "The saved copy of MazeMap doesn't have those rooms. Refresh it and pick again." }, { status: 400 });
   try {
     let result: Omit<MazemapImportResult, "venue"> = { added: [], skipped: 0, unusable: [] };
     await updateVenue(id, (venue) => {

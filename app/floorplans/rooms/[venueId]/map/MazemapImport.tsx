@@ -1,5 +1,6 @@
 "use client";
 
+import { RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Callout, Field, Modal, Tabs } from "@/app/components/ui";
 import { MAX_VENUE_ROOMS, MIN_ROOM_AREA_M2 } from "@/lib/floorplans/mazemapRooms";
@@ -12,6 +13,16 @@ export interface MazemapImported {
   added: Array<{ id: string; name: string; floorId: string; existing?: boolean }>;
   skipped: number;
   unusable: string[];
+}
+
+/** "today", "yesterday", "3 days ago", or the date. */
+function copiedWhen(iso: string): string {
+  const then = new Date(iso);
+  const days = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(iso).setHours(0, 0, 0, 0)) / 86_400_000);
+  if (days <= 0) return `today at ${then.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+  if (days === 1) return "yesterday";
+  if (days < 30) return `${days} days ago`;
+  return `on ${then.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`;
 }
 
 function centroid(points: Array<[number, number]>): [number, number] {
@@ -123,6 +134,9 @@ export function MazemapImport({
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState("");
+  /** When the saved copy of the campus was fetched from MazeMap. */
+  const [fetchedAt, setFetchedAt] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -130,6 +144,7 @@ export function MazemapImport({
     setBuildingId(null);
     setBuilding(null);
     setPicked(new Set());
+    setFetchedAt(null);
     setLoading(true);
     setError("");
     window.localStorage.setItem(CAMPUS_KEY, String(campusId));
@@ -137,8 +152,11 @@ export function MazemapImport({
       try {
         const res = await fetch(`/api/mazemap/rooms?campusId=${campusId}`);
         if (!res.ok) throw new Error(await readResponseError(res, "Couldn't load rooms from MazeMap."));
-        const data = (await res.json()) as { buildings: MazemapBuildingSummary[] };
-        if (!cancelled) setBuildings(data.buildings);
+        const data = (await res.json()) as { buildings: MazemapBuildingSummary[]; fetchedAt: string };
+        if (!cancelled) {
+          setBuildings(data.buildings);
+          setFetchedAt(data.fetchedAt);
+        }
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "Couldn't load rooms from MazeMap.");
       } finally {
@@ -153,11 +171,37 @@ export function MazemapImport({
   const floor = building?.floors.find((f) => f.label === floorLabel) ?? building?.floors[0] ?? null;
   const shownRooms = floor ? floor.rooms.filter((r) => !filter.trim() || r.name.toLowerCase().includes(filter.trim().toLowerCase())) : [];
 
-  async function chooseBuilding(id: number) {
+  /** Fetch the campus from MazeMap again, then show the building that was open (picks on it are kept). */
+  async function refresh() {
+    setRefreshing(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/mazemap/rooms?campusId=${campusId}&refresh=1`);
+      if (!res.ok) throw new Error(await readResponseError(res, "Couldn't refresh the rooms from MazeMap."));
+      const data = (await res.json()) as { buildings: MazemapBuildingSummary[]; fetchedAt: string };
+      setBuildings(data.buildings);
+      setFetchedAt(data.fetchedAt);
+      if (buildingId != null) {
+        if (data.buildings.some((b) => b.id === buildingId)) await chooseBuilding(buildingId, { keepPicks: true });
+        else {
+          setBuildingId(null);
+          setBuilding(null);
+        }
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't refresh the rooms from MazeMap.");
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  async function chooseBuilding(id: number, options: { keepPicks?: boolean } = {}) {
     setBuildingId(id);
-    setBuilding(null);
-    setPicked(new Set());
-    setFilter("");
+    if (!options.keepPicks) {
+      setBuilding(null);
+      setPicked(new Set());
+      setFilter("");
+    }
     setLoadingBuilding(true);
     setError("");
     try {
@@ -165,7 +209,7 @@ export function MazemapImport({
       if (!res.ok) throw new Error(await readResponseError(res, "Couldn't load the building from MazeMap."));
       const next = ((await res.json()) as { building: MazemapBuildingChoice }).building;
       setBuilding(next);
-      setFloorLabel(next.floors[0]?.label ?? "");
+      if (!options.keepPicks || !next.floors.some((f) => f.label === floorLabel)) setFloorLabel(next.floors[0]?.label ?? "");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't load the building from MazeMap.");
     } finally {
@@ -212,7 +256,7 @@ export function MazemapImport({
       const res = await fetch(`/api/floorplans/venues/${encodeURIComponent(venueId)}/mazemap-import`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ campusId, poiIds: pickedHere })
+        body: JSON.stringify({ campusId, buildingId, poiIds: pickedHere })
       });
       if (!res.ok) throw new Error(await readResponseError(res, "Couldn't add the rooms."));
       await onImported((await res.json()) as MazemapImported);
@@ -252,7 +296,7 @@ export function MazemapImport({
         <div className="form-grid">
           {mazemap.campuses.length > 1 ? (
             <Field label="Campus">
-              <select value={campusId} onChange={(e) => setCampusId(Number(e.target.value))} disabled={importing}>
+              <select value={campusId} onChange={(e) => setCampusId(Number(e.target.value))} disabled={importing || refreshing}>
                 {mazemap.campuses.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -265,11 +309,11 @@ export function MazemapImport({
             <select
               value={buildingId ?? ""}
               onChange={(e) => void chooseBuilding(Number(e.target.value))}
-              disabled={!buildings?.length || importing}
+              disabled={!buildings?.length || importing || refreshing}
               autoFocus
             >
               <option value="" disabled>
-                {loading ? "Loading rooms from MazeMap…" : buildings?.length ? "Pick a building" : "No rooms shared on this campus"}
+                {loading ? "Loading rooms…" : buildings?.length ? "Pick a building" : "No rooms shared on this campus"}
               </option>
               {buildings?.map((b) => (
                 <option key={b.id} value={b.id}>
@@ -279,6 +323,22 @@ export function MazemapImport({
             </select>
           </Field>
         </div>
+
+        {loading || refreshing ? (
+          <p className="field-hint" style={{ margin: 0 }}>
+            {refreshing ? "Fetching this campus from MazeMap again" : "Loading rooms"}… If it hasn&apos;t been fetched before this can take
+            half a minute: MazeMap is asked a page at a time. After that it&apos;s saved, and opens straight away.
+          </p>
+        ) : fetchedAt ? (
+          <p className="field-hint mm-copied" style={{ margin: 0 }}>
+            <span>
+              From MazeMap, saved {copiedWhen(fetchedAt)}. Rooms changed on MazeMap since then show up when you refresh.
+            </span>
+            <button type="button" className="btn-sm btn-ghost" onClick={() => void refresh()} disabled={importing}>
+              <RefreshCw size={14} aria-hidden /> Refresh from MazeMap
+            </button>
+          </p>
+        ) : null}
 
         {error ? (
           <Callout tone="error" onDismiss={() => setError("")}>
@@ -292,7 +352,7 @@ export function MazemapImport({
           </p>
         ) : null}
 
-        {loadingBuilding ? <p className="field-hint" style={{ margin: 0 }}>Loading the building from MazeMap…</p> : null}
+        {loadingBuilding && !refreshing ? <p className="field-hint" style={{ margin: 0 }}>Loading the building…</p> : null}
 
         {building && floor ? (
           <>

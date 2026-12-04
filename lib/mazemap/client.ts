@@ -268,14 +268,15 @@ async function loadCampusRooms(campusId: number, viewToken: string | null): Prom
 }
 
 /**
- * Every room a campus shows to the saved link (or to anyone, with no view token). Kept for ten minutes,
- * so picking rooms doesn't ask MazeMap each time.
+ * Every room a campus shows to the saved link (or to anyone, with no view token), straight from MazeMap
+ * (kept in memory for ten minutes; `fresh` skips that). The importer reads the saved copy instead: see
+ * lib/mazemap/snapshot.ts.
  */
-export async function campusRooms(campusId: number, link: string): Promise<MazemapRoom[]> {
+export async function campusRooms(campusId: number, link: string, options: { fresh?: boolean } = {}): Promise<MazemapRoom[]> {
   const viewToken = await viewTokenFor(link);
   const key = `${campusId}:${viewToken ?? ""}`;
   const hit = roomsCache.get(key);
-  if (hit && Date.now() - hit.at < ROOMS_TTL_MS) return hit.rooms;
+  if (hit && !options.fresh && Date.now() - hit.at < ROOMS_TTL_MS) return hit.rooms;
   const rooms = loadCampusRooms(campusId, viewToken);
   roomsCache.set(key, { at: Date.now(), rooms });
   rooms.catch(() => roomsCache.delete(key));

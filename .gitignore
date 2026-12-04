@@ -21,3 +21,4 @@ data/buffet-menus/*.json
 data/venues/*.json
 data/bar-menu/
 data/bar-menus/*.json
+data/mazemap/

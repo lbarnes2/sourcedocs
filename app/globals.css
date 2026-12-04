@@ -5253,6 +5253,14 @@ button.fp-obj--context.fp-obj--selected {
 }
 
 /* MazeMap import (venue map) */
+.mm-copied {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .mm-foot-hint {
   margin-right: auto;
 }

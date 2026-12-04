@@ -190,7 +190,7 @@ export default function SettingsPage() {
 
   async function disconnectMazemap() {
     if (!savedApp) return;
-    if (!window.confirm("Disconnect MazeMap? Rooms already brought in stay as they are.")) return;
+    if (!window.confirm("Disconnect MazeMap? Rooms already brought in stay as they are; the saved copies of its campuses are deleted.")) return;
     setBusy("mazemap");
     setError("");
     try {
@@ -468,6 +468,10 @@ export default function SettingsPage() {
             Rooms the link shows can be brought in. Areas MazeMap keeps to signed-in users, such as residences, never
             are: this never signs in to MazeMap. Outlines are good for seeing whether furniture roughly fits, not for
             measuring: add doors and windows in each room&apos;s floor plan.
+          </p>
+          <p className="field-hint" style={{ margin: 0 }}>
+            A copy of each campus&apos;s rooms is saved the first time it&apos;s opened, so the importer is quick after that; refresh it
+            there when MazeMap changes. Disconnecting or using a different link deletes the saved copies.
           </p>
         </div>
       </Section>

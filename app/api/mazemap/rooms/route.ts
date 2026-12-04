@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import { getAppSettings } from "@/lib/appSettings/store";
 import { floorLabel, projectFrom, simplifyRing, squaringAngle, turn } from "@/lib/floorplans/mazemapRooms";
 import { polygonArea } from "@/lib/floorplans/room";
-import { campusRooms, MazemapError, type MazemapRoom } from "@/lib/mazemap/client";
-import type { MazemapBuildingChoice, MazemapBuildingSummary, MazemapRoomChoice } from "@/types/appSettings";
+import { MazemapError, type MazemapRoom } from "@/lib/mazemap/client";
+import { buildingCopy, campusCopy } from "@/lib/mazemap/snapshot";
+import type { MazemapBuildingChoice, MazemapRoomChoice } from "@/types/appSettings";
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
@@ -37,33 +38,29 @@ function buildingChoice(id: number, list: MazemapRoom[]): MazemapBuildingChoice 
 }
 
 /**
- * Rooms a connected campus shows, for the import picker: the buildings with a room count, or with
- * `buildingId`, that building's rooms by floor.
+ * Rooms a connected campus shows, for the import picker, from the saved copy of the campus: the buildings
+ * with a room count, or with `buildingId`, that building's rooms by floor. `refresh=1` fetches the campus
+ * from MazeMap again first. Both say when the copy was made (`fetchedAt`).
  */
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const campusId = Number(params.get("campusId"));
   const buildingId = params.has("buildingId") ? Number(params.get("buildingId")) : null;
+  const refresh = params.get("refresh") === "1";
   const settings = await getAppSettings();
   if (!settings.mazemap) return NextResponse.json({ error: "MazeMap isn't connected. Connect it on the Settings page." }, { status: 400 });
   if (!settings.mazemap.campuses.some((c) => c.id === campusId)) {
     return NextResponse.json({ error: "That campus isn't one of the connected MazeMap's." }, { status: 400 });
   }
+  const link = settings.mazemap.link;
   try {
-    const rooms = await campusRooms(campusId, settings.mazemap.link);
     if (buildingId != null) {
-      const list = rooms.filter((r) => r.buildingId === buildingId);
-      if (!list.length) return NextResponse.json({ error: "MazeMap has no rooms for that building." }, { status: 404 });
-      return NextResponse.json({ building: buildingChoice(buildingId, list) });
+      const { rooms, fetchedAt } = await buildingCopy(campusId, link, buildingId);
+      if (!rooms.length) return NextResponse.json({ error: "MazeMap has no rooms for that building." }, { status: 404 });
+      return NextResponse.json({ building: buildingChoice(buildingId, rooms), fetchedAt });
     }
-    const counts = new Map<number, MazemapBuildingSummary>();
-    for (const room of rooms) {
-      const b = counts.get(room.buildingId) ?? { id: room.buildingId, name: room.buildingName, rooms: 0 };
-      b.rooms += 1;
-      counts.set(room.buildingId, b);
-    }
-    const buildings = [...counts.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-    return NextResponse.json({ buildings });
+    const copy = await campusCopy(campusId, link, { refresh });
+    return NextResponse.json({ buildings: copy.buildings, fetchedAt: copy.fetchedAt });
   } catch (error) {
     const message = error instanceof MazemapError ? error.message : "Couldn't load rooms from MazeMap.";
     return NextResponse.json({ error: message }, { status: 502 });
