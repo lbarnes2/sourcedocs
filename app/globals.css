@@ -2902,6 +2902,61 @@ button.fp-obj--room:hover .fp-room-wall {
   background: rgba(255, 255, 255, 0.85);
 }
 
+/* An image to trace a room over (room editor), in plan units under everything else. */
+.fp-trace {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Setting the traced image's scale: the line between the two picked points. */
+.fp-trace-scale {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.fp-trace-scale line {
+  stroke: #d97706;
+}
+
+.fp-trace-scale circle {
+  fill: #fff;
+  stroke: #d97706;
+}
+
+.editor-canvas-card--tracing {
+  position: relative;
+}
+
+/* The steps for setting a traced image's scale, over the top of the canvas. */
+.fp-trace-banner {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: calc(100% - 32px);
+  padding: 8px 12px;
+  border: 1px solid #f3c58a;
+  border-radius: 10px;
+  background: #fffaf2;
+  box-shadow: 0 4px 14px rgba(16, 24, 40, 0.12);
+  font-size: 13px;
+}
+
+.fp-trace-banner input {
+  width: 90px;
+}
+
 .fp-room-overlay,
 .fp-sketch {
   position: absolute;

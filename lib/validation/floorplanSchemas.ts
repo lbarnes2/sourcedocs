@@ -279,7 +279,21 @@ export const floorplanRoomTemplateSchema = z.object({
    * How far (metres) the room's origin moved on its own walls since it was loaded (moving the left or
    * top wall moves the origin). The room's place on the venue map moves by the same, so it stays put.
    */
-  mapShift: z.object({ x: z.number().finite().min(-10_000).max(10_000), y: z.number().finite().min(-10_000).max(10_000) }).optional()
+  mapShift: z.object({ x: z.number().finite().min(-10_000).max(10_000), y: z.number().finite().min(-10_000).max(10_000) }).optional(),
+  /** The image to trace over: null takes it away; left out, the room keeps the one it has. */
+  trace: z
+    .object({
+      key: z.string().regex(/^floorplans\/trace\/[a-z0-9-]+\.(png|jpg)$/, "Invalid trace image."),
+      x: z.number().finite().min(-100_000).max(100_000),
+      y: z.number().finite().min(-100_000).max(100_000),
+      width: z.number().finite().positive().max(1_000_000),
+      height: z.number().finite().positive().max(1_000_000),
+      scaled: z.boolean().optional(),
+      opacity: z.number().min(0.1).max(1).optional(),
+      hidden: z.boolean().optional()
+    })
+    .nullable()
+    .optional()
 });
 
 

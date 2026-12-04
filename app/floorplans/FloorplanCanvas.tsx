@@ -166,6 +166,10 @@ interface Props {
   snapMove?: (moving: FloorplanCanvasObject[], dx: number, dy: number, threshold: number) => { dx: number; dy: number; guides: Array<{ a: Point; b: Point }> };
   /** Drawn under the objects, in plan units (e.g. the floor below on the venue map). */
   underlay?: ReactNode;
+  /** Picking points (setting a traced image's scale): clicks give a point on the plan instead of selecting. */
+  onPickPoint?: (p: Point, shift: boolean) => void;
+  /** Where the pointer is while picking points. */
+  onPickHover?: (p: Point, shift: boolean) => void;
   /** Venue room names, for door labels such as "To Atrium". */
   roomNames?: RoomNames | null;
 }
@@ -526,6 +530,7 @@ export function FloorplanCanvas(props: Props) {
         }
         setTapeHover(tapeSnap(pt, false, null, event.altKey));
       }
+      if (latest.current.onPickHover && !act) latest.current.onPickHover(toCanvas(event.clientX, event.clientY), event.shiftKey);
       if (latest.current.roomDraw && !act) {
         lastPointer.current = { client: { x: event.clientX, y: event.clientY }, shift: event.shiftKey };
         const cur = sketchRef.current;
@@ -880,6 +885,12 @@ export function FloorplanCanvas(props: Props) {
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     // Measuring: every press starts a new measurement, whatever it lands on (nothing gets moved).
     const p = latest.current;
+    if (p.onPickPoint && pointers.current.size === 1 && event.button === 0 && !p.panActive && !interaction.current) {
+      p.onPickPoint(toCanvas(event.clientX, event.clientY), event.shiftKey);
+      event.stopPropagation();
+      event.preventDefault();
+      return;
+    }
     if (p.measureMode && pointers.current.size === 1 && event.button === 0 && !p.panActive && !interaction.current) {
       const start = tapeSnap(toCanvas(event.clientX, event.clientY), false, null, event.altKey);
       interaction.current = { kind: "measure", start: start.p };
@@ -1750,7 +1761,7 @@ export function FloorplanCanvas(props: Props) {
   return (
     <div
       ref={viewportRef}
-      className={`editor-canvas${props.panActive ? " editor-canvas--pan" : ""}${props.drawMode || props.roomDraw || props.measureMode ? " editor-canvas--draw" : ""}`}
+      className={`editor-canvas${props.panActive ? " editor-canvas--pan" : ""}${props.drawMode || props.roomDraw || props.measureMode || props.onPickPoint ? " editor-canvas--draw" : ""}`}
       style={{
         backgroundSize: `${gridSize * view.zoom}px ${gridSize * view.zoom}px`,
         backgroundPosition: `${view.pan.x}px ${view.pan.y}px`

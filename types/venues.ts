@@ -6,7 +6,7 @@
  * an optional, named section here (`signage` on the venue, `floorplan` on a room) and saves it through
  * its own API route, so saving one tool's section never overwrites another's.
  */
-import type { FloorplanCanvasObject, FloorplanRoomObject } from "./floorplans";
+import type { FloorplanCanvasObject, FloorplanRoomObject, RoomTrace } from "./floorplans";
 import type { SignageThemeColors, VenueSignageSlot } from "./signage";
 
 /** A label and value added by the user, e.g. "Fire alarm test" → "Tuesdays, 11am". */
@@ -39,6 +39,8 @@ export interface VenueRoomFloorplan {
    * floor the venue no longer has) while the room isn't on the map. Moving it doesn't change `version`.
    */
   mapPosition?: VenueMapPosition;
+  /** An image kept under the room to trace over (room editor only). Changing it doesn't change `version`. */
+  trace?: RoomTrace;
 }
 
 /** A room's place on the venue map (Floorplans tool). */
