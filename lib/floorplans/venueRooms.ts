@@ -76,12 +76,14 @@ export function withRoomTemplate(
         : before.trace
       : (trace ?? undefined);
   const withTrace = keptTrace ? { trace: keptTrace } : {};
+  // Where it came from in MazeMap stays with it, so importing again still skips it.
+  const origin = before?.mazemapPoiId != null ? { mazemapPoiId: before.mazemapPoiId } : {};
   // Unchanged walls mean an unmoved origin, whatever the client worked out.
   const floorplan = !before
     ? { version: 1, updatedAt: now, ...content, ...withTrace }
     : sameTemplateContent(before, content)
-      ? { version: before.version, updatedAt: before.updatedAt, ...content, ...kept, ...withTrace }
-      : { version: before.version + 1, updatedAt: now, ...content, ...shifted, ...withTrace };
+      ? { version: before.version, updatedAt: before.updatedAt, ...content, ...kept, ...withTrace, ...origin }
+      : { version: before.version + 1, updatedAt: now, ...content, ...shifted, ...withTrace, ...origin };
   const room: VenueRoom = {
     ...(stored ?? { id: template.id, fields: [] }),
     name: template.name,
@@ -103,7 +105,11 @@ export function withVenueMap(venue: Venue, map: VenueMapPayload): Venue {
   const known = new Set(map.floors.map((f) => f.id));
   return {
     ...venue,
-    floorplan: { wallThicknessM: map.wallThicknessM, floors: map.floors },
+    floorplan: {
+      wallThicknessM: map.wallThicknessM,
+      floors: map.floors,
+      ...(venue.floorplan?.mazemap ? { mazemap: venue.floorplan.mazemap } : {})
+    },
     rooms: venue.rooms.map((room) => {
       if (!room.floorplan) return room;
       const listed = Object.prototype.hasOwnProperty.call(map.positions, room.id) ? map.positions[room.id] : undefined;

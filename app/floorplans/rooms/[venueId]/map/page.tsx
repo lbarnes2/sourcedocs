@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowDown, ArrowLeft, ArrowUp, Hand, Layers, Maximize, MousePointer2, PencilRuler, Plus, Redo2, Save, Trash2, Undo2 } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Hand, Layers, MapPinned, Maximize, MousePointer2, PencilRuler, Plus, Redo2, Save, Trash2, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Callout, Field, Modal, Section, Tabs, Toasts } from "@/app/components/ui";
 import { FloorplanCanvas, type CanvasView, clampZoom } from "@/app/floorplans/FloorplanCanvas";
 import { NumericInput } from "@/app/floorplans/NumericInput";
+import { MazemapImport, type MazemapImported } from "./MazemapImport";
 import { RoomThumb, templateSizeText } from "@/app/floorplans/RoomThumb";
 import { objectsPrintBounds, unionBounds } from "@/lib/floorplans/geometry";
 import { objectPolygon } from "@/lib/floorplans/measure";
@@ -26,6 +27,7 @@ import {
 import { templateOf } from "@/lib/floorplans/venueRooms";
 import { readResponseError } from "@/lib/http/readError";
 import type { FloorplanCanvasObject, FloorplanRoomObject, FloorplanRoomTemplate, Venue, VenueFloor } from "@/types";
+import type { AppSettings, MazemapSettings } from "@/types/appSettings";
 
 const UPM = ROOM_TEMPLATE_UNITS_PER_METRE;
 const GRID = UPM / 2;
@@ -80,6 +82,9 @@ export default function VenueMapPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  /** The organisation's MazeMap, when one is connected on the Settings page. */
+  const [mazemap, setMazemap] = useState<MazemapSettings | null>(null);
+  const [importing, setImporting] = useState(false);
 
   const pastRef = useRef<MapState[]>([]);
   const futureRef = useRef<MapState[]>([]);
@@ -225,6 +230,18 @@ export default function VenueMapPage() {
       cancelled = true;
     };
   }, [venueId, setState, zoomToFit]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const res = await fetch("/api/settings").catch(() => null);
+      if (!res?.ok || cancelled) return;
+      setMazemap(((await res.json()) as AppSettings).mazemap ?? null);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Leaving with unsaved changes asks first.
   useEffect(() => {
@@ -415,8 +432,8 @@ export default function VenueMapPage() {
 
   /* ---------- save ---------- */
 
-  async function save() {
-    if (!venue || !state) return;
+  async function save(): Promise<boolean> {
+    if (!venue || !state) return false;
     setSaving(true);
     setError("");
     try {
@@ -437,11 +454,45 @@ export default function VenueMapPage() {
       setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements: placementsOf(saved, settings.floors) });
       setDirty(false);
       setNotice("Map saved.");
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the map.");
+      return false;
     } finally {
       setSaving(false);
     }
+  }
+
+  /** Rooms came in from MazeMap (already saved): load the venue again and show them. */
+  async function afterImport(result: MazemapImported) {
+    const res = await fetch(`/api/venues/${encodeURIComponent(venueId)}`);
+    if (!res.ok) throw new Error(await readResponseError(res, "The rooms were added, but the venue didn't reload. Refresh the page."));
+    const loaded = ((await res.json()) as { venue: Venue }).venue;
+    const settings = venueMapSettings(loaded);
+    setVenue(loaded);
+    setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements: placementsOf(loaded, settings.floors) });
+    // Undo can't reach back past the import: the rooms are already saved.
+    pastRef.current = [];
+    futureRef.current = [];
+    syncHistory();
+    setDirty(false);
+    const first = result.added[0];
+    if (first) {
+      setFloorId(first.floorId);
+      setSelectedIds(result.added.filter((a) => a.floorId === first.floorId).map((a) => a.id));
+      requestAnimationFrame(() => zoomToFit());
+    }
+    const n = result.added.length;
+    setNotice(
+      [
+        n ? `Added ${n} room${n === 1 ? "" : "s"} from MazeMap, placed as they are in the building.` : "No new rooms added.",
+        result.skipped ? `${result.skipped} were already here.` : "",
+        result.unusable.length ? `Left out (too small or no proper outline): ${result.unusable.join(", ")}.` : "",
+        n ? "Add doors and windows in each room's floor plan." : ""
+      ]
+        .filter(Boolean)
+        .join(" ")
+    );
   }
 
   /* ---------- keyboard ---------- */
@@ -580,6 +631,11 @@ export default function VenueMapPage() {
           <Link href={`/venues/${encodeURIComponent(venueId)}`} className="btn">
             <ArrowLeft size={15} aria-hidden /> Back
           </Link>
+          {mazemap ? (
+            <button type="button" className="btn" disabled={!state} onClick={() => setImporting(true)}>
+              <MapPinned size={15} aria-hidden /> Import from MazeMap
+            </button>
+          ) : null}
           <button type="button" className="btn-primary" disabled={saving || !state} onClick={() => void save()} title="Save the map (⌘S)">
             <Save size={15} aria-hidden /> {saving ? "Saving…" : dirty ? "Save map" : "Saved"}
           </button>
@@ -873,6 +929,18 @@ export default function VenueMapPage() {
             </Field>
           </form>
         </Modal>
+      ) : null}
+
+      {importing && mazemap && venue ? (
+        <MazemapImport
+          venueId={venueId}
+          mazemap={mazemap}
+          have={new Set(venue.rooms.map((r) => r.floorplan?.mazemapPoiId).filter((id): id is number => id != null))}
+          dirty={dirty}
+          beforeImport={async () => (dirty ? save() : true)}
+          onClose={() => setImporting(false)}
+          onImported={afterImport}
+        />
       ) : null}
 
       {askDelete ? (

@@ -41,6 +41,8 @@ export interface VenueRoomFloorplan {
   mapPosition?: VenueMapPosition;
   /** An image kept under the room to trace over (room editor only). Changing it doesn't change `version`. */
   trace?: RoomTrace;
+  /** The MazeMap room it was brought in from, so importing again skips it. */
+  mazemapPoiId?: number;
 }
 
 /** A room's place on the venue map (Floorplans tool). */
@@ -63,6 +65,20 @@ export interface VenueFloorplan {
   wallThicknessM: number;
   /** In order, lowest first. */
   floors: VenueFloor[];
+  /** Set by the first rooms brought in from MazeMap, so rooms brought in later line up with them. */
+  mazemap?: VenueMazemapAnchor;
+}
+
+/**
+ * How MazeMap's longitude and latitude become venue map metres: measured from `lon`/`lat`, turned by
+ * `angle` degrees (so the building's walls run square to the grid), then moved by `x`/`y`.
+ */
+export interface VenueMazemapAnchor {
+  lon: number;
+  lat: number;
+  angle: number;
+  x: number;
+  y: number;
 }
 
 export interface VenueRoom extends VenueRoomDetails {

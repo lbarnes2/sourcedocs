@@ -1,0 +1,285 @@
+/**
+ * Rooms from MazeMap as venue rooms with floor plans: each outline goes from longitude and latitude to
+ * metres, turned so the building's walls run square to the grid, tidied, and placed on the venue map
+ * where it is in the building, so rooms that adjoin in real life adjoin on the map.
+ *
+ * MazeMap outlines are good enough to see whether furniture roughly fits, not to measure from: rooms
+ * come in without doors or windows, and walls are where MazeMap drew them.
+ */
+import type { MazemapRoom } from "@/lib/mazemap/client";
+import { cleanCorners, polygonArea, roomFromWorldPoints, type Point } from "@/lib/floorplans/room";
+import { ROOM_TEMPLATE_UNITS_PER_METRE } from "@/lib/floorplans/roomTemplates";
+import { DEFAULT_WALL_THICKNESS_M } from "@/lib/floorplans/venueMap";
+import type { Venue, VenueFloor, VenueMazemapAnchor, VenueRoom } from "@/types";
+
+const UPM = ROOM_TEMPLATE_UNITS_PER_METRE;
+const EARTH_RADIUS_M = 6_378_137;
+/** Corners closer than this to the line between their neighbours go (MazeMap traces curves with many). */
+const SIMPLIFY_M = 0.1;
+/** Rooms smaller than this (cupboards, risers) aren't worth a floor plan. */
+export const MIN_ROOM_AREA_M2 = 1;
+/** Gap left between rooms already on the map and the first rooms brought in from MazeMap. */
+const GAP_M = 3;
+export const MAX_VENUE_ROOMS = 200;
+
+const round = (v: number, places = 3) => Math.round(v * 10 ** places) / 10 ** places;
+
+/* ---------- geometry ---------- */
+
+/** Metres east (x) and south (y) of `origin`: flat enough over a campus. */
+export function projectFrom(origin: { lon: number; lat: number }) {
+  const k = Math.cos((origin.lat * Math.PI) / 180);
+  return ([lon, lat]: [number, number]): Point => ({
+    x: (((lon - origin.lon) * Math.PI) / 180) * EARTH_RADIUS_M * k,
+    y: -(((lat - origin.lat) * Math.PI) / 180) * EARTH_RADIUS_M
+  });
+}
+
+export function turn(p: Point, degrees: number): Point {
+  const a = (degrees * Math.PI) / 180;
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return { x: p.x * c - p.y * s, y: p.x * s + p.y * c };
+}
+
+/**
+ * The turn (degrees, -45 to 45) that brings most wall length square to the grid. Walls a quarter turn
+ * apart count as the same direction, weighted by length.
+ */
+export function squaringAngle(rings: Point[][]): number {
+  let c = 0;
+  let s = 0;
+  for (const ring of rings) {
+    for (let i = 0; i < ring.length; i += 1) {
+      const a = ring[i];
+      const b = ring[(i + 1) % ring.length];
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      const theta = Math.atan2(b.y - a.y, b.x - a.x);
+      c += len * Math.cos(4 * theta);
+      s += len * Math.sin(4 * theta);
+    }
+  }
+  if (Math.hypot(c, s) < 1e-9) return 0;
+  const wall = Math.atan2(s, c) / 4;
+  return round((-wall * 180) / Math.PI, 4);
+}
+
+function distanceToSegment(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return Math.hypot(p.x - a.x, p.y - a.y);
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+function simplifyOpen(points: Point[], tolerance: number): Point[] {
+  if (points.length < 3) return points;
+  let worst = 0;
+  let at = 0;
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const d = distanceToSegment(points[i], points[0], points[points.length - 1]);
+    if (d > worst) {
+      worst = d;
+      at = i;
+    }
+  }
+  if (worst <= tolerance) return [points[0], points[points.length - 1]];
+  const left = simplifyOpen(points.slice(0, at + 1), tolerance);
+  const right = simplifyOpen(points.slice(at), tolerance);
+  return [...left.slice(0, -1), ...right];
+}
+
+/** Drop corners that are only there to trace a curve or a slight kink (Douglas–Peucker on a closed outline). */
+export function simplifyRing(ring: Point[], tolerance = SIMPLIFY_M): Point[] {
+  const pts = ring.length > 1 && ring[0].x === ring[ring.length - 1].x && ring[0].y === ring[ring.length - 1].y ? ring.slice(0, -1) : ring;
+  if (pts.length <= 4) return pts;
+  // Split at the corner furthest from the first, so the two halves are open lines.
+  let far = 1;
+  for (let i = 1; i < pts.length; i += 1) {
+    if (Math.hypot(pts[i].x - pts[0].x, pts[i].y - pts[0].y) > Math.hypot(pts[far].x - pts[0].x, pts[far].y - pts[0].y)) far = i;
+  }
+  const a = simplifyOpen(pts.slice(0, far + 1), tolerance);
+  const b = simplifyOpen([...pts.slice(far), pts[0]], tolerance);
+  const out = [...a.slice(0, -1), ...b.slice(0, -1)];
+  return out.length >= 3 ? out : pts;
+}
+
+/** Walls within this of square to the grid are made square (MazeMap outlines are hand-traced). */
+const SQUARE_DEGREES = 2;
+
+/**
+ * Make walls that run almost along the grid run exactly along it: both ends of a nearly level wall take
+ * their average height, and likewise across for a nearly upright one.
+ */
+export function squareUp(ring: Point[], degrees = SQUARE_DEGREES): Point[] {
+  const pts = ring.map((p) => ({ ...p }));
+  const slope = Math.tan((degrees * Math.PI) / 180);
+  for (let i = 0; i < pts.length; i += 1) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const dx = Math.abs(b.x - a.x);
+    const dy = Math.abs(b.y - a.y);
+    if (dx > 0 && dy > 0 && dy <= dx * slope) {
+      const y = (a.y + b.y) / 2;
+      a.y = y;
+      b.y = y;
+    } else if (dx > 0 && dy > 0 && dx <= dy * slope) {
+      const x = (a.x + b.x) / 2;
+      a.x = x;
+      b.x = x;
+    }
+  }
+  return pts;
+}
+
+/* ---------- names and floors ---------- */
+
+const FLOOR_WORDS: Record<string, string> = {
+  G: "Ground floor",
+  GF: "Ground floor",
+  LG: "Lower ground floor",
+  UG: "Upper ground floor",
+  B: "Basement",
+  M: "Mezzanine"
+};
+
+/** MazeMap's short floor names ("1", "G", "LG") as floor names for the venue map. */
+export function floorLabel(floorName: string): string {
+  const name = floorName.trim();
+  const word = FLOOR_WORDS[name.toUpperCase()];
+  if (word) return word;
+  if (/^-?\d+[A-Za-z]?$/.test(name)) return `Floor ${name}`;
+  return name || "Unnamed floor";
+}
+
+/* ---------- into a venue ---------- */
+
+export interface MazemapImportResult {
+  venue: Venue;
+  added: Array<{ id: string; name: string; floorId: string }>;
+  /** Already in the venue (by MazeMap room), so left alone. */
+  skipped: number;
+  /** Too small or not a proper outline. */
+  unusable: string[];
+}
+
+/** Where the rooms already on the venue map end on the right, in metres; null when none are placed. */
+function rightEdge(venue: Venue): number | null {
+  let edge: number | null = null;
+  for (const room of venue.rooms) {
+    const fp = room.floorplan;
+    if (!fp?.mapPosition) continue;
+    const width = Math.max(0, ...fp.room.points.map((p) => p.x)) / UPM;
+    edge = Math.max(edge ?? -Infinity, fp.mapPosition.x + width);
+  }
+  return edge;
+}
+
+/**
+ * Add MazeMap rooms to a venue, each with a floor plan placed on the venue map. Floors are matched by
+ * name or added. The first import sets how MazeMap lines up with the map; later ones reuse it, so
+ * rooms brought in at different times still line up. Rooms already brought in are skipped.
+ */
+export function withMazemapRooms(
+  venue: Venue,
+  rooms: MazemapRoom[],
+  /** Every room in the buildings these come from: the turn that squares the building up is worked out from all of them. */
+  building: MazemapRoom[] = rooms,
+  now = new Date().toISOString()
+): MazemapImportResult {
+  const have = new Set(venue.rooms.map((r) => r.floorplan?.mazemapPoiId).filter((id): id is number => id != null));
+  const wanted = rooms.filter((r) => !have.has(r.poiId));
+  const skipped = rooms.length - wanted.length;
+  if (!wanted.length) return { venue, added: [], skipped, unusable: [] };
+
+  const origin = venue.floorplan?.mazemap ?? { lon: wanted[0].outline[0][0], lat: wanted[0].outline[0][1] };
+  const project = projectFrom(origin);
+  const flat = wanted.map((r) => ({ room: r, ring: simplifyRing(r.outline.map(project)) }));
+  const angle = venue.floorplan?.mazemap?.angle ?? squaringAngle(building.map((r) => simplifyRing(r.outline.map(project))));
+  const turned = flat.map((f) => ({ ...f, ring: cleanCorners(squareUp(f.ring.map((p) => turn(p, angle)))) }));
+
+  const usable = turned.filter((t) => t.ring.length >= 3 && Math.abs(polygonArea(t.ring)) >= MIN_ROOM_AREA_M2);
+  const unusable = turned.filter((t) => !usable.includes(t)).map((t) => t.room.name);
+  if (!usable.length) return { venue, added: [], skipped, unusable };
+  if (venue.rooms.length + usable.length > MAX_VENUE_ROOMS) {
+    throw new Error(`A venue can have up to ${MAX_VENUE_ROOMS} rooms; this would make ${venue.rooms.length + usable.length}. Pick fewer rooms.`);
+  }
+
+  let anchor: VenueMazemapAnchor;
+  if (venue.floorplan?.mazemap) {
+    anchor = venue.floorplan.mazemap;
+  } else {
+    // The first rooms in go to the right of anything already on the map, top-aligned with it.
+    const minX = Math.min(...usable.flatMap((t) => t.ring.map((p) => p.x)));
+    const minY = Math.min(...usable.flatMap((t) => t.ring.map((p) => p.y)));
+    const edge = rightEdge(venue);
+    anchor = { lon: origin.lon, lat: origin.lat, angle, x: round((edge == null ? 0 : edge + GAP_M) - minX), y: round(-minY) };
+  }
+
+  // Floors: matched by name, otherwise added (in MazeMap's order, above the ones already there).
+  const hadMap = Boolean(venue.floorplan?.floors.length);
+  const floors: VenueFloor[] = hadMap ? [...venue.floorplan!.floors] : [];
+  const floorIdByLabel = new Map(floors.map((f) => [f.name.trim().toLowerCase(), f.id]));
+  const newFloors = [...new Map(usable.map((t) => [floorLabel(t.room.floorName), t.room.z])).entries()].sort((a, b) => a[1] - b[1]);
+  for (const [label] of newFloors) {
+    if (floorIdByLabel.has(label.toLowerCase())) continue;
+    const floor = { id: crypto.randomUUID(), name: label };
+    floors.push(floor);
+    floorIdByLabel.set(label.toLowerCase(), floor.id);
+  }
+
+  const taken = new Set(venue.rooms.map((r) => r.name.trim().toLowerCase()));
+  const uniqueName = (name: string, floor: string) => {
+    const tries = [name, `${name} (${floor})`];
+    for (let n = 2; n < 100; n += 1) tries.push(`${name} (${floor}) ${n}`);
+    const pick = tries.find((t) => !taken.has(t.toLowerCase())) ?? `${name} ${crypto.randomUUID().slice(0, 6)}`;
+    taken.add(pick.toLowerCase());
+    return pick;
+  };
+
+  const added: MazemapImportResult["added"] = [];
+  const newRooms: VenueRoom[] = usable.map(({ room, ring }) => {
+    const label = floorLabel(room.floorName);
+    const name = uniqueName(room.name, label);
+    const floorId = floorIdByLabel.get(label.toLowerCase())!;
+    const shape = roomFromWorldPoints(
+      ring.map((p) => ({ x: round((p.x + anchor.x) * UPM, 2), y: round((p.y + anchor.y) * UPM, 2) })),
+      { name }
+    );
+    const id = crypto.randomUUID();
+    added.push({ id, name, floorId });
+    const notes = [`From MazeMap: ${room.buildingName}, ${label}.`, room.capacity ? `MazeMap capacity: ${room.capacity}.` : ""]
+      .filter(Boolean)
+      .join(" ");
+    return {
+      id,
+      name,
+      notes,
+      fields: [],
+      floorplan: {
+        version: 1,
+        updatedAt: now,
+        room: { ...shape, x: 0, y: 0 },
+        fixtures: [],
+        mapPosition: { floorId, x: round(shape.x / UPM), y: round(shape.y / UPM) },
+        mazemapPoiId: room.poiId
+      }
+    };
+  });
+
+  return {
+    venue: {
+      ...venue,
+      rooms: [...venue.rooms, ...newRooms],
+      floorplan: {
+        wallThicknessM: venue.floorplan?.wallThicknessM ?? DEFAULT_WALL_THICKNESS_M,
+        floors,
+        mazemap: anchor
+      }
+    },
+    added,
+    skipped,
+    unusable
+  };
+}

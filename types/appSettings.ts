@@ -6,4 +6,35 @@ export type AppSettings = {
   contactWebsites: string;
   /** Background used for buffet display menus that don't pick their own. */
   defaultDisplayBackgroundKey: string;
+  /** The organisation's MazeMap, for importing room outlines into the Floorplans tool. Null: not connected. */
+  mazemap: MazemapSettings | null;
 };
+
+/** A MazeMap connection: the link someone pasted, and the campuses it opens. */
+export type MazemapSettings = {
+  /** As pasted, for showing back (a share link, a use.mazemap.com address or a campus number). */
+  link: string;
+  /** MazeMap's name for the campus collection the link opens, when it opens one. */
+  config?: string;
+  campuses: MazemapCampus[];
+};
+
+export type MazemapCampus = { id: number; name: string };
+
+/** Rooms MazeMap shares, as the import picker shows them. */
+export interface MazemapRoomChoice {
+  poiId: number;
+  name: string;
+  kind: string;
+  capacity?: number;
+  /** Square metres. */
+  area: number;
+  /** Outline in metres from the building's reference point (x east, y south), for the picker's preview. */
+  points: Array<[number, number]>;
+}
+
+export interface MazemapBuildingChoice {
+  id: number;
+  name: string;
+  floors: Array<{ label: string; z: number; rooms: MazemapRoomChoice[] }>;
+}

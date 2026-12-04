@@ -5251,3 +5251,101 @@ button.fp-obj--context {
 button.fp-obj--context.fp-obj--selected {
   opacity: 0.75;
 }
+
+/* MazeMap import (venue map) */
+.mm-foot-hint {
+  margin-right: auto;
+}
+
+.mm-pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  .mm-pick {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mm-preview {
+  width: 100%;
+  height: auto;
+  max-height: 56vh;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.mm-room polygon {
+  fill: var(--surface);
+  stroke: var(--border-strong);
+  stroke-width: 0.15;
+  vector-effect: non-scaling-stroke;
+  cursor: pointer;
+}
+
+.mm-room--open polygon {
+  fill: var(--surface-3);
+}
+
+.mm-room--on polygon {
+  fill: color-mix(in srgb, var(--accent) 24%, var(--surface));
+  stroke: var(--accent);
+}
+
+.mm-room--small polygon {
+  fill: var(--surface-3);
+  cursor: default;
+}
+
+.mm-room--have polygon {
+  fill: var(--surface-3);
+  stroke-dasharray: 3 2;
+  cursor: default;
+}
+
+.mm-room:hover polygon {
+  stroke: var(--accent);
+}
+
+.mm-room text {
+  fill: var(--ink-muted);
+  pointer-events: none;
+  user-select: none;
+}
+
+.mm-room--on text {
+  fill: var(--accent);
+}
+
+.mm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mm-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 52vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mm-list .check-row .field-hint {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.mm-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

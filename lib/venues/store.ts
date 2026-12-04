@@ -12,7 +12,7 @@ import { normalizeSignagePack } from "@/lib/signage/venuePack";
 import { withKeyLock } from "@/lib/storage/keyedLock";
 import { isR2Configured, r2DeleteObject, r2GetObjectUtf8, r2ListObjectKeys, r2PutObjectUtf8 } from "@/lib/storage/r2";
 import { migrateLegacyVenues } from "@/lib/venues/migrate";
-import type { Venue, VenueField, VenueFloorplan, VenueMapPosition, VenueRoom } from "@/types";
+import type { Venue, VenueField, VenueFloorplan, VenueMapPosition, VenueMazemapAnchor, VenueRoom } from "@/types";
 
 const PREFIX = "venues/";
 const DIR = path.join(process.cwd(), "data", "venues");
@@ -40,6 +40,14 @@ function normalizeMapPosition(raw: unknown): VenueMapPosition | undefined {
   return { floorId: o.floorId, x: o.x, y: o.y };
 }
 
+function normalizeMazemapAnchor(raw: unknown): VenueMazemapAnchor | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const o = raw as Record<string, unknown>;
+  const keys = ["lon", "lat", "angle", "x", "y"] as const;
+  if (!keys.every((k) => typeof o[k] === "number" && Number.isFinite(o[k]))) return undefined;
+  return { lon: o.lon as number, lat: o.lat as number, angle: o.angle as number, x: o.x as number, y: o.y as number };
+}
+
 /** The venue map's floors and wall thickness, or undefined until the map has been saved. */
 function normalizeVenueFloorplan(raw: unknown): VenueFloorplan | undefined {
   if (!raw || typeof raw !== "object") return undefined;
@@ -49,7 +57,8 @@ function normalizeVenueFloorplan(raw: unknown): VenueFloorplan | undefined {
     .map((f) => ({ id: f.id as string, name: text(f.name) ?? "Untitled floor" }));
   if (!floors.length) return undefined;
   const t = typeof o.wallThicknessM === "number" && Number.isFinite(o.wallThicknessM) ? o.wallThicknessM : 0.3;
-  return { wallThicknessM: Math.min(2, Math.max(0, t)), floors };
+  const mazemap = normalizeMazemapAnchor(o.mazemap);
+  return { wallThicknessM: Math.min(2, Math.max(0, t)), floors, ...(mazemap ? { mazemap } : {}) };
 }
 
 function normalizeRoom(raw: unknown): VenueRoom | null {
