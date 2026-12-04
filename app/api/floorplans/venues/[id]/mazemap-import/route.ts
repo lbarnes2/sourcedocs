@@ -20,14 +20,15 @@ export async function POST(request: Request, context: Ctx) {
   if (!parsed.success) return NextResponse.json({ error: errorMessage(parsed.error, "Pick some rooms.") }, { status: 400 });
   const { campusId, poiIds } = parsed.data;
   const settings = await getAppSettings();
-  if (!settings.mazemap?.campuses.some((c) => c.id === campusId)) {
+  const mazemap = settings.mazemap;
+  if (!mazemap?.campuses.some((c) => c.id === campusId)) {
     return NextResponse.json({ error: "That campus isn't one of the connected MazeMap's." }, { status: 400 });
   }
   let picked;
   let buildings;
   try {
     const wanted = new Set(poiIds);
-    const all = await campusRooms(campusId);
+    const all = await campusRooms(campusId, mazemap.link);
     picked = all.filter((r) => wanted.has(r.poiId));
     const buildingIds = new Set(picked.map((r) => r.buildingId));
     buildings = all.filter((r) => buildingIds.has(r.buildingId));

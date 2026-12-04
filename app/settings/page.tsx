@@ -465,9 +465,9 @@ export default function SettingsPage() {
             ) : null}
           </div>
           <p className="field-hint" style={{ margin: 0 }}>
-            Only rooms your MazeMap shows to everyone can be brought in. Rooms it keeps to signed-in users aren&apos;t
-            available. Outlines are good for seeing whether furniture roughly fits, not for measuring: add doors and
-            windows in each room&apos;s floor plan.
+            Rooms the link shows can be brought in. Areas MazeMap keeps to signed-in users, such as residences, never
+            are: this never signs in to MazeMap. Outlines are good for seeing whether furniture roughly fits, not for
+            measuring: add doors and windows in each room&apos;s floor plan.
           </p>
         </div>
       </Section>

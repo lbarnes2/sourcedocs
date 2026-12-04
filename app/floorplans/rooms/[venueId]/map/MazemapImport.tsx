@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Callout, Field, Modal, Tabs } from "@/app/components/ui";
-import { MIN_ROOM_AREA_M2 } from "@/lib/floorplans/mazemapRooms";
+import { MAX_VENUE_ROOMS, MIN_ROOM_AREA_M2 } from "@/lib/floorplans/mazemapRooms";
 import { readResponseError } from "@/lib/http/readError";
-import type { MazemapBuildingChoice, MazemapRoomChoice, MazemapSettings } from "@/types/appSettings";
+import type { MazemapBuildingChoice, MazemapBuildingSummary, MazemapRoomChoice, MazemapSettings } from "@/types/appSettings";
 
 const CAMPUS_KEY = "floorplans.mazemapCampus";
 
@@ -86,6 +86,7 @@ export function MazemapImport({
   venueId,
   mazemap,
   have,
+  roomCount,
   dirty,
   beforeImport,
   onClose,
@@ -95,6 +96,8 @@ export function MazemapImport({
   mazemap: MazemapSettings;
   /** MazeMap rooms the venue already has. */
   have: Set<number>;
+  /** Rooms the venue has now (a venue can have up to MAX_VENUE_ROOMS). */
+  roomCount: number;
   /** The map has unsaved changes: they're saved first. */
   dirty: boolean;
   /** Save the map's changes, so the import builds on them; false when that failed. */
@@ -107,8 +110,11 @@ export function MazemapImport({
     const stored = typeof window !== "undefined" ? Number(window.localStorage.getItem(CAMPUS_KEY)) : NaN;
     return mazemap.campuses.some((c) => c.id === stored) ? stored : mazemap.campuses[0].id;
   });
-  const [buildings, setBuildings] = useState<MazemapBuildingChoice[] | null>(null);
+  const [buildings, setBuildings] = useState<MazemapBuildingSummary[] | null>(null);
   const [buildingId, setBuildingId] = useState<number | null>(null);
+  const [building, setBuilding] = useState<MazemapBuildingChoice | null>(null);
+  const [loadingBuilding, setLoadingBuilding] = useState(false);
+  const [filter, setFilter] = useState("");
   const [floorLabel, setFloorLabel] = useState("");
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [loading, setLoading] = useState(false);
@@ -119,6 +125,7 @@ export function MazemapImport({
     let cancelled = false;
     setBuildings(null);
     setBuildingId(null);
+    setBuilding(null);
     setPicked(new Set());
     setLoading(true);
     setError("");
@@ -127,7 +134,7 @@ export function MazemapImport({
       try {
         const res = await fetch(`/api/mazemap/rooms?campusId=${campusId}`);
         if (!res.ok) throw new Error(await readResponseError(res, "Couldn't load rooms from MazeMap."));
-        const data = (await res.json()) as { buildings: MazemapBuildingChoice[] };
+        const data = (await res.json()) as { buildings: MazemapBuildingSummary[] };
         if (!cancelled) setBuildings(data.buildings);
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "Couldn't load rooms from MazeMap.");
@@ -140,16 +147,27 @@ export function MazemapImport({
     };
   }, [campusId]);
 
-  const building = buildings?.find((b) => b.id === buildingId) ?? null;
   const floor = building?.floors.find((f) => f.label === floorLabel) ?? building?.floors[0] ?? null;
-  const roomCount = (b: MazemapBuildingChoice) => b.floors.reduce((n, f) => n + f.rooms.length, 0);
+  const shownRooms = floor ? floor.rooms.filter((r) => !filter.trim() || r.name.toLowerCase().includes(filter.trim().toLowerCase())) : [];
 
-  function chooseBuilding(id: number) {
-    const next = buildings?.find((b) => b.id === id) ?? null;
+  async function chooseBuilding(id: number) {
     setBuildingId(id);
-    setFloorLabel(next?.floors[0]?.label ?? "");
-    // Proper rooms start ticked; corridors and foyers don't.
-    setPicked(new Set(next?.floors.flatMap((f) => f.rooms.filter((r) => r.kind === "room" && pickable(r)).map((r) => r.poiId)) ?? []));
+    setBuilding(null);
+    setPicked(new Set());
+    setFilter("");
+    setLoadingBuilding(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/mazemap/rooms?campusId=${campusId}&buildingId=${id}`);
+      if (!res.ok) throw new Error(await readResponseError(res, "Couldn't load the building from MazeMap."));
+      const next = ((await res.json()) as { building: MazemapBuildingChoice }).building;
+      setBuilding(next);
+      setFloorLabel(next.floors[0]?.label ?? "");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't load the building from MazeMap.");
+    } finally {
+      setLoadingBuilding(false);
+    }
   }
 
   /** Rooms already in the venue, and cupboards too small to plan, can't be picked. */
@@ -168,7 +186,7 @@ export function MazemapImport({
     if (!floor) return;
     setPicked((s) => {
       const next = new Set(s);
-      for (const r of floor.rooms) {
+      for (const r of shownRooms) {
         if (!pickable(r)) continue;
         if (on) next.add(r.poiId);
         else next.delete(r.poiId);
@@ -203,6 +221,8 @@ export function MazemapImport({
   }
 
   const label = `Add ${pickedHere.length} room${pickedHere.length === 1 ? "" : "s"}`;
+  const space = Math.max(0, MAX_VENUE_ROOMS - roomCount);
+  const tooMany = pickedHere.length > space;
 
   return (
     <Modal
@@ -211,13 +231,15 @@ export function MazemapImport({
       onClose={onClose}
       footer={
         <>
-          <span className="field-hint mm-foot-hint">
-            {dirty ? "Your map changes are saved first. " : ""}Rooms come in placed as they are in the building, without doors or windows.
+          <span className={`field-hint mm-foot-hint${tooMany ? " mm-foot-hint--warn" : ""}`}>
+            {tooMany
+              ? `A venue can have up to ${MAX_VENUE_ROOMS} rooms, so this one has room for ${space} more. Pick fewer.`
+              : `${dirty ? "Your map changes are saved first. " : ""}Rooms come in placed as they are in the building, without doors or windows.`}
           </span>
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="btn-primary" disabled={importing || !pickedHere.length} onClick={() => void runImport()}>
+          <button type="button" className="btn-primary" disabled={importing || !pickedHere.length || tooMany} onClick={() => void runImport()}>
             {importing ? "Adding…" : label}
           </button>
         </>
@@ -239,7 +261,7 @@ export function MazemapImport({
           <Field label="Building">
             <select
               value={buildingId ?? ""}
-              onChange={(e) => chooseBuilding(Number(e.target.value))}
+              onChange={(e) => void chooseBuilding(Number(e.target.value))}
               disabled={!buildings?.length || importing}
               autoFocus
             >
@@ -248,7 +270,7 @@ export function MazemapImport({
               </option>
               {buildings?.map((b) => (
                 <option key={b.id} value={b.id}>
-                  {b.name} ({roomCount(b)} room{roomCount(b) === 1 ? "" : "s"})
+                  {b.name} ({b.rooms} room{b.rooms === 1 ? "" : "s"})
                 </option>
               ))}
             </select>
@@ -263,9 +285,11 @@ export function MazemapImport({
 
         {buildings && !buildings.length && !loading ? (
           <p className="field-hint" style={{ margin: 0 }}>
-            This campus doesn&apos;t share any room outlines publicly. Rooms MazeMap keeps to signed-in users can&apos;t be brought in.
+            Your MazeMap link doesn&apos;t show any room outlines on this campus.
           </p>
         ) : null}
+
+        {loadingBuilding ? <p className="field-hint" style={{ margin: 0 }}>Loading the building from MazeMap…</p> : null}
 
         {building && floor ? (
           <>
@@ -277,7 +301,10 @@ export function MazemapImport({
                   label: f.label,
                   badge: f.rooms.filter((r) => picked.has(r.poiId)).length || undefined
                 }))}
-                onChange={setFloorLabel}
+                onChange={(label) => {
+                  setFloorLabel(label);
+                  setFilter("");
+                }}
                 aria-label="Floors"
               />
             ) : null}
@@ -285,8 +312,14 @@ export function MazemapImport({
               <FloorPreview rooms={floor.rooms} picked={picked} have={have} onToggle={toggle} />
               <div className="mm-list">
                 <div className="row">
-                  <strong className="text-sm">{floor.label}</strong>
-                  <span className="spacer" />
+                  <input
+                    className="mm-filter"
+                    type="search"
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value)}
+                    placeholder={`Find on ${floor.label.toLowerCase()}`}
+                    aria-label="Find a room"
+                  />
                   <button type="button" className="btn-sm" onClick={() => setFloor(true)}>
                     All
                   </button>
@@ -295,7 +328,7 @@ export function MazemapImport({
                   </button>
                 </div>
                 <ul>
-                  {floor.rooms.map((r) => {
+                  {shownRooms.map((r) => {
                     const already = have.has(r.poiId);
                     const small = !already && r.area < MIN_ROOM_AREA_M2;
                     return (
@@ -320,7 +353,7 @@ export function MazemapImport({
               </div>
             </div>
             <p className="field-hint" style={{ margin: 0 }}>
-              Click rooms on the drawing or tick them in the list. Only rooms MazeMap shows to everyone are here.
+              Click rooms on the drawing or tick them in the list. All and None apply to the rooms listed.
             </p>
           </>
         ) : null}

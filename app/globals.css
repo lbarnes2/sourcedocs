@@ -5257,6 +5257,15 @@ button.fp-obj--context.fp-obj--selected {
   margin-right: auto;
 }
 
+.mm-foot-hint--warn {
+  color: var(--danger, #b42318);
+}
+
+.mm-filter {
+  flex: 1;
+  min-width: 0;
+}
+
 .mm-pick {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;

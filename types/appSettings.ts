@@ -33,6 +33,12 @@ export interface MazemapRoomChoice {
   points: Array<[number, number]>;
 }
 
+export interface MazemapBuildingSummary {
+  id: number;
+  name: string;
+  rooms: number;
+}
+
 export interface MazemapBuildingChoice {
   id: number;
   name: string;

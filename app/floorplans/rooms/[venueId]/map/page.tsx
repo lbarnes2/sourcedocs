@@ -936,6 +936,7 @@ export default function VenueMapPage() {
           venueId={venueId}
           mazemap={mazemap}
           have={new Set(venue.rooms.map((r) => r.floorplan?.mazemapPoiId).filter((id): id is number => id != null))}
+          roomCount={venue.rooms.length}
           dirty={dirty}
           beforeImport={async () => (dirty ? save() : true)}
           onClose={() => setImporting(false)}

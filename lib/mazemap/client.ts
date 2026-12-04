@@ -1,7 +1,9 @@
 /**
- * MazeMap (campus indoor maps), read on the server. Only MazeMap's open data is used: the campuses a
- * share link opens and the rooms each campus shares publicly. Rooms a campus keeps to signed-in users
- * aren't in it, and nothing here signs in.
+ * MazeMap (campus indoor maps), read on the server. A share link can carry a view token: it's sent with
+ * each request the way MazeMap's own web app sends it, so the rooms the link shows can be brought in.
+ * Nothing here signs in, so areas MazeMap keeps to signed-in users (residences, say) are never seen.
+ *
+ * The token isn't stored: it's read from the saved link when needed, and kept in memory for a while.
  */
 import type { MazemapCampus } from "@/types/appSettings";
 
@@ -10,26 +12,40 @@ const API = "https://api.mazemap.com/api";
 const LINK_HOSTS = new Set(["link.mazemap.com", "use.mazemap.com", "mazemap.com", "www.mazemap.com"]);
 const TIMEOUT_MS = 20_000;
 const ROOMS_TTL_MS = 10 * 60 * 1000;
+/** Pause between pages of a campus, so a big campus isn't asked for all at once. */
+const PAGE_PAUSE_MS = 400;
+/** When MazeMap says it's busy, wait this long (unless it says otherwise) and try once more. */
+const BUSY_WAIT_MS = 5_000;
 /** MazeMap hands back pages of up to this many points of interest. */
 const PAGE = 2000;
-const MAX_PAGES = 25;
+const MAX_PAGES = 60;
 
 /** Room kinds worth bringing in: rooms and open areas (corridors, foyers). Stairs and lifts aren't. */
 const ROOM_KINDS = new Set(["room", "circulation_room"]);
 
 export class MazemapError extends Error {}
 
-async function getJson<T>(url: string): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      headers: { Accept: "application/json", "User-Agent": "events-collateral floorplans" },
-      cache: "no-store",
-      signal: AbortSignal.timeout(TIMEOUT_MS)
-    });
-  } catch {
-    throw new MazemapError("MazeMap didn't answer. Try again in a minute.");
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** GET from MazeMap's API, with the share link's view token when there is one (as MazeMap's web app sends it). */
+async function getJson<T>(url: string, viewToken?: string | null): Promise<T> {
+  const target = viewToken ? `${url}${url.includes("?") ? "&" : "?"}view_request=${encodeURIComponent(viewToken)}` : url;
+  const headers: Record<string, string> = { Accept: "application/json", "User-Agent": "events-collateral floorplans" };
+  if (viewToken) headers.Authorization = `Bearer ${viewToken}`;
+  let res: Response | null = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      res = await fetch(target, { headers, cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
+    } catch {
+      throw new MazemapError("MazeMap didn't answer. Try again in a minute.");
+    }
+    if (res.status !== 429 || attempt > 0) break;
+    const after = Number(res.headers.get("retry-after"));
+    await sleep(Number.isFinite(after) && after > 0 ? Math.min(after, 30) * 1000 : BUSY_WAIT_MS);
   }
+  if (!res) throw new MazemapError("MazeMap didn't answer. Try again in a minute.");
+  if (res.status === 429) throw new MazemapError("MazeMap is busy. Try again in a minute or two.");
+  if (res.status === 401 || res.status === 403) throw new MazemapError("MazeMap turned the link down. Check it still opens the map, or connect a new link in Settings.");
   if (res.status === 404) throw new MazemapError("MazeMap doesn't know that campus.");
   if (!res.ok) throw new MazemapError(`MazeMap answered with an error (${res.status}).`);
   try {
@@ -44,7 +60,11 @@ async function getJson<T>(url: string): Promise<T> {
 export interface MazemapConnection {
   config?: string;
   campuses: MazemapCampus[];
+  /** Whether the link carries a view token, so rooms it shows beyond the public ones can be brought in. */
+  hasViewToken: boolean;
 }
+
+const TOKEN_RE = /^[A-Za-z0-9._~-]{8,512}$/;
 
 function allowedUrl(raw: string): URL | null {
   try {
@@ -110,24 +130,61 @@ async function campusCollection(config: string): Promise<MazemapCampus[] | null>
  * Work out which campuses a pasted MazeMap link (or campus number) opens: a short link, a
  * use.mazemap.com address with a config (a set of campuses) or a campusid, or a bare campus number.
  */
-export async function connectMazemap(input: string): Promise<MazemapConnection> {
+/** A link's map settings: the short link followed, then the query and # read. Null for a bare campus number. */
+async function linkParams(input: string): Promise<URLSearchParams | null> {
   const text = input.trim();
-  if (/^\d{1,9}$/.test(text)) return { campuses: [await campusById(Number(text))] };
+  if (/^\d{1,9}$/.test(text)) return null;
   const pasted = allowedUrl(text.startsWith("http") ? text : `https://${text}`);
   if (!pasted) throw new MazemapError("Paste a MazeMap link: one starting https://link.mazemap.com or https://use.mazemap.com.");
-  const url = await resolveShortLink(pasted);
-  const params = mapParams(url);
+  return mapParams(await resolveShortLink(pasted));
+}
+
+function tokenOf(params: URLSearchParams | null): string | null {
+  const token = params?.get("view_access_token")?.trim();
+  return token && TOKEN_RE.test(token) ? token : null;
+}
+
+/**
+ * Kept on globalThis, so every route shares them and the dev server's reloads don't empty them (a campus
+ * can take half a minute to page through at a polite pace).
+ */
+const caches = ((globalThis as { __mazemapCaches?: MazemapCaches }).__mazemapCaches ??= {
+  tokens: new Map(),
+  rooms: new Map()
+});
+
+interface MazemapCaches {
+  tokens: Map<string, { at: number; token: Promise<string | null> }>;
+  rooms: Map<string, { at: number; rooms: Promise<MazemapRoom[]> }>;
+}
+
+const tokenCache = caches.tokens;
+
+/** The view token in a saved link (following a short link if need be), kept for ten minutes. */
+export function viewTokenFor(link: string): Promise<string | null> {
+  const hit = tokenCache.get(link);
+  if (hit && Date.now() - hit.at < ROOMS_TTL_MS) return hit.token;
+  const token = linkParams(link).then(tokenOf);
+  tokenCache.set(link, { at: Date.now(), token });
+  token.catch(() => tokenCache.delete(link));
+  return token;
+}
+
+export async function connectMazemap(input: string): Promise<MazemapConnection> {
+  const params = await linkParams(input);
+  if (!params) return { campuses: [await campusById(Number(input.trim()))], hasViewToken: false };
+  const hasViewToken = tokenOf(params) != null;
   const config = params.get("config") ?? undefined;
   const campusIds = [params.get("campusid"), ...(params.get("campuses")?.split(",") ?? [])]
     .map((v) => (v && /^\d{1,9}$/.test(v.trim()) ? Number(v.trim()) : null))
     .filter((v): v is number => v != null);
   if (config && CONFIG_RE.test(config)) {
     const campuses = await campusCollection(config);
-    if (campuses) return { config, campuses };
+    if (campuses) return { config, campuses, hasViewToken };
   }
   if (campusIds.length) {
     const campuses = await Promise.all([...new Set(campusIds)].slice(0, 20).map(campusById));
-    return { campuses };
+    return { campuses, hasViewToken };
   }
   throw new MazemapError("That link doesn't say which campus to open. Open your map at the campus you want and share that link.");
 }
@@ -189,13 +246,14 @@ function toRoom(p: RawPoi): MazemapRoom | null {
   };
 }
 
-const roomsCache = new Map<number, { at: number; rooms: Promise<MazemapRoom[]> }>();
+const roomsCache = caches.rooms;
 
-async function loadCampusRooms(campusId: number): Promise<MazemapRoom[]> {
+async function loadCampusRooms(campusId: number, viewToken: string | null): Promise<MazemapRoom[]> {
   const out: MazemapRoom[] = [];
   let fromId = 0;
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const data = await getJson<{ pois?: RawPoi[] }>(`${API}/campus/${campusId}/pois/?fromid=${fromId}&srid=4326`);
+    if (page > 0) await sleep(PAGE_PAUSE_MS);
+    const data = await getJson<{ pois?: RawPoi[] }>(`${API}/campus/${campusId}/pois/?fromid=${fromId}&srid=4326`, viewToken);
     const pois = data.pois ?? [];
     for (const p of pois) {
       const room = toRoom(p);
@@ -209,12 +267,17 @@ async function loadCampusRooms(campusId: number): Promise<MazemapRoom[]> {
   return out;
 }
 
-/** Every room a campus shares publicly. Kept for ten minutes, so picking rooms doesn't ask MazeMap each time. */
-export function campusRooms(campusId: number): Promise<MazemapRoom[]> {
-  const hit = roomsCache.get(campusId);
+/**
+ * Every room a campus shows to the saved link (or to anyone, with no view token). Kept for ten minutes,
+ * so picking rooms doesn't ask MazeMap each time.
+ */
+export async function campusRooms(campusId: number, link: string): Promise<MazemapRoom[]> {
+  const viewToken = await viewTokenFor(link);
+  const key = `${campusId}:${viewToken ?? ""}`;
+  const hit = roomsCache.get(key);
   if (hit && Date.now() - hit.at < ROOMS_TTL_MS) return hit.rooms;
-  const rooms = loadCampusRooms(campusId);
-  roomsCache.set(campusId, { at: Date.now(), rooms });
-  rooms.catch(() => roomsCache.delete(campusId));
+  const rooms = loadCampusRooms(campusId, viewToken);
+  roomsCache.set(key, { at: Date.now(), rooms });
+  rooms.catch(() => roomsCache.delete(key));
   return rooms;
 }

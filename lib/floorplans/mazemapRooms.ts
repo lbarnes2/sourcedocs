@@ -149,7 +149,7 @@ export function floorLabel(floorName: string): string {
   const name = floorName.trim();
   const word = FLOOR_WORDS[name.toUpperCase()];
   if (word) return word;
-  if (/^-?\d+[A-Za-z]?$/.test(name)) return `Floor ${name}`;
+  if (/^-?\d+[A-Za-z]*$/.test(name)) return `Floor ${name}`;
   return name || "Unnamed floor";
 }
 
