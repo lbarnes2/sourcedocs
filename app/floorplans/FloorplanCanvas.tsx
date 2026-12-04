@@ -40,6 +40,7 @@ import {
   polygonArea,
   removeCorner,
   roomWorldPoints,
+  setWallLength,
   snapAngle,
   wallLengths
 } from "@/lib/floorplans/room";
@@ -47,6 +48,7 @@ import {
   clampOffset,
   doorLeafPath,
   nearestWall,
+  OPENING_KINDS,
   outsideReach,
   remapOpenings,
   roomOpenings,
@@ -67,7 +69,8 @@ import {
   withBorrowedOpenings,
   type RoomNames
 } from "@/lib/floorplans/spaces";
-import type { FloorplanCanvasObject, FloorplanRoomObject } from "@/types";
+import { NumericInput } from "@/app/floorplans/NumericInput";
+import type { FloorplanCanvasObject, FloorplanOpeningKind, FloorplanRoomObject } from "@/types";
 
 export type CanvasView = { zoom: number; pan: Point };
 
@@ -91,6 +94,8 @@ type Interaction =
       primaryId: string;
       moved: boolean;
       collapseTo: string | null;
+      /** Pressed on a wall of the room already picked: a click (no drag) opens that wall's editor. */
+      wallClick?: number;
     }
   | { kind: "marquee"; startClient: Point; additive: boolean; base: string[]; moved: boolean }
   | { kind: "draw"; startClient: Point; moved: boolean }
@@ -287,6 +292,8 @@ export function FloorplanCanvas(props: Props) {
   };
   const lastPointer = useRef<{ client: Point; shift: boolean } | null>(null);
   const [tape, setTape] = useState<Tape | null>(null);
+  /** The wall whose editor (length, add a door or window) is open, on the room that's picked. */
+  const [wallPop, setWallPop] = useState<{ roomId: string; wall: number } | null>(null);
   const [tapeHover, setTapeHover] = useState<TapeSnap | null>(null);
 
   // Putting the tape away clears the last measurement.
@@ -332,6 +339,11 @@ export function FloorplanCanvas(props: Props) {
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const single = selectedIds.length === 1 ? (objects.find((o) => o.id === selectedIds[0]) ?? null) : null;
+  // Picking something else closes a wall's editor.
+  const singleId = single?.id ?? null;
+  useEffect(() => {
+    setWallPop((pop) => (pop && pop.roomId !== singleId ? null : pop));
+  }, [singleId]);
   const multiBounds = useMemo(
     () => (selectedIds.length > 1 ? objectsBodyBounds(objects.filter((o) => selectedSet.has(o.id))) : null),
     [objects, selectedIds.length, selectedSet]
@@ -478,6 +490,28 @@ export function FloorplanCanvas(props: Props) {
     event.preventDefault();
     const startObj = insert ? remapOpenings(room, { ...room, points: insertCorner(room.points, index) }) : room;
     interaction.current = { kind: "corner", id: room.id, index: insert ? index + 1 : index, startObj, moved: false };
+  }
+
+  /** Set one wall's length from the wall's editor (metres with a scale, plan units without). */
+  function setWallLengthAt(room: FloorplanRoomObject, wall: number, value: number) {
+    const len = latest.current.unitsPerMetre ? value * latest.current.unitsPerMetre : value;
+    if (!(len > 0)) return;
+    latest.current.onBeginGesture();
+    replaceObjects(new Map([[room.id, remapOpenings(room, normaliseRoom({ ...room, points: setWallLength(room.points, wall, len) }))]]));
+  }
+
+  /** Put a door, window or opening in the middle of a wall, and pick it so it can be adjusted. */
+  function addOpeningAt(room: FloorplanRoomObject, wall: number, kind: FloorplanOpeningKind) {
+    const len = wallLengths(room.points)[wall] ?? 0;
+    if (!(len > 0)) return;
+    const upm = latest.current.unitsPerMetre ?? DEFAULT_UNITS_PER_METRE;
+    const widthM = OPENING_KINDS.find((k) => k.value === kind)?.widthM ?? 1;
+    const width = Math.min(widthM * upm, len);
+    const opening = { id: crypto.randomUUID(), kind, wall, offset: clampOffset(len, width, len / 2), width };
+    latest.current.onBeginGesture();
+    replaceObjects(new Map([[room.id, { ...room, openings: [...(room.openings ?? []), opening] }]]));
+    latest.current.onSelectOpening?.(opening.id);
+    setWallPop(null);
   }
 
   function deleteCorner(room: FloorplanRoomObject, index: number) {
@@ -782,6 +816,7 @@ export function FloorplanCanvas(props: Props) {
         setTape((t) => (t && Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y) * latest.current.view.zoom < 3 ? null : t));
       }
       if (act.kind === "drag" && !act.moved && act.collapseTo) latest.current.onSelect([act.collapseTo]);
+      if (act.kind === "drag" && !act.moved) setWallPop(act.wallClick != null ? { roomId: act.primaryId, wall: act.wallClick } : null);
       if (act.kind === "marquee" && !act.moved && !act.additive) latest.current.onSelect([]);
       if (act.kind === "draw" && act.moved) {
         const a = toCanvas(act.startClient.x, act.startClient.y);
@@ -1000,6 +1035,13 @@ export function FloorplanCanvas(props: Props) {
       });
     }
     if (!start.size) return;
+    // Pressing a wall of the room that's already picked: a click opens the wall's editor.
+    const picked = p.objects.find((o) => o.id === id);
+    let wallClick: number | undefined;
+    if (picked?.type === "room" && !p.rigidRooms && !picked.locked && !event.shiftKey && p.selectedIds.length === 1 && p.selectedIds[0] === id) {
+      const hit = nearestWall(roomWalls(picked), toCanvas(event.clientX, event.clientY));
+      if (hit.distance * p.view.zoom <= 10) wallClick = hit.wall;
+    }
     interaction.current = {
       kind: "drag",
       ids,
@@ -1008,7 +1050,8 @@ export function FloorplanCanvas(props: Props) {
       startClient: { x: event.clientX, y: event.clientY },
       primaryId: id,
       moved: false,
-      collapseTo
+      collapseTo,
+      ...(wallClick != null ? { wallClick } : {})
     };
   }
 
@@ -1529,6 +1572,91 @@ export function FloorplanCanvas(props: Props) {
       : { fontSize: 12 * inv, left: boxMin.x + 6 * inv + wall / 2, top: boxMin.y + 4 * inv + wall / 2 };
   }
 
+  /**
+   * The editor for one wall of the picked room: its length, and a door, window or opening to put in its
+   * middle. Drawn at screen size beside the wall's length, on the outside of the room, kept inside the canvas.
+   */
+  function renderWallPop() {
+    const room = single?.type === "room" ? single : null;
+    if (!room || !wallPop || wallPop.roomId !== room.id || room.locked || props.rigidRooms) return null;
+    const walls = roomWalls(room);
+    const wall = wallPop.wall;
+    const w = walls[wall];
+    if (!w) return null;
+    const length = wallLengths(room.points)[wall] ?? 0;
+    const along = wallLabelOffsets(room, 24 * inv)[wall] ?? w.len / 2;
+    const out = 14 * inv;
+    const label = { x: w.a.x + w.ux * along - w.nx * out, y: w.a.y + w.uy * along - w.ny * out };
+    const sx = label.x * view.zoom + view.pan.x;
+    const sy = label.y * view.zoom + view.pan.y;
+    const vw = viewportRef.current?.clientWidth ?? 800;
+    const vh = viewportRef.current?.clientHeight ?? 600;
+    const W = 260;
+    const H = 190;
+    const gap = 18;
+    // Outside the room is away from the wall's inward normal.
+    const ox = -w.nx;
+    const oy = -w.ny;
+    let left: number;
+    let top: number;
+    if (Math.abs(ox) > Math.abs(oy)) {
+      left = ox > 0 ? sx + gap : sx - gap - W;
+      top = sy - H / 2;
+    } else {
+      left = sx - W / 2;
+      top = oy > 0 ? sy + gap : sy - gap - H;
+    }
+    left = Math.max(8, Math.min(vw - W - 8, left));
+    top = Math.max(8, Math.min(vh - H - 8, top));
+    const upm = unitsPerMetre;
+    return (
+      <div
+        className="fp-wall-pop"
+        role="dialog"
+        aria-label={`Wall ${wall + 1}`}
+        style={{ left, top, width: W }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            setWallPop(null);
+          }
+        }}
+      >
+        <div className="fp-wall-pop-head">
+          <strong>Wall {wall + 1}</strong>
+          <button type="button" className="icon-btn icon-btn--sm" aria-label="Close" title="Close" onClick={() => setWallPop(null)}>
+            ×
+          </button>
+        </div>
+        <label className="fp-wall-pop-len">
+          <span>Length</span>
+          <NumericInput
+            autoFocus
+            min={upm ? 0.1 : 1}
+            decimals={2}
+            aria-label={`Wall ${wall + 1} length${upm ? " in metres" : ""}`}
+            value={upm ? length / upm : length}
+            onCommit={(v) => v != null && v > 0 && setWallLengthAt(room, wall, v)}
+            onFocus={(e) => e.currentTarget.select()}
+          />
+          <span>{upm ? "m" : ""}</span>
+        </label>
+        <div className="fp-wall-pop-add">
+          <span className="field-hint">Add in the middle</span>
+          <div className="fp-wall-pop-kinds">
+            {OPENING_KINDS.map((k) => (
+              <button key={k.value} type="button" className="btn-sm" onClick={() => addOpeningAt(room, wall, k.value)}>
+                {k.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   function renderRoomOverlay(room: FloorplanRoomObject) {
     const world = roomWorldPoints(room);
     const name = room.name?.trim();
@@ -1558,14 +1686,20 @@ export function FloorplanCanvas(props: Props) {
           const mid = { x: w.a.x + w.ux * along, y: w.a.y + w.uy * along };
           // The length sits just outside the wall; the add-a-corner dot just inside.
           const out = 14 * inv;
+          const labelAt = { x: mid.x - w.nx * out, y: mid.y - w.ny * out };
+          const popOpen = editable && wallPop?.roomId === room.id && wallPop.wall === i;
           return (
             <div key={`len-${i}`}>
               <div
-                className="fp-wall-length"
-                style={{ left: mid.x - w.nx * out, top: mid.y - w.ny * out, transform: `translate(-50%, -50%) scale(${inv})` }}
+                className={`fp-wall-length${editable ? " fp-wall-length--click" : ""}${popOpen ? " fp-wall-length--on" : ""}`}
+                style={{ left: labelAt.x, top: labelAt.y, transform: `translate(-50%, -50%) scale(${inv})` }}
+                title={editable ? "Click to change this wall, or add a door or window to it" : undefined}
+                onPointerDown={editable ? (e) => e.stopPropagation() : undefined}
+                onClick={editable ? () => setWallPop(popOpen ? null : { roomId: room.id, wall: i }) : undefined}
               >
                 {formatLength(lengths[i], unitsPerMetre)}
               </div>
+
               {editable && lengths[i] * view.zoom > 60 ? (
                 <div
                   className="fp-handle fp-handle--add"
@@ -1852,6 +1986,7 @@ export function FloorplanCanvas(props: Props) {
           />
         ))}
       </div>
+      {renderWallPop()}
       {scaleBar ? (
         <div className="fp-scalebar" aria-hidden>
           <span className="fp-scalebar-line" style={{ width: scaleBar.px }} />

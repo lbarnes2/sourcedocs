@@ -77,7 +77,10 @@ export function withRoomTemplate(
       : (trace ?? undefined);
   const withTrace = keptTrace ? { trace: keptTrace } : {};
   // Where it came from in MazeMap stays with it, so importing again still skips it.
-  const origin = before?.mazemapPoiId != null ? { mazemapPoiId: before.mazemapPoiId } : {};
+  const origin = {
+    ...(before?.mazemapPoiId != null ? { mazemapPoiId: before.mazemapPoiId } : {}),
+    ...(before?.mazemapAlsoPoiIds?.length ? { mazemapAlsoPoiIds: before.mazemapAlsoPoiIds } : {})
+  };
   // Unchanged walls mean an unmoved origin, whatever the client worked out.
   const floorplan = !before
     ? { version: 1, updatedAt: now, ...content, ...withTrace }

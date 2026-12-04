@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowDown, ArrowLeft, ArrowUp, Hand, Layers, MapPinned, Maximize, MousePointer2, PencilRuler, Plus, Redo2, Save, Trash2, Undo2 } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Combine, Hand, Layers, MapPinned, Maximize, MousePointer2, PencilRuler, Plus, Redo2, Save, Trash2, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Callout, Field, Modal, Section, Tabs, Toasts } from "@/app/components/ui";
 import { FloorplanCanvas, type CanvasView, clampZoom } from "@/app/floorplans/FloorplanCanvas";
@@ -11,7 +11,7 @@ import { MazemapImport, type MazemapImported } from "./MazemapImport";
 import { RoomThumb, templateSizeText } from "@/app/floorplans/RoomThumb";
 import { objectsPrintBounds, unionBounds } from "@/lib/floorplans/geometry";
 import { objectPolygon } from "@/lib/floorplans/measure";
-import { roomFromWorldPoints, roomWorldPoints, type Point } from "@/lib/floorplans/room";
+import { polygonArea, roomFromWorldPoints, roomWorldPoints, type Point } from "@/lib/floorplans/room";
 import { ROOM_TEMPLATE_UNITS_PER_METRE, templateContentFromPlan } from "@/lib/floorplans/roomTemplates";
 import {
   floorObjects,
@@ -24,6 +24,7 @@ import {
   venueMapSettings,
   type MapPlacements
 } from "@/lib/floorplans/venueMap";
+import { mazemapIdsOf, roomsWaitingForPlans } from "@/lib/floorplans/mazemapRooms";
 import { templateOf } from "@/lib/floorplans/venueRooms";
 import { readResponseError } from "@/lib/http/readError";
 import type { FloorplanCanvasObject, FloorplanRoomObject, FloorplanRoomTemplate, Venue, VenueFloor } from "@/types";
@@ -85,6 +86,9 @@ export default function VenueMapPage() {
   /** The organisation's MazeMap, when one is connected on the Settings page. */
   const [mazemap, setMazemap] = useState<MazemapSettings | null>(null);
   const [importing, setImporting] = useState(false);
+  /** Selected rooms being combined into one: which keeps its id (and sign pack), and the name. */
+  const [combining, setCombining] = useState<{ roomIds: string[]; keepId: string; name: string } | null>(null);
+  const [combineBusy, setCombineBusy] = useState(false);
 
   const pastRef = useRef<MapState[]>([]);
   const futureRef = useRef<MapState[]>([]);
@@ -483,9 +487,11 @@ export default function VenueMapPage() {
       requestAnimationFrame(() => zoomToFit());
     }
     const n = result.added.length;
+    const existing = result.added.filter((a) => a.existing).map((a) => a.name);
     setNotice(
       [
         n ? `Added ${n} room${n === 1 ? "" : "s"} from MazeMap, placed as they are in the building.` : "No new rooms added.",
+        existing.length ? `${existing.length > 1 ? `${existing.slice(0, -1).join(", ")} and ${existing[existing.length - 1]}` : existing[0]} went into the room${existing.length === 1 ? "" : "s"} of the same name you already had.` : "",
         result.skipped ? `${result.skipped} were already here.` : "",
         result.unusable.length ? `Left out (too small or no proper outline): ${result.unusable.join(", ")}.` : "",
         n ? "Add doors and windows in each room's floor plan." : ""
@@ -493,6 +499,57 @@ export default function VenueMapPage() {
         .filter(Boolean)
         .join(" ")
     );
+  }
+
+  /** Start combining the selected rooms: the one with a sign pack (or the biggest) stays. */
+  function startCombine() {
+    if (!venue || selectedRooms.length < 2) return;
+    const area = (r: FloorplanRoomObject) => Math.abs(polygonArea(r.points));
+    const withSigns = selectedRooms.find((r) => venue.rooms.find((v) => v.id === r.id)?.signage);
+    const keep = withSigns ?? [...selectedRooms].sort((a, b) => area(b) - area(a))[0];
+    setCombining({ roomIds: selectedRooms.map((r) => r.id), keepId: keep.id, name: keep.name ?? "" });
+  }
+
+  async function submitCombine() {
+    if (!combining || combineBusy) return;
+    setCombineBusy(true);
+    setError("");
+    try {
+      // The rooms are combined where they're saved, so save any moves first.
+      if (dirty && !(await save())) return;
+      const res = await fetch(`/api/floorplans/venues/${encodeURIComponent(venueId)}/combine`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(combining)
+      });
+      if (!res.ok) throw new Error(await readResponseError(res, "Couldn't combine the rooms."));
+      const result = (await res.json()) as { venue: Venue; roomId: string; droppedOpenings: number };
+      const settings = venueMapSettings(result.venue);
+      setVenue(result.venue);
+      setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements: placementsOf(result.venue, settings.floors) });
+      // Undo can't reach back past it: it's saved.
+      pastRef.current = [];
+      futureRef.current = [];
+      syncHistory();
+      setDirty(false);
+      setSelectedIds([result.roomId]);
+      const n = combining.roomIds.length;
+      setCombining(null);
+      setNotice(
+        [
+          `Combined ${n} rooms into ${combining.name.trim()}.`,
+          result.droppedOpenings
+            ? `${result.droppedOpenings} door${result.droppedOpenings === 1 ? "" : "s"} or window${result.droppedOpenings === 1 ? "" : "s"} on the walls between them went.`
+            : ""
+        ]
+          .filter(Boolean)
+          .join(" ")
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't combine the rooms.");
+    } finally {
+      setCombineBusy(false);
+    }
   }
 
   /* ---------- keyboard ---------- */
@@ -782,6 +839,16 @@ export default function VenueMapPage() {
                       Edit floor plan
                     </Link>
                   ) : null}
+                  {selectedRooms.length > 1 ? (
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      onClick={startCombine}
+                      title="Make one room of these, with one outline: for a space split into parts"
+                    >
+                      <Combine size={14} aria-hidden /> Combine into one room
+                    </button>
+                  ) : null}
                   <button type="button" className="btn-sm btn-danger" onClick={() => takeOff(validSelected)}>
                     Take off this floor
                   </button>
@@ -935,7 +1002,8 @@ export default function VenueMapPage() {
         <MazemapImport
           venueId={venueId}
           mazemap={mazemap}
-          have={new Set(venue.rooms.map((r) => r.floorplan?.mazemapPoiId).filter((id): id is number => id != null))}
+          have={new Set(venue.rooms.flatMap(mazemapIdsOf))}
+          waiting={new Set(roomsWaitingForPlans(venue).keys())}
           roomCount={venue.rooms.length}
           dirty={dirty}
           beforeImport={async () => (dirty ? save() : true)}
@@ -943,6 +1011,74 @@ export default function VenueMapPage() {
           onImported={afterImport}
         />
       ) : null}
+
+      {combining && venue ? (() => {
+        const parts = combining.roomIds.map((id) => venue.rooms.find((r) => r.id === id)).filter((r): r is NonNullable<typeof r> => Boolean(r));
+        const signs = parts.filter((r) => r.signage);
+        const others = parts.filter((r) => r.id !== combining.keepId);
+        const nameTaken = venue.rooms.some(
+          (r) => !combining.roomIds.includes(r.id) && r.name.trim().toLowerCase() === combining.name.trim().toLowerCase()
+        );
+        const blocked = signs.length > 1 || !combining.name.trim() || nameTaken;
+        return (
+          <Modal
+            title={`Combine ${parts.length} rooms into one`}
+            onClose={() => !combineBusy && setCombining(null)}
+            size="sm"
+            footer={
+              <>
+                <span className="spacer" />
+                <button type="button" disabled={combineBusy} onClick={() => setCombining(null)}>
+                  Cancel
+                </button>
+                <button type="button" className="btn-primary" disabled={combineBusy || blocked} onClick={() => void submitCombine()}>
+                  {combineBusy ? "Combining…" : "Combine rooms"}
+                </button>
+              </>
+            }
+          >
+            <form
+              className="stack"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!blocked) void submitCombine();
+              }}
+            >
+              <p style={{ margin: 0 }}>
+                One room with one outline, where they are now. Walls between them go, with any doors or windows on those walls; fixtures
+                stay where they are.
+              </p>
+              <Field label="Name" hint={nameTaken ? "Another room in this venue already has this name." : undefined}>
+                <input autoFocus value={combining.name} maxLength={200} onChange={(e) => setCombining({ ...combining, name: e.target.value })} />
+              </Field>
+              <Field
+                label="Keep"
+                hint="The room that stays, with its sign pack and anything else linked to it. The others' notes and details move to it."
+              >
+                <select value={combining.keepId} onChange={(e) => setCombining({ ...combining, keepId: e.target.value })}>
+                  {parts.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                      {r.signage ? " · sign pack" : ""}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {signs.length > 1 ? (
+                <Callout tone="warning">
+                  {signs.map((r) => r.name).join(" and ")} each have a sign pack. A room can only have one: merge or remove the others on the
+                  Venues page first.
+                </Callout>
+              ) : (
+                <p className="field-hint" style={{ margin: 0 }}>
+                  {others.map((r) => r.name).join(", ")} {others.length === 1 ? "is" : "are"} removed from the venue. Floor plans already made
+                  from {others.length === 1 ? "it" : "them"} keep their layout, but won&apos;t follow changes to this room.
+                </p>
+              )}
+            </form>
+          </Modal>
+        );
+      })() : null}
 
       {askDelete ? (
         <Modal

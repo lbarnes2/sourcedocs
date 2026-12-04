@@ -43,6 +43,8 @@ export interface VenueRoomFloorplan {
   trace?: RoomTrace;
   /** The MazeMap room it was brought in from, so importing again skips it. */
   mazemapPoiId?: number;
+  /** MazeMap rooms combined into it (rooms MazeMap splits that are one space), so importing again skips them too. */
+  mazemapAlsoPoiIds?: number[];
 }
 
 /** A room's place on the venue map (Floorplans tool). */

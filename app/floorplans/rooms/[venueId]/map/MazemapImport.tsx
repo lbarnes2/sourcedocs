@@ -9,7 +9,7 @@ import type { MazemapBuildingChoice, MazemapBuildingSummary, MazemapRoomChoice, 
 const CAMPUS_KEY = "floorplans.mazemapCampus";
 
 export interface MazemapImported {
-  added: Array<{ id: string; name: string; floorId: string }>;
+  added: Array<{ id: string; name: string; floorId: string; existing?: boolean }>;
   skipped: number;
   unusable: string[];
 }
@@ -86,6 +86,7 @@ export function MazemapImport({
   venueId,
   mazemap,
   have,
+  waiting,
   roomCount,
   dirty,
   beforeImport,
@@ -96,6 +97,8 @@ export function MazemapImport({
   mazemap: MazemapSettings;
   /** MazeMap rooms the venue already has. */
   have: Set<number>;
+  /** Names (lower case) of the venue's rooms with no floor plan yet: a MazeMap room with one of these goes into that room. */
+  waiting: Set<string>;
   /** Rooms the venue has now (a venue can have up to MAX_VENUE_ROOMS). */
   roomCount: number;
   /** The map has unsaved changes: they're saved first. */
@@ -331,6 +334,7 @@ export function MazemapImport({
                   {shownRooms.map((r) => {
                     const already = have.has(r.poiId);
                     const small = !already && r.area < MIN_ROOM_AREA_M2;
+                    const joins = !already && !small && waiting.has(r.name.trim().toLowerCase());
                     return (
                       <li key={r.poiId}>
                         <label className="check-row">
@@ -341,7 +345,7 @@ export function MazemapImport({
                               ? "Already added"
                               : small
                                 ? "Too small to plan"
-                                : [r.kind === "room" ? null : "Open area", `${Math.round(r.area)} m²`, r.capacity ? `${r.capacity} people` : null]
+                                : [joins ? "Into your room of this name" : null, r.kind === "room" ? null : "Open area", `${Math.round(r.area)} m²`, r.capacity ? `${r.capacity} people` : null]
                                   .filter(Boolean)
                                   .join(" · ")}
                           </span>

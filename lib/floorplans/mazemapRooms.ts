@@ -157,11 +157,24 @@ export function floorLabel(floorName: string): string {
 
 export interface MazemapImportResult {
   venue: Venue;
-  added: Array<{ id: string; name: string; floorId: string }>;
+  /** `existing`: the floor plan went into a room the venue already had (same name, no floor plan yet). */
+  added: Array<{ id: string; name: string; floorId: string; existing?: boolean }>;
   /** Already in the venue (by MazeMap room), so left alone. */
   skipped: number;
   /** Too small or not a proper outline. */
   unusable: string[];
+}
+
+/** The MazeMap rooms a venue room stands for: the one it came from, and any combined into it. */
+export function mazemapIdsOf(room: VenueRoom): number[] {
+  const fp = room.floorplan;
+  if (!fp) return [];
+  return [...(fp.mazemapPoiId != null ? [fp.mazemapPoiId] : []), ...(fp.mazemapAlsoPoiIds ?? [])];
+}
+
+/** Rooms waiting for a floor plan, by name: a MazeMap room with the same name goes into one of these. */
+export function roomsWaitingForPlans(venue: Venue): Map<string, VenueRoom> {
+  return new Map(venue.rooms.filter((r) => !r.floorplan).map((r) => [r.name.trim().toLowerCase(), r]));
 }
 
 /** Where the rooms already on the venue map end on the right, in metres; null when none are placed. */
@@ -188,7 +201,7 @@ export function withMazemapRooms(
   building: MazemapRoom[] = rooms,
   now = new Date().toISOString()
 ): MazemapImportResult {
-  const have = new Set(venue.rooms.map((r) => r.floorplan?.mazemapPoiId).filter((id): id is number => id != null));
+  const have = new Set(venue.rooms.flatMap(mazemapIdsOf));
   const wanted = rooms.filter((r) => !have.has(r.poiId));
   const skipped = rooms.length - wanted.length;
   if (!wanted.length) return { venue, added: [], skipped, unusable: [] };
@@ -202,8 +215,18 @@ export function withMazemapRooms(
   const usable = turned.filter((t) => t.ring.length >= 3 && Math.abs(polygonArea(t.ring)) >= MIN_ROOM_AREA_M2);
   const unusable = turned.filter((t) => !usable.includes(t)).map((t) => t.room.name);
   if (!usable.length) return { venue, added: [], skipped, unusable };
-  if (venue.rooms.length + usable.length > MAX_VENUE_ROOMS) {
-    throw new Error(`A venue can have up to ${MAX_VENUE_ROOMS} rooms; this would make ${venue.rooms.length + usable.length}. Pick fewer rooms.`);
+  // A room with the same name and no floor plan yet (one set up for its sign pack, say) takes the outline.
+  const waiting = roomsWaitingForPlans(venue);
+  const into = new Map<number, VenueRoom>();
+  for (const t of usable) {
+    const match = waiting.get(t.room.name.trim().toLowerCase());
+    if (!match) continue;
+    into.set(t.room.poiId, match);
+    waiting.delete(t.room.name.trim().toLowerCase());
+  }
+  const fresh = usable.length - into.size;
+  if (venue.rooms.length + fresh > MAX_VENUE_ROOMS) {
+    throw new Error(`A venue can have up to ${MAX_VENUE_ROOMS} rooms; this would make ${venue.rooms.length + fresh}. Pick fewer rooms.`);
   }
 
   let anchor: VenueMazemapAnchor;
@@ -239,24 +262,27 @@ export function withMazemapRooms(
   };
 
   const added: MazemapImportResult["added"] = [];
-  const newRooms: VenueRoom[] = usable.map(({ room, ring }) => {
+  const filled = new Map<string, VenueRoom>();
+  const newRooms: VenueRoom[] = [];
+  for (const { room, ring } of usable) {
     const label = floorLabel(room.floorName);
-    const name = uniqueName(room.name, label);
+    const existing = into.get(room.poiId);
+    const name = existing ? existing.name : uniqueName(room.name, label);
     const floorId = floorIdByLabel.get(label.toLowerCase())!;
     const shape = roomFromWorldPoints(
       ring.map((p) => ({ x: round((p.x + anchor.x) * UPM, 2), y: round((p.y + anchor.y) * UPM, 2) })),
       { name }
     );
-    const id = crypto.randomUUID();
-    added.push({ id, name, floorId });
-    const notes = [`From MazeMap: ${room.buildingName}, ${label}.`, room.capacity ? `MazeMap capacity: ${room.capacity}.` : ""]
+    const id = existing?.id ?? crypto.randomUUID();
+    added.push({ id, name, floorId, ...(existing ? { existing: true } : {}) });
+    const from = [`From MazeMap: ${room.buildingName}, ${label}.`, room.capacity ? `MazeMap capacity: ${room.capacity}.` : ""]
       .filter(Boolean)
       .join(" ");
-    return {
+    const made: VenueRoom = {
+      ...(existing ?? { fields: [] }),
       id,
       name,
-      notes,
-      fields: [],
+      notes: existing?.notes?.trim() ? `${existing.notes.trim()}\n\n${from}` : from,
       floorplan: {
         version: 1,
         updatedAt: now,
@@ -266,12 +292,14 @@ export function withMazemapRooms(
         mazemapPoiId: room.poiId
       }
     };
-  });
+    if (existing) filled.set(id, made);
+    else newRooms.push(made);
+  }
 
   return {
     venue: {
       ...venue,
-      rooms: [...venue.rooms, ...newRooms],
+      rooms: [...venue.rooms.map((r) => filled.get(r.id) ?? r), ...newRooms],
       floorplan: {
         wallThicknessM: venue.floorplan?.wallThicknessM ?? DEFAULT_WALL_THICKNESS_M,
         floors,
