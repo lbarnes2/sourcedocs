@@ -678,24 +678,32 @@ export default function VenueDetailPage() {
                           </button>
                           <span className="venue-room-badges">
                             {template ? (
-                              <span className="badge" title={`Floor plan, ${templateSizeText(template)}`}>
-                                <LayoutGrid size={11} aria-hidden /> Floor plan
+                              <span className="badge badge--icon" title={`Floor plan, ${templateSizeText(template)}`} aria-label="Has a floor plan">
+                                <LayoutGrid size={12} aria-hidden />
                               </span>
                             ) : null}
                             {roomPack ? (
-                              <span className="badge badge--pack" title="Sign pack: drag to move it">
+                              <span
+                                className="badge badge--pack"
+                                title={`Sign pack, ${signs} sign${signs === 1 ? "" : "s"}: drag to move it`}
+                                aria-label={`Sign pack, ${signs} sign${signs === 1 ? "" : "s"}`}
+                              >
                                 {packMover(room.id, true)}
-                                <Signpost size={11} aria-hidden /> {signs} sign{signs === 1 ? "" : "s"}
+                                <Signpost size={12} aria-hidden /> {signs}
                               </span>
                             ) : null}
                             {details ? (
-                              <span className="badge" title={room.fields.map((f) => f.label).filter(Boolean).join(", ")}>
-                                <ListPlus size={11} aria-hidden /> {details} detail{details === 1 ? "" : "s"}
+                              <span
+                                className="badge badge--icon"
+                                title={`${details} detail${details === 1 ? "" : "s"}: ${room.fields.map((f) => f.label).filter(Boolean).join(", ")}`}
+                                aria-label={`${details} detail${details === 1 ? "" : "s"}`}
+                              >
+                                <ListPlus size={12} aria-hidden /> {details}
                               </span>
                             ) : null}
                             {room.notes?.trim() ? (
-                              <span className="badge" title={room.notes}>
-                                <NotebookText size={11} aria-hidden /> Notes
+                              <span className="badge badge--icon" title={`Notes: ${room.notes}`} aria-label="Has notes">
+                                <NotebookText size={12} aria-hidden />
                               </span>
                             ) : null}
                           </span>

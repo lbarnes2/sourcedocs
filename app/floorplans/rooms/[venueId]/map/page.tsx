@@ -40,6 +40,8 @@ interface MapState {
   floors: VenueFloor[];
   wallThicknessM: number;
   placements: MapPlacements;
+  /** Rooms renamed here, by id, as typed (saved with the map). */
+  names: Record<string, string>;
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -100,9 +102,18 @@ export default function VenueMapPage() {
   const floor = floors[floorIndex] ?? null;
   const below = floorIndex > 0 ? floors[floorIndex - 1] : null;
 
+  /** The venue with the map's unsaved renames, for showing. */
+  const shownVenue = useMemo(() => {
+    if (!venue || !state) return venue;
+    const named = Object.entries(state.names).filter(([, n]) => n.trim());
+    if (!named.length) return venue;
+    const names = new Map(named.map(([id, n]) => [id, n.trim()]));
+    return { ...venue, rooms: venue.rooms.map((r) => (names.has(r.id) ? { ...r, name: names.get(r.id)! } : r)) };
+  }, [venue, state]);
+
   const objects = useMemo(
-    () => (venue && state && floorId ? floorObjects(venue, state.placements, floorId) : []),
-    [venue, state, floorId]
+    () => (shownVenue && state && floorId ? floorObjects(shownVenue, state.placements, floorId) : []),
+    [shownVenue, state, floorId]
   );
   const objectsRef = useRef<FloorplanCanvasObject[]>([]);
   objectsRef.current = objects;
@@ -111,8 +122,8 @@ export default function VenueMapPage() {
   const selectedRooms = rooms.filter((r) => validSelected.includes(r.id));
 
   const underObjects = useMemo(
-    () => (venue && state && below && showBelow ? floorObjects(venue, state.placements, below.id) : []),
-    [venue, state, below, showBelow]
+    () => (shownVenue && state && below && showBelow ? floorObjects(shownVenue, state.placements, below.id) : []),
+    [shownVenue, state, below, showBelow]
   );
   const underRef = useRef<FloorplanCanvasObject[]>([]);
   underRef.current = underObjects;
@@ -221,7 +232,7 @@ export default function VenueMapPage() {
         const settings = venueMapSettings(loaded);
         const placements = placementsOf(loaded, settings.floors);
         setVenue(loaded);
-        setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements });
+        setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements, names: {} });
         // Open on the first floor that has rooms on it.
         const used = settings.floors.find((f) => Object.values(placements).some((p) => p.floorId === f.id));
         setFloorId((used ?? settings.floors[0]).id);
@@ -365,6 +376,10 @@ export default function VenueMapPage() {
     }
   }
 
+  function renameRoom(id: string, name: string) {
+    commit((s) => ({ ...s, names: { ...s.names, [id]: name } }), `room-name:${id}`);
+  }
+
   function takeOff(ids: string[]) {
     if (!ids.length) return;
     commit((s) => {
@@ -444,7 +459,13 @@ export default function VenueMapPage() {
       const payload = {
         wallThicknessM: state.wallThicknessM,
         floors: state.floors.map((f, i) => ({ id: f.id, name: f.name.trim() || `Floor ${i + 1}` })),
-        positions: positionsForSave(venue, state.placements)
+        positions: positionsForSave(venue, state.placements),
+        // Renamed rooms; a name left empty keeps the room's old one.
+        names: Object.fromEntries(
+          Object.entries(state.names)
+            .map(([id, n]) => [id, n.trim()] as const)
+            .filter(([id, n]) => n && venue.rooms.some((r) => r.id === id && r.name !== n))
+        )
       };
       const res = await fetch(`/api/floorplans/venues/${encodeURIComponent(venue.id)}/map`, {
         method: "PUT",
@@ -455,7 +476,7 @@ export default function VenueMapPage() {
       const saved = ((await res.json()) as { venue: Venue }).venue;
       setVenue(saved);
       const settings = venueMapSettings(saved);
-      setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements: placementsOf(saved, settings.floors) });
+      setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements: placementsOf(saved, settings.floors), names: {} });
       setDirty(false);
       setNotice("Map saved.");
       return true;
@@ -474,7 +495,7 @@ export default function VenueMapPage() {
     const loaded = ((await res.json()) as { venue: Venue }).venue;
     const settings = venueMapSettings(loaded);
     setVenue(loaded);
-    setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements: placementsOf(loaded, settings.floors) });
+    setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements: placementsOf(loaded, settings.floors), names: {} });
     // Undo can't reach back past the import: the rooms are already saved.
     pastRef.current = [];
     futureRef.current = [];
@@ -526,7 +547,7 @@ export default function VenueMapPage() {
       const result = (await res.json()) as { venue: Venue; roomId: string; droppedOpenings: number };
       const settings = venueMapSettings(result.venue);
       setVenue(result.venue);
-      setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements: placementsOf(result.venue, settings.floors) });
+      setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements: placementsOf(result.venue, settings.floors), names: {} });
       // Undo can't reach back past it: it's saved.
       pastRef.current = [];
       futureRef.current = [];
@@ -662,10 +683,14 @@ export default function VenueMapPage() {
     </svg>
   ) : null;
 
-  const offMap = venue && state ? roomsOffMap(venue, state.placements) : [];
+  const offMap = shownVenue && state ? roomsOffMap(shownVenue, state.placements) : [];
   const noPlan = venue?.rooms.filter((r) => !r.floorplan) ?? [];
   const single = selectedRooms.length === 1 ? selectedRooms[0] : null;
   const singleTemplate = single ? venue?.rooms.find((r) => r.id === single.id) : undefined;
+  const singleNameTaken = Boolean(
+    single &&
+      shownVenue?.rooms.some((r) => r.id !== single.id && r.name.trim().toLowerCase() === (single.name ?? "").trim().toLowerCase())
+  );
   const roomHref = (roomId: string) => `/floorplans/rooms/${encodeURIComponent(venueId)}/${encodeURIComponent(roomId)}`;
 
   return (
@@ -819,6 +844,26 @@ export default function VenueMapPage() {
               description={single && singleTemplate ? templateSizeText(templateOf(singleTemplate)!) : "Drag to move them together."}
             >
               <div className="stack">
+                {single ? (
+                  <Field
+                    label="Name"
+                    hint={
+                      singleNameTaken
+                        ? "Another room in this venue already has this name."
+                        : "Saved with the map. It's the room's name everywhere: on the Venues page, its floor plan and signs."
+                    }
+                  >
+                    <input
+                      value={state.names[single.id] ?? single.name ?? ""}
+                      maxLength={200}
+                      aria-label="Room name"
+                      onChange={(e) => renameRoom(single.id, e.target.value)}
+                      onBlur={(e) => {
+                        if (!e.target.value.trim()) renameRoom(single.id, venue?.rooms.find((r) => r.id === single.id)?.name ?? "");
+                      }}
+                    />
+                  </Field>
+                ) : null}
                 {single ? (
                   <div className="form-grid">
                     <Field label="From the left (m)">

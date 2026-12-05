@@ -309,7 +309,9 @@ export const venueMapSchema = z.object({
   positions: z.record(
     mapIdSchema,
     z.object({ floorId: mapIdSchema, x: z.number().finite().min(-100_000).max(100_000), y: z.number().finite().min(-100_000).max(100_000) }).nullable()
-  )
+  ),
+  /** Rooms renamed on the map. */
+  names: z.record(mapIdSchema, z.string().trim().min(1, "Give every room a name.").max(200)).optional()
 });
 
 export type VenueMapPayload = z.infer<typeof venueMapSchema>;

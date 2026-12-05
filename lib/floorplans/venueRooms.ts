@@ -99,8 +99,18 @@ export function withRoomTemplate(
   };
 }
 
+/** A room with a new name, on its floor plan's room too when that carries one. */
+function withRoomName(room: VenueRoom, name: string): VenueRoom {
+  const plan = room.floorplan;
+  return {
+    ...room,
+    name,
+    ...(plan ? { floorplan: plan.room.name != null ? { ...plan, room: { ...plan.room, name } } : plan } : {})
+  };
+}
+
 /**
- * Save the venue map: its floors and wall thickness, and where rooms sit. A room listed with null comes
+ * Save the venue map: its floors and wall thickness, where rooms sit, and rooms renamed on it. A room listed with null comes
  * off the map; a room not listed keeps its place. A place on a floor that's no longer there is dropped.
  */
 export function withVenueMap(venue: Venue, map: VenueMapPayload): Venue {
@@ -113,7 +123,9 @@ export function withVenueMap(venue: Venue, map: VenueMapPayload): Venue {
       floors: map.floors,
       ...(venue.floorplan?.mazemap ? { mazemap: venue.floorplan.mazemap } : {})
     },
-    rooms: venue.rooms.map((room) => {
+    rooms: venue.rooms.map((original) => {
+      const renamed = map.names?.[original.id];
+      const room = renamed && renamed !== original.name ? withRoomName(original, renamed) : original;
       if (!room.floorplan) return room;
       const listed = Object.prototype.hasOwnProperty.call(map.positions, room.id) ? map.positions[room.id] : undefined;
       let position = listed === undefined ? room.floorplan.mapPosition : (listed ?? undefined);
