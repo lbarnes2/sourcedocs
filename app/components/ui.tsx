@@ -301,6 +301,11 @@ export function Switch({
 
 /** Open dialogs, outermost first: only the top one reacts to Escape and Tab. */
 const modalStack: symbol[] = [];
+
+/** A dialog is open: page-level keyboard shortcuts should leave the page behind it alone. */
+export function isDialogOpen(): boolean {
+  return modalStack.length > 0;
+}
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 

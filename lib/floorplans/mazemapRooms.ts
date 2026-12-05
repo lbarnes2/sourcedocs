@@ -144,13 +144,38 @@ const FLOOR_WORDS: Record<string, string> = {
   M: "Mezzanine"
 };
 
-/** MazeMap's short floor names ("1", "G", "LG") as floor names for the venue map. */
+/** Floors by number, named as the venue map's Add floor names them. */
+const ORDINALS = ["Ground", "First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth", "Tenth"];
+
+/** MazeMap's short floor names ("1", "G", "LG") as floor names for the venue map: "1" is "First floor". */
 export function floorLabel(floorName: string): string {
   const name = floorName.trim();
   const word = FLOOR_WORDS[name.toUpperCase()];
   if (word) return word;
+  if (/^\d+$/.test(name) && Number(name) < ORDINALS.length) return `${ORDINALS[Number(name)]} floor`;
   if (/^-?\d+[A-Za-z]*$/.test(name)) return `Floor ${name}`;
   return name || "Unnamed floor";
+}
+
+/** Which storey a floor name means (0 ground, 1 first, -1 basement…), or null when it doesn't say. */
+export function floorLevel(name: string): number | null {
+  const n = name.trim().toLowerCase().replace(/\s+/g, " ");
+  const number = /^(?:floor |level )?(-?\d+)$/.exec(n);
+  if (number) return Number(number[1]);
+  const ordinal = /^(\w+) floor$/.exec(n);
+  const at = ordinal ? ORDINALS.findIndex((o) => o.toLowerCase() === ordinal[1]) : -1;
+  if (at >= 0) return at;
+  if (n === "g" || n === "gf" || n === "ground") return 0;
+  if (n === "basement" || n === "b") return -1;
+  if (n === "lower ground floor" || n === "lower ground" || n === "lg") return -0.5;
+  if (n === "upper ground floor" || n === "upper ground" || n === "ug" || n === "mezzanine" || n === "m") return 0.5;
+  return null;
+}
+
+/** Floor names that mean the same storey ("Floor 1", "1", "First floor") match. */
+function floorKey(name: string): string {
+  const level = floorLevel(name);
+  return level == null ? name.trim().toLowerCase() : `#${level}`;
 }
 
 /* ---------- into a venue ---------- */
@@ -208,9 +233,10 @@ export function withMazemapRooms(
 
   const origin = venue.floorplan?.mazemap ?? { lon: wanted[0].outline[0][0], lat: wanted[0].outline[0][1] };
   const project = projectFrom(origin);
-  const flat = wanted.map((r) => ({ room: r, ring: simplifyRing(r.outline.map(project)) }));
   const angle = venue.floorplan?.mazemap?.angle ?? squaringAngle(building.map((r) => simplifyRing(r.outline.map(project))));
-  const turned = flat.map((f) => ({ ...f, ring: cleanCorners(squareUp(f.ring.map((p) => turn(p, angle)))) }));
+  /** A MazeMap room's outline in metres, turned square to the grid and tidied. */
+  const ringOf = (r: MazemapRoom) => cleanCorners(squareUp(simplifyRing(r.outline.map(project)).map((p) => turn(p, angle))));
+  const turned = wanted.map((room) => ({ room, ring: ringOf(room) }));
 
   const usable = turned.filter((t) => t.ring.length >= 3 && Math.abs(polygonArea(t.ring)) >= MIN_ROOM_AREA_M2);
   const unusable = turned.filter((t) => !usable.includes(t)).map((t) => t.room.name);
@@ -240,17 +266,54 @@ export function withMazemapRooms(
     anchor = { lon: origin.lon, lat: origin.lat, angle, x: round((edge == null ? 0 : edge + GAP_M) - minX), y: round(-minY) };
   }
 
-  // Floors: matched by name, otherwise added (in MazeMap's order, above the ones already there).
-  const hadMap = Boolean(venue.floorplan?.floors.length);
-  const floors: VenueFloor[] = hadMap ? [...venue.floorplan!.floors] : [];
-  const floorIdByLabel = new Map(floors.map((f) => [f.name.trim().toLowerCase(), f.id]));
+  // Floors: matched by the storey their names mean ("Floor 1" is "First floor"), otherwise added in their
+  // place among the venue's floors (lowest first), or on top when the names don't say which storey.
+  const floors: VenueFloor[] = [...(venue.floorplan?.floors ?? [])];
+  const floorIdByKey = new Map(floors.map((f) => [floorKey(f.name), f.id]));
   const newFloors = [...new Map(usable.map((t) => [floorLabel(t.room.floorName), t.room.z])).entries()].sort((a, b) => a[1] - b[1]);
   for (const [label] of newFloors) {
-    if (floorIdByLabel.has(label.toLowerCase())) continue;
+    if (floorIdByKey.has(floorKey(label))) continue;
     const floor = { id: crypto.randomUUID(), name: label };
-    floors.push(floor);
-    floorIdByLabel.set(label.toLowerCase(), floor.id);
+    const level = floorLevel(label);
+    const above = level == null ? -1 : floors.findIndex((f) => (floorLevel(f.name) ?? -Infinity) > level);
+    if (above < 0) floors.push(floor);
+    else floors.splice(above, 0, floor);
+    floorIdByKey.set(floorKey(label), floor.id);
   }
+
+  // Where the anchor puts a room's origin on the map, in metres.
+  const toMap = (ring: Point[]) => ring.map((p) => ({ x: round((p.x + anchor.x) * UPM, 2), y: round((p.y + anchor.y) * UPM, 2) }));
+  // Rooms from this building already on the map may have been moved since they came in (the whole
+  // building dragged across, say): new rooms go where they'd be with them, not where the building first was.
+  // Worked out per floor from where those rooms are against where they came in; the middle value, so a
+  // room moved on its own doesn't pull the rest.
+  const fromMazemap = new Map(building.map((r) => [r.poiId, r]));
+  const moves: Array<{ floorId: string; x: number; y: number }> = [];
+  for (const r of venue.rooms) {
+    const fp = r.floorplan;
+    // A combined room's outline isn't MazeMap's any more, so it can't say how far it moved.
+    if (!fp?.mapPosition || fp.mazemapPoiId == null || fp.mazemapAlsoPoiIds?.length) continue;
+    const source = fromMazemap.get(fp.mazemapPoiId);
+    if (!source) continue;
+    const ring = ringOf(source);
+    if (ring.length < 3) continue;
+    const was = roomFromWorldPoints(toMap(ring));
+    moves.push({ floorId: fp.mapPosition.floorId, x: fp.mapPosition.x - was.x / UPM, y: fp.mapPosition.y - was.y / UPM });
+  }
+  const middle = (values: number[]) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    const m = sorted.length >> 1;
+    return sorted.length % 2 ? sorted[m] : (sorted[m - 1] + sorted[m]) / 2;
+  };
+  const movedBy = (floorId: string) => {
+    const here = moves.filter((m) => m.floorId === floorId);
+    const list = here.length ? here : moves;
+    if (!list.length) return { x: 0, y: 0 };
+    const x = middle(list.map((m) => m.x));
+    const y = middle(list.map((m) => m.y));
+    // Rounding, not a move.
+    return Math.hypot(x, y) < 0.05 ? { x: 0, y: 0 } : { x, y };
+  };
 
   const taken = new Set(venue.rooms.map((r) => r.name.trim().toLowerCase()));
   const uniqueName = (name: string, floor: string) => {
@@ -268,11 +331,9 @@ export function withMazemapRooms(
     const label = floorLabel(room.floorName);
     const existing = into.get(room.poiId);
     const name = existing ? existing.name : uniqueName(room.name, label);
-    const floorId = floorIdByLabel.get(label.toLowerCase())!;
-    const shape = roomFromWorldPoints(
-      ring.map((p) => ({ x: round((p.x + anchor.x) * UPM, 2), y: round((p.y + anchor.y) * UPM, 2) })),
-      { name }
-    );
+    const floorId = floorIdByKey.get(floorKey(label))!;
+    const shape = roomFromWorldPoints(toMap(ring), { name });
+    const moved = movedBy(floorId);
     const id = existing?.id ?? crypto.randomUUID();
     added.push({ id, name, floorId, ...(existing ? { existing: true } : {}) });
     const from = [`From MazeMap: ${room.buildingName}, ${label}.`, room.capacity ? `MazeMap capacity: ${room.capacity}.` : ""]
@@ -288,7 +349,7 @@ export function withMazemapRooms(
         updatedAt: now,
         room: { ...shape, x: 0, y: 0 },
         fixtures: [],
-        mapPosition: { floorId, x: round(shape.x / UPM), y: round(shape.y / UPM) },
+        mapPosition: { floorId, x: round(shape.x / UPM + moved.x), y: round(shape.y / UPM + moved.y) },
         mazemapPoiId: room.poiId
       }
     };

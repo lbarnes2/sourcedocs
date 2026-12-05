@@ -218,10 +218,6 @@ export function combineRooms(venue: Venue, roomIds: string[], keepId: string, na
   }
   const trimmed = name.trim();
   if (!trimmed) throw new CombineError("Give the combined room a name.");
-  const others = new Set(ids);
-  if (venue.rooms.some((r) => !others.has(r.id) && r.name.trim().toLowerCase() === trimmed.toLowerCase())) {
-    throw new CombineError(`This venue already has a room called ${trimmed}.`);
-  }
 
   const wallM = venue.floorplan?.wallThicknessM ?? 0.3;
   const tolerance = Math.max(0.15, wallM + 0.05) * UPM;

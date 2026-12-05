@@ -1,7 +1,7 @@
 "use client";
 
 import { RefreshCw } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Callout, Field, Modal, Tabs } from "@/app/components/ui";
 import { MAX_VENUE_ROOMS, MIN_ROOM_AREA_M2 } from "@/lib/floorplans/mazemapRooms";
 import { readResponseError } from "@/lib/http/readError";
@@ -137,9 +137,13 @@ export function MazemapImport({
   /** When the saved copy of the campus was fetched from MazeMap. */
   const [fetchedAt, setFetchedAt] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  /** Counts building requests, so an answer for a building that's no longer picked is ignored. */
+  const buildingRequest = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
+    buildingRequest.current += 1;
+    setLoadingBuilding(false);
     setBuildings(null);
     setBuildingId(null);
     setBuilding(null);
@@ -196,6 +200,8 @@ export function MazemapImport({
   }
 
   async function chooseBuilding(id: number, options: { keepPicks?: boolean } = {}) {
+    const request = ++buildingRequest.current;
+    const current = () => request === buildingRequest.current;
     setBuildingId(id);
     if (!options.keepPicks) {
       setBuilding(null);
@@ -208,12 +214,13 @@ export function MazemapImport({
       const res = await fetch(`/api/mazemap/rooms?campusId=${campusId}&buildingId=${id}`);
       if (!res.ok) throw new Error(await readResponseError(res, "Couldn't load the building from MazeMap."));
       const next = ((await res.json()) as { building: MazemapBuildingChoice }).building;
+      if (!current()) return;
       setBuilding(next);
       if (!options.keepPicks || !next.floors.some((f) => f.label === floorLabel)) setFloorLabel(next.floors[0]?.label ?? "");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't load the building from MazeMap.");
+      if (current()) setError(e instanceof Error ? e.message : "Couldn't load the building from MazeMap.");
     } finally {
-      setLoadingBuilding(false);
+      if (current()) setLoadingBuilding(false);
     }
   }
 
@@ -275,7 +282,8 @@ export function MazemapImport({
     <Modal
       title="Import rooms from MazeMap"
       size="xl"
-      onClose={onClose}
+      // Rooms being added are added whatever happens here: the dialog stays until they're in.
+      onClose={() => !importing && onClose()}
       footer={
         <>
           <span className={`field-hint mm-foot-hint${tooMany ? " mm-foot-hint--warn" : ""}`}>
@@ -283,7 +291,7 @@ export function MazemapImport({
               ? `A venue can have up to ${MAX_VENUE_ROOMS} rooms, so this one has room for ${space} more. Pick fewer.`
               : `${dirty ? "Your map changes are saved first. " : ""}Rooms come in placed as they are in the building, without doors or windows.`}
           </span>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" onClick={onClose} disabled={importing}>
             Cancel
           </button>
           <button type="button" className="btn-primary" disabled={importing || !pickedHere.length || tooMany} onClick={() => void runImport()}>

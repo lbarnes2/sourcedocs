@@ -4751,6 +4751,14 @@ button.venue-room-title {
 }
 
 /* Notes and details: an icon (and count), with what they say on hover. */
+.venue-room-warn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 0;
+  color: var(--warning);
+}
+
 .badge--icon {
   padding: 0 6px;
 }

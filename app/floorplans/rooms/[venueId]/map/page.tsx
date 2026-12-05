@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowDown, ArrowLeft, ArrowUp, Combine, Hand, Layers, MapPinned, Maximize, MousePointer2, PencilRuler, Plus, Redo2, Save, Trash2, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Callout, Field, Modal, Section, Tabs, Toasts } from "@/app/components/ui";
+import { Callout, Field, Modal, Section, Tabs, Toasts, isDialogOpen } from "@/app/components/ui";
+import { useLeaveGuard } from "@/app/components/useLeaveGuard";
 import { FloorplanCanvas, type CanvasView, clampZoom } from "@/app/floorplans/FloorplanCanvas";
 import { NumericInput } from "@/app/floorplans/NumericInput";
 import { MazemapImport, type MazemapImported } from "./MazemapImport";
@@ -33,6 +34,7 @@ import type { AppSettings, MazemapSettings } from "@/types/appSettings";
 const UPM = ROOM_TEMPLATE_UNITS_PER_METRE;
 const GRID = UPM / 2;
 const MAX_HISTORY = 100;
+const DUPLICATE_NAME_HINT = "Another room in this venue already has this name. That's allowed, but they'll be hard to tell apart.";
 const FLOOR_NAMES = ["Ground floor", "First floor", "Second floor", "Third floor", "Fourth floor", "Fifth floor"];
 
 /** Everything the map editor changes, kept together so one undo step covers any of it. */
@@ -110,6 +112,12 @@ export default function VenueMapPage() {
     const names = new Map(named.map(([id, n]) => [id, n.trim()]));
     return { ...venue, rooms: venue.rooms.map((r) => (names.has(r.id) ? { ...r, name: names.get(r.id)! } : r)) };
   }, [venue, state]);
+
+  /** Another room (not one of `except`) already has this name, as shown on the map. Allowed, but worth a warning. */
+  function nameUsedByAnother(name: string, except: string[]): boolean {
+    const key = name.trim().toLowerCase();
+    return Boolean(key && shownVenue?.rooms.some((r) => !except.includes(r.id) && r.name.trim().toLowerCase() === key));
+  }
 
   const objects = useMemo(
     () => (shownVenue && state && floorId ? floorObjects(shownVenue, state.placements, floorId) : []),
@@ -324,7 +332,7 @@ export default function VenueMapPage() {
   function onRoomDrawn(points: Point[] | null) {
     setRoomDraw(false);
     if (!points || points.length < 3 || !venue) return;
-    const taken = new Set(venue.rooms.map((r) => r.name.trim().toLowerCase()));
+    const taken = new Set((shownVenue ?? venue).rooms.map((r) => r.name.trim().toLowerCase()));
     let n = venue.rooms.length + 1;
     while (taken.has(`room ${n}`)) n += 1;
     setDrawn({ points, name: `Room ${n}` });
@@ -488,6 +496,8 @@ export default function VenueMapPage() {
     }
   }
 
+  useLeaveGuard(dirty, save, "Save your changes to the map and carry on?");
+
   /** Rooms came in from MazeMap (already saved): load the venue again and show them. */
   async function afterImport(result: MazemapImported) {
     const res = await fetch(`/api/venues/${encodeURIComponent(venueId)}`);
@@ -577,6 +587,8 @@ export default function VenueMapPage() {
 
   const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
   keyHandlerRef.current = (event: KeyboardEvent) => {
+    // A dialog's keys are its own: Backspace there mustn't take rooms off the map behind it.
+    if (isDialogOpen()) return;
     const meta = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
     if (meta && key === "s") {
@@ -687,10 +699,7 @@ export default function VenueMapPage() {
   const noPlan = venue?.rooms.filter((r) => !r.floorplan) ?? [];
   const single = selectedRooms.length === 1 ? selectedRooms[0] : null;
   const singleTemplate = single ? venue?.rooms.find((r) => r.id === single.id) : undefined;
-  const singleNameTaken = Boolean(
-    single &&
-      shownVenue?.rooms.some((r) => r.id !== single.id && r.name.trim().toLowerCase() === (single.name ?? "").trim().toLowerCase())
-  );
+  const singleNameTaken = Boolean(single && nameUsedByAnother(single.name ?? "", [single.id]));
   const roomHref = (roomId: string) => `/floorplans/rooms/${encodeURIComponent(venueId)}/${encodeURIComponent(roomId)}`;
 
   return (
@@ -849,7 +858,7 @@ export default function VenueMapPage() {
                     label="Name"
                     hint={
                       singleNameTaken
-                        ? "Another room in this venue already has this name."
+                        ? DUPLICATE_NAME_HINT
                         : "Saved with the map. It's the room's name everywhere: on the Venues page, its floor plan and signs."
                     }
                   >
@@ -1036,7 +1045,10 @@ export default function VenueMapPage() {
               void createDrawnRoom();
             }}
           >
-            <Field label="Room name" hint={`It goes on ${floor?.name.trim() || "this floor"} where you drew it. Add doors and fixtures in its floor plan.`}>
+            <Field
+              label="Room name"
+              hint={nameUsedByAnother(drawn.name, []) ? DUPLICATE_NAME_HINT : `It goes on ${floor?.name.trim() || "this floor"} where you drew it. Add doors and fixtures in its floor plan.`}
+            >
               <input autoFocus value={drawn.name} maxLength={200} onChange={(e) => setDrawn({ ...drawn, name: e.target.value })} />
             </Field>
           </form>
@@ -1057,14 +1069,13 @@ export default function VenueMapPage() {
         />
       ) : null}
 
-      {combining && venue ? (() => {
-        const parts = combining.roomIds.map((id) => venue.rooms.find((r) => r.id === id)).filter((r): r is NonNullable<typeof r> => Boolean(r));
+      {combining && shownVenue ? (() => {
+        // Names as shown on the map, renames not yet saved included.
+        const parts = combining.roomIds.map((id) => shownVenue.rooms.find((r) => r.id === id)).filter((r): r is NonNullable<typeof r> => Boolean(r));
         const signs = parts.filter((r) => r.signage);
         const others = parts.filter((r) => r.id !== combining.keepId);
-        const nameTaken = venue.rooms.some(
-          (r) => !combining.roomIds.includes(r.id) && r.name.trim().toLowerCase() === combining.name.trim().toLowerCase()
-        );
-        const blocked = signs.length > 1 || !combining.name.trim() || nameTaken;
+        const nameTaken = nameUsedByAnother(combining.name, combining.roomIds);
+        const blocked = signs.length > 1 || !combining.name.trim();
         return (
           <Modal
             title={`Combine ${parts.length} rooms into one`}
@@ -1093,7 +1104,7 @@ export default function VenueMapPage() {
                 One room with one outline, where they are now. Walls between them go, with any doors or windows on those walls; fixtures
                 stay where they are.
               </p>
-              <Field label="Name" hint={nameTaken ? "Another room in this venue already has this name." : undefined}>
+              <Field label="Name" hint={nameTaken ? DUPLICATE_NAME_HINT : undefined}>
                 <input autoFocus value={combining.name} maxLength={200} onChange={(e) => setCombining({ ...combining, name: e.target.value })} />
               </Field>
               <Field
@@ -1144,7 +1155,7 @@ export default function VenueMapPage() {
         >
           <p style={{ margin: 0 }}>
             Its {roomsOn(askDelete.id)} room{roomsOn(askDelete.id) === 1 ? "" : "s"} go back to “Not on a floor”. Their floor plans aren&apos;t
-            changed, and you can undo this until you leave the page.
+            changed, and you can undo this.
           </p>
         </Modal>
       ) : null}

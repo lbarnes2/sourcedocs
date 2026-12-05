@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Hand, ImagePlus, Maximize, MousePointer2, PencilRuler, Redo2, RulerDimensionLine, Save, Shapes, Square, Type, Undo2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Callout, Dropzone, Field, Section, Switch, Toasts } from "@/app/components/ui";
+import { useLeaveGuard } from "@/app/components/useLeaveGuard";
 import { FloorplanCanvas, type CanvasView, clampZoom } from "@/app/floorplans/FloorplanCanvas";
 import { Inspector } from "@/app/floorplans/Inspector";
 import { MenuButton, MenuItem, MenuSeparator } from "@/app/floorplans/Menu";
@@ -384,16 +385,17 @@ export default function RoomTemplateEditorPage() {
 
   /* ---------- save ---------- */
 
-  async function save() {
+  /** Save the room; false when it couldn't be (nothing to save yet, or the save failed). */
+  async function save(): Promise<boolean> {
     // Named here, or on the room itself while it was selected: either counts.
     const roomName = name.trim() || room?.name?.trim() || "";
     if (!roomName) {
       setError("Give the room a name first.");
-      return;
+      return false;
     }
     if (roomCount !== 1 || !room) {
       setError(roomCount ? "A room template holds one room. Delete the extra rooms first." : "Draw the room's walls first.");
-      return;
+      return false;
     }
     const fixtures = objectsRef.current.filter((o) => o.id !== room.id && isFixtureType(o));
     const content = templateContentFromPlan({ ...room, name: roomName }, fixtures, UPM);
@@ -450,12 +452,16 @@ export default function RoomTemplateEditorPage() {
       setSelectedIds([...ids]);
       if (params.roomId === "new") router.replace(`/floorplans/rooms/${venueId}/${saved.id}`);
       setIsNew(false);
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the room.");
+      return false;
     } finally {
       setSaving(false);
     }
   }
+
+  useLeaveGuard(dirty, save, "Save your changes to this room and carry on?");
 
   /* ---------- keyboard ---------- */
 
@@ -581,6 +587,7 @@ export default function RoomTemplateEditorPage() {
         return `${f(b.maxX - b.minX)} × ${f(b.maxY - b.minY)} m · ${(polygonArea(room.points) / (UPM * UPM)).toFixed(0)} m²`;
       })()
     : null;
+  const venueHref = `/venues/${encodeURIComponent(venueId)}`;
   const fixtureCount = room ? objects.filter((o) => o.id !== room.id && isFixtureType(o)).length : 0;
 
   return (
@@ -592,7 +599,7 @@ export default function RoomTemplateEditorPage() {
               Venues
             </Link>{" "}
             ›{" "}
-            <Link className="text-link" href={`/venues/${encodeURIComponent(venueId)}`}>
+            <Link className="text-link" href={venueHref}>
               {venue?.name ?? "…"}
             </Link>{" "}
             › Floor plan
@@ -600,7 +607,7 @@ export default function RoomTemplateEditorPage() {
           <h1>{name.trim() || (isNew ? "New room" : "Room")}</h1>
         </div>
         <div className="page-header-actions">
-          <Link href={`/venues/${encodeURIComponent(venueId)}`} className="btn">
+          <Link href={venueHref} className="btn">
             <ArrowLeft size={15} aria-hidden /> Back
           </Link>
           <button type="button" className="btn-primary" disabled={saving || !venue} onClick={() => void save()} title="Save the room (⌘S)">
