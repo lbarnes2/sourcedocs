@@ -162,6 +162,27 @@ export interface FloorplanRoomTemplate {
   fixtures: FloorplanCanvasObject[];
   /** Where the room sits on its venue's map, if it's on one of the venue's floors. */
   mapPosition?: VenueMapPosition;
+  /** An image of the room (a floor plan, a screenshot) kept under it to trace over. */
+  trace?: RoomTrace;
+}
+
+/**
+ * An image kept under a room template to trace the walls over. It's only shown in the room editor: never
+ * on plans or in print, and changing it doesn't change the room's version.
+ */
+export interface RoomTrace {
+  /** Storage key of the image. */
+  key: string;
+  /** Its top-left corner and size in template units, relative to the room's origin. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Set once two points on it have been given a real distance. */
+  scaled?: boolean;
+  /** 0.1 to 1 (default 0.5). */
+  opacity?: number;
+  hidden?: boolean;
 }
 
 export interface FloorplanVenue {

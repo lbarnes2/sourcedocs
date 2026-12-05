@@ -2,15 +2,16 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowDown, ArrowLeft, ArrowUp, Hand, Layers, Maximize, MousePointer2, PencilRuler, Plus, Redo2, Save, Trash2, Undo2 } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Combine, Hand, Layers, MapPinned, Maximize, MousePointer2, PencilRuler, Plus, Redo2, Save, Trash2, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Callout, Field, Modal, Section, Tabs, Toasts } from "@/app/components/ui";
 import { FloorplanCanvas, type CanvasView, clampZoom } from "@/app/floorplans/FloorplanCanvas";
 import { NumericInput } from "@/app/floorplans/NumericInput";
+import { MazemapImport, type MazemapImported } from "./MazemapImport";
 import { RoomThumb, templateSizeText } from "@/app/floorplans/RoomThumb";
 import { objectsPrintBounds, unionBounds } from "@/lib/floorplans/geometry";
 import { objectPolygon } from "@/lib/floorplans/measure";
-import { roomFromWorldPoints, roomWorldPoints, type Point } from "@/lib/floorplans/room";
+import { polygonArea, roomFromWorldPoints, roomWorldPoints, type Point } from "@/lib/floorplans/room";
 import { ROOM_TEMPLATE_UNITS_PER_METRE, templateContentFromPlan } from "@/lib/floorplans/roomTemplates";
 import {
   floorObjects,
@@ -23,9 +24,11 @@ import {
   venueMapSettings,
   type MapPlacements
 } from "@/lib/floorplans/venueMap";
+import { mazemapIdsOf, roomsWaitingForPlans } from "@/lib/floorplans/mazemapRooms";
 import { templateOf } from "@/lib/floorplans/venueRooms";
 import { readResponseError } from "@/lib/http/readError";
 import type { FloorplanCanvasObject, FloorplanRoomObject, FloorplanRoomTemplate, Venue, VenueFloor } from "@/types";
+import type { AppSettings, MazemapSettings } from "@/types/appSettings";
 
 const UPM = ROOM_TEMPLATE_UNITS_PER_METRE;
 const GRID = UPM / 2;
@@ -37,6 +40,8 @@ interface MapState {
   floors: VenueFloor[];
   wallThicknessM: number;
   placements: MapPlacements;
+  /** Rooms renamed here, by id, as typed (saved with the map). */
+  names: Record<string, string>;
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -80,6 +85,12 @@ export default function VenueMapPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  /** The organisation's MazeMap, when one is connected on the Settings page. */
+  const [mazemap, setMazemap] = useState<MazemapSettings | null>(null);
+  const [importing, setImporting] = useState(false);
+  /** Selected rooms being combined into one: which keeps its id (and sign pack), and the name. */
+  const [combining, setCombining] = useState<{ roomIds: string[]; keepId: string; name: string } | null>(null);
+  const [combineBusy, setCombineBusy] = useState(false);
 
   const pastRef = useRef<MapState[]>([]);
   const futureRef = useRef<MapState[]>([]);
@@ -91,9 +102,18 @@ export default function VenueMapPage() {
   const floor = floors[floorIndex] ?? null;
   const below = floorIndex > 0 ? floors[floorIndex - 1] : null;
 
+  /** The venue with the map's unsaved renames, for showing. */
+  const shownVenue = useMemo(() => {
+    if (!venue || !state) return venue;
+    const named = Object.entries(state.names).filter(([, n]) => n.trim());
+    if (!named.length) return venue;
+    const names = new Map(named.map(([id, n]) => [id, n.trim()]));
+    return { ...venue, rooms: venue.rooms.map((r) => (names.has(r.id) ? { ...r, name: names.get(r.id)! } : r)) };
+  }, [venue, state]);
+
   const objects = useMemo(
-    () => (venue && state && floorId ? floorObjects(venue, state.placements, floorId) : []),
-    [venue, state, floorId]
+    () => (shownVenue && state && floorId ? floorObjects(shownVenue, state.placements, floorId) : []),
+    [shownVenue, state, floorId]
   );
   const objectsRef = useRef<FloorplanCanvasObject[]>([]);
   objectsRef.current = objects;
@@ -102,8 +122,8 @@ export default function VenueMapPage() {
   const selectedRooms = rooms.filter((r) => validSelected.includes(r.id));
 
   const underObjects = useMemo(
-    () => (venue && state && below && showBelow ? floorObjects(venue, state.placements, below.id) : []),
-    [venue, state, below, showBelow]
+    () => (shownVenue && state && below && showBelow ? floorObjects(shownVenue, state.placements, below.id) : []),
+    [shownVenue, state, below, showBelow]
   );
   const underRef = useRef<FloorplanCanvasObject[]>([]);
   underRef.current = underObjects;
@@ -212,7 +232,7 @@ export default function VenueMapPage() {
         const settings = venueMapSettings(loaded);
         const placements = placementsOf(loaded, settings.floors);
         setVenue(loaded);
-        setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements });
+        setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements, names: {} });
         // Open on the first floor that has rooms on it.
         const used = settings.floors.find((f) => Object.values(placements).some((p) => p.floorId === f.id));
         setFloorId((used ?? settings.floors[0]).id);
@@ -225,6 +245,18 @@ export default function VenueMapPage() {
       cancelled = true;
     };
   }, [venueId, setState, zoomToFit]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const res = await fetch("/api/settings").catch(() => null);
+      if (!res?.ok || cancelled) return;
+      setMazemap(((await res.json()) as AppSettings).mazemap ?? null);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Leaving with unsaved changes asks first.
   useEffect(() => {
@@ -344,6 +376,10 @@ export default function VenueMapPage() {
     }
   }
 
+  function renameRoom(id: string, name: string) {
+    commit((s) => ({ ...s, names: { ...s.names, [id]: name } }), `room-name:${id}`);
+  }
+
   function takeOff(ids: string[]) {
     if (!ids.length) return;
     commit((s) => {
@@ -415,15 +451,21 @@ export default function VenueMapPage() {
 
   /* ---------- save ---------- */
 
-  async function save() {
-    if (!venue || !state) return;
+  async function save(): Promise<boolean> {
+    if (!venue || !state) return false;
     setSaving(true);
     setError("");
     try {
       const payload = {
         wallThicknessM: state.wallThicknessM,
         floors: state.floors.map((f, i) => ({ id: f.id, name: f.name.trim() || `Floor ${i + 1}` })),
-        positions: positionsForSave(venue, state.placements)
+        positions: positionsForSave(venue, state.placements),
+        // Renamed rooms; a name left empty keeps the room's old one.
+        names: Object.fromEntries(
+          Object.entries(state.names)
+            .map(([id, n]) => [id, n.trim()] as const)
+            .filter(([id, n]) => n && venue.rooms.some((r) => r.id === id && r.name !== n))
+        )
       };
       const res = await fetch(`/api/floorplans/venues/${encodeURIComponent(venue.id)}/map`, {
         method: "PUT",
@@ -434,13 +476,100 @@ export default function VenueMapPage() {
       const saved = ((await res.json()) as { venue: Venue }).venue;
       setVenue(saved);
       const settings = venueMapSettings(saved);
-      setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements: placementsOf(saved, settings.floors) });
+      setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements: placementsOf(saved, settings.floors), names: {} });
       setDirty(false);
       setNotice("Map saved.");
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the map.");
+      return false;
     } finally {
       setSaving(false);
+    }
+  }
+
+  /** Rooms came in from MazeMap (already saved): load the venue again and show them. */
+  async function afterImport(result: MazemapImported) {
+    const res = await fetch(`/api/venues/${encodeURIComponent(venueId)}`);
+    if (!res.ok) throw new Error(await readResponseError(res, "The rooms were added, but the venue didn't reload. Refresh the page."));
+    const loaded = ((await res.json()) as { venue: Venue }).venue;
+    const settings = venueMapSettings(loaded);
+    setVenue(loaded);
+    setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements: placementsOf(loaded, settings.floors), names: {} });
+    // Undo can't reach back past the import: the rooms are already saved.
+    pastRef.current = [];
+    futureRef.current = [];
+    syncHistory();
+    setDirty(false);
+    const first = result.added[0];
+    if (first) {
+      setFloorId(first.floorId);
+      setSelectedIds(result.added.filter((a) => a.floorId === first.floorId).map((a) => a.id));
+      requestAnimationFrame(() => zoomToFit());
+    }
+    const n = result.added.length;
+    const existing = result.added.filter((a) => a.existing).map((a) => a.name);
+    setNotice(
+      [
+        n ? `Added ${n} room${n === 1 ? "" : "s"} from MazeMap, placed as they are in the building.` : "No new rooms added.",
+        existing.length ? `${existing.length > 1 ? `${existing.slice(0, -1).join(", ")} and ${existing[existing.length - 1]}` : existing[0]} went into the room${existing.length === 1 ? "" : "s"} of the same name you already had.` : "",
+        result.skipped ? `${result.skipped} were already here.` : "",
+        result.unusable.length ? `Left out (too small or no proper outline): ${result.unusable.join(", ")}.` : "",
+        n ? "Add doors and windows in each room's floor plan." : ""
+      ]
+        .filter(Boolean)
+        .join(" ")
+    );
+  }
+
+  /** Start combining the selected rooms: the one with a sign pack (or the biggest) stays. */
+  function startCombine() {
+    if (!venue || selectedRooms.length < 2) return;
+    const area = (r: FloorplanRoomObject) => Math.abs(polygonArea(r.points));
+    const withSigns = selectedRooms.find((r) => venue.rooms.find((v) => v.id === r.id)?.signage);
+    const keep = withSigns ?? [...selectedRooms].sort((a, b) => area(b) - area(a))[0];
+    setCombining({ roomIds: selectedRooms.map((r) => r.id), keepId: keep.id, name: keep.name ?? "" });
+  }
+
+  async function submitCombine() {
+    if (!combining || combineBusy) return;
+    setCombineBusy(true);
+    setError("");
+    try {
+      // The rooms are combined where they're saved, so save any moves first.
+      if (dirty && !(await save())) return;
+      const res = await fetch(`/api/floorplans/venues/${encodeURIComponent(venueId)}/combine`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(combining)
+      });
+      if (!res.ok) throw new Error(await readResponseError(res, "Couldn't combine the rooms."));
+      const result = (await res.json()) as { venue: Venue; roomId: string; droppedOpenings: number };
+      const settings = venueMapSettings(result.venue);
+      setVenue(result.venue);
+      setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements: placementsOf(result.venue, settings.floors), names: {} });
+      // Undo can't reach back past it: it's saved.
+      pastRef.current = [];
+      futureRef.current = [];
+      syncHistory();
+      setDirty(false);
+      setSelectedIds([result.roomId]);
+      const n = combining.roomIds.length;
+      setCombining(null);
+      setNotice(
+        [
+          `Combined ${n} rooms into ${combining.name.trim()}.`,
+          result.droppedOpenings
+            ? `${result.droppedOpenings} door${result.droppedOpenings === 1 ? "" : "s"} or window${result.droppedOpenings === 1 ? "" : "s"} on the walls between them went.`
+            : ""
+        ]
+          .filter(Boolean)
+          .join(" ")
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't combine the rooms.");
+    } finally {
+      setCombineBusy(false);
     }
   }
 
@@ -554,10 +683,14 @@ export default function VenueMapPage() {
     </svg>
   ) : null;
 
-  const offMap = venue && state ? roomsOffMap(venue, state.placements) : [];
+  const offMap = shownVenue && state ? roomsOffMap(shownVenue, state.placements) : [];
   const noPlan = venue?.rooms.filter((r) => !r.floorplan) ?? [];
   const single = selectedRooms.length === 1 ? selectedRooms[0] : null;
   const singleTemplate = single ? venue?.rooms.find((r) => r.id === single.id) : undefined;
+  const singleNameTaken = Boolean(
+    single &&
+      shownVenue?.rooms.some((r) => r.id !== single.id && r.name.trim().toLowerCase() === (single.name ?? "").trim().toLowerCase())
+  );
   const roomHref = (roomId: string) => `/floorplans/rooms/${encodeURIComponent(venueId)}/${encodeURIComponent(roomId)}`;
 
   return (
@@ -580,6 +713,11 @@ export default function VenueMapPage() {
           <Link href={`/venues/${encodeURIComponent(venueId)}`} className="btn">
             <ArrowLeft size={15} aria-hidden /> Back
           </Link>
+          {mazemap ? (
+            <button type="button" className="btn" disabled={!state} onClick={() => setImporting(true)}>
+              <MapPinned size={15} aria-hidden /> Import from MazeMap
+            </button>
+          ) : null}
           <button type="button" className="btn-primary" disabled={saving || !state} onClick={() => void save()} title="Save the map (⌘S)">
             <Save size={15} aria-hidden /> {saving ? "Saving…" : dirty ? "Save map" : "Saved"}
           </button>
@@ -707,6 +845,26 @@ export default function VenueMapPage() {
             >
               <div className="stack">
                 {single ? (
+                  <Field
+                    label="Name"
+                    hint={
+                      singleNameTaken
+                        ? "Another room in this venue already has this name."
+                        : "Saved with the map. It's the room's name everywhere: on the Venues page, its floor plan and signs."
+                    }
+                  >
+                    <input
+                      value={state.names[single.id] ?? single.name ?? ""}
+                      maxLength={200}
+                      aria-label="Room name"
+                      onChange={(e) => renameRoom(single.id, e.target.value)}
+                      onBlur={(e) => {
+                        if (!e.target.value.trim()) renameRoom(single.id, venue?.rooms.find((r) => r.id === single.id)?.name ?? "");
+                      }}
+                    />
+                  </Field>
+                ) : null}
+                {single ? (
                   <div className="form-grid">
                     <Field label="From the left (m)">
                       <NumericInput value={metres(single.x)} decimals={2} onCommit={(v) => v != null && setPosition(single.id, "x", v)} />
@@ -725,6 +883,16 @@ export default function VenueMapPage() {
                     <Link className="btn btn-sm" href={roomHref(single.id)}>
                       Edit floor plan
                     </Link>
+                  ) : null}
+                  {selectedRooms.length > 1 ? (
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      onClick={startCombine}
+                      title="Make one room of these, with one outline: for a space split into parts"
+                    >
+                      <Combine size={14} aria-hidden /> Combine into one room
+                    </button>
                   ) : null}
                   <button type="button" className="btn-sm btn-danger" onClick={() => takeOff(validSelected)}>
                     Take off this floor
@@ -874,6 +1042,88 @@ export default function VenueMapPage() {
           </form>
         </Modal>
       ) : null}
+
+      {importing && mazemap && venue ? (
+        <MazemapImport
+          venueId={venueId}
+          mazemap={mazemap}
+          have={new Set(venue.rooms.flatMap(mazemapIdsOf))}
+          waiting={new Set(roomsWaitingForPlans(venue).keys())}
+          roomCount={venue.rooms.length}
+          dirty={dirty}
+          beforeImport={async () => (dirty ? save() : true)}
+          onClose={() => setImporting(false)}
+          onImported={afterImport}
+        />
+      ) : null}
+
+      {combining && venue ? (() => {
+        const parts = combining.roomIds.map((id) => venue.rooms.find((r) => r.id === id)).filter((r): r is NonNullable<typeof r> => Boolean(r));
+        const signs = parts.filter((r) => r.signage);
+        const others = parts.filter((r) => r.id !== combining.keepId);
+        const nameTaken = venue.rooms.some(
+          (r) => !combining.roomIds.includes(r.id) && r.name.trim().toLowerCase() === combining.name.trim().toLowerCase()
+        );
+        const blocked = signs.length > 1 || !combining.name.trim() || nameTaken;
+        return (
+          <Modal
+            title={`Combine ${parts.length} rooms into one`}
+            onClose={() => !combineBusy && setCombining(null)}
+            size="sm"
+            footer={
+              <>
+                <span className="spacer" />
+                <button type="button" disabled={combineBusy} onClick={() => setCombining(null)}>
+                  Cancel
+                </button>
+                <button type="button" className="btn-primary" disabled={combineBusy || blocked} onClick={() => void submitCombine()}>
+                  {combineBusy ? "Combining…" : "Combine rooms"}
+                </button>
+              </>
+            }
+          >
+            <form
+              className="stack"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!blocked) void submitCombine();
+              }}
+            >
+              <p style={{ margin: 0 }}>
+                One room with one outline, where they are now. Walls between them go, with any doors or windows on those walls; fixtures
+                stay where they are.
+              </p>
+              <Field label="Name" hint={nameTaken ? "Another room in this venue already has this name." : undefined}>
+                <input autoFocus value={combining.name} maxLength={200} onChange={(e) => setCombining({ ...combining, name: e.target.value })} />
+              </Field>
+              <Field
+                label="Keep"
+                hint="The room that stays, with its sign pack and anything else linked to it. The others' notes and details move to it."
+              >
+                <select value={combining.keepId} onChange={(e) => setCombining({ ...combining, keepId: e.target.value })}>
+                  {parts.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                      {r.signage ? " · sign pack" : ""}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {signs.length > 1 ? (
+                <Callout tone="warning">
+                  {signs.map((r) => r.name).join(" and ")} each have a sign pack. A room can only have one: merge or remove the others on the
+                  Venues page first.
+                </Callout>
+              ) : (
+                <p className="field-hint" style={{ margin: 0 }}>
+                  {others.map((r) => r.name).join(", ")} {others.length === 1 ? "is" : "are"} removed from the venue. Floor plans already made
+                  from {others.length === 1 ? "it" : "them"} keep their layout, but won&apos;t follow changes to this room.
+                </p>
+              )}
+            </form>
+          </Modal>
+        );
+      })() : null}
 
       {askDelete ? (
         <Modal

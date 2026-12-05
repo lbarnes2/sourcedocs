@@ -2,7 +2,7 @@
 
 import { BookmarkPlus, BringToFront, SendToBack, SplitSquareHorizontal, Trash2, Unlink } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Field, Section, Segmented, Switch } from "@/app/components/ui";
+import { Disclosure, Field, Section, Segmented, Switch } from "@/app/components/ui";
 import { NumericInput } from "@/app/floorplans/NumericInput";
 import {
   DEFAULT_FILLS,
@@ -1222,7 +1222,20 @@ function RoomFields({
         checked={Boolean(room.context)}
         onChange={(context) => patchRoom((r) => ({ ...r, context: context || undefined }))}
       />
-      <Field label="Walls" as="div" hint="Changing a wall moves the walls after it; the next wall running the same way takes up the difference.">
+      <Disclosure
+        key={`walls-${room.id}`}
+        className="fp-walls"
+        defaultOpen={lengths.length <= 8}
+        label={
+          <>
+            Walls <span className="badge">{lengths.length}</span>
+          </>
+        }
+      >
+        <p className="field-hint" style={{ margin: "0 0 6px" }}>
+          Changing a wall moves the walls after it; the next wall running the same way takes up the difference. Or click a wall on the
+          plan to change it there.
+        </p>
         <ol className="fp-wall-list">
           {lengths.map((len, i) => (
             <li key={i}>
@@ -1263,7 +1276,7 @@ function RoomFields({
             </li>
           ))}
         </ol>
-      </Field>
+      </Disclosure>
       <OpeningsFields
         room={room}
         unitsPerMetre={upm}

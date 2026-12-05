@@ -11,7 +11,8 @@ const FS_PATH = path.join(process.cwd(), "data", "app-settings.json");
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   contactPhone: "0117 428 4000",
   contactWebsites: "bristol.ac.uk/venues | bristol.ac.uk/catering",
-  defaultDisplayBackgroundKey: BUILTIN_DISPLAY_BACKGROUND_KEY
+  defaultDisplayBackgroundKey: BUILTIN_DISPLAY_BACKGROUND_KEY,
+  mazemap: null
 };
 
 function parse(raw: string | null): AppSettings {

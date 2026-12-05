@@ -2,24 +2,26 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Hand, Maximize, MousePointer2, PencilRuler, Redo2, RulerDimensionLine, Save, Shapes, Square, Type, Undo2 } from "lucide-react";
+import { ArrowLeft, Hand, ImagePlus, Maximize, MousePointer2, PencilRuler, Redo2, RulerDimensionLine, Save, Shapes, Square, Type, Undo2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Callout, Field, Section, Toasts } from "@/app/components/ui";
+import { Callout, Dropzone, Field, Section, Switch, Toasts } from "@/app/components/ui";
 import { FloorplanCanvas, type CanvasView, clampZoom } from "@/app/floorplans/FloorplanCanvas";
 import { Inspector } from "@/app/floorplans/Inspector";
 import { MenuButton, MenuItem, MenuSeparator } from "@/app/floorplans/Menu";
 import { OBJECT_PRESETS } from "@/app/floorplans/presets";
-import { objectsPrintBounds } from "@/lib/floorplans/geometry";
-import { polygonArea, roomFromWorldPoints, roomLocalBounds } from "@/lib/floorplans/room";
+import { objectsPrintBounds, type Point } from "@/lib/floorplans/geometry";
+import { polygonArea, roomFromWorldPoints, roomLocalBounds, snapAngle } from "@/lib/floorplans/room";
 import { ROOM_TEMPLATE_UNITS_PER_METRE, isFixtureType, templateContentFromPlan } from "@/lib/floorplans/roomTemplates";
+import { parseMetres, prepareTraceImage, traceImageUrl } from "@/lib/floorplans/traceImageFile";
 import { readResponseError } from "@/lib/http/readError";
 import { floorplanVenueOf, templateOf } from "@/lib/floorplans/venueRooms";
-import type { FloorplanCanvasObject, FloorplanRoomObject, FloorplanRoomTemplate, FloorplanVenue, Venue } from "@/types";
+import type { FloorplanCanvasObject, FloorplanRoomObject, FloorplanRoomTemplate, FloorplanVenue, RoomTrace, Venue } from "@/types";
 
 const UPM = ROOM_TEMPLATE_UNITS_PER_METRE;
 const GRID = UPM / 2;
 const FIXTURE_PRESET_IDS = ["pillar", "stage", "bar", "buffet", "dance-floor", "entrance", "av-desk", "keep-clear"];
 const MAX_HISTORY = 100;
+const TRACE_ACCEPT = "image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf";
 
 function isTypingTarget(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
@@ -65,6 +67,20 @@ export default function RoomTemplateEditorPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  /** The image to trace over. Its x/y here are places on the canvas; it's saved relative to the room. */
+  const [trace, setTraceState] = useState<RoomTrace | null>(null);
+  const traceRef = useRef<RoomTrace | null>(null);
+  const setTrace = useCallback((next: RoomTrace | null) => {
+    traceRef.current = next;
+    setTraceState(next);
+  }, []);
+  const [traceBusy, setTraceBusy] = useState(false);
+  const traceFileRef = useRef<HTMLInputElement | null>(null);
+  /** Setting the image's scale: the two points picked so far, and where the second would go. */
+  const [scaling, setScaling] = useState<{ a: Point | null; b: Point | null; hover: Point | null } | null>(null);
+  const [scaleLength, setScaleLength] = useState("");
+  const scaleInputRef = useRef<HTMLInputElement | null>(null);
 
   const pastRef = useRef<FloorplanCanvasObject[][]>([]);
   const futureRef = useRef<FloorplanCanvasObject[][]>([]);
@@ -138,7 +154,11 @@ export default function RoomTemplateEditorPage() {
 
   const zoomToFit = useCallback(() => {
     const viewport = viewportRef.current;
-    const bounds = objectsPrintBounds(objectsRef.current);
+    // The room once it's drawn (an image to trace over may show a whole floor); the image until then.
+    const t = traceRef.current;
+    const bounds =
+      objectsPrintBounds(objectsRef.current) ??
+      (t && !t.hidden ? { minX: t.x, minY: t.y, maxX: t.x + t.width, maxY: t.y + t.height } : null);
     if (!bounds || !viewport) {
       setView({ zoom: 1, pan: { x: 40, y: 40 } });
       return;
@@ -180,6 +200,7 @@ export default function RoomTemplateEditorPage() {
           setName(room.name);
           setNotes(room.notes ?? "");
           setObjects(t ? objectsOf(t) : []);
+          setTrace(t?.trace ? { ...t.trace, x: t.room.x + t.trace.x, y: t.room.y + t.trace.y } : null);
         }
         requestAnimationFrame(() => zoomToFit());
       } catch (err) {
@@ -189,7 +210,7 @@ export default function RoomTemplateEditorPage() {
     return () => {
       cancelled = true;
     };
-  }, [venueId, params.roomId, setObjects, zoomToFit]);
+  }, [venueId, params.roomId, setObjects, setTrace, zoomToFit]);
 
   // Leaving with unsaved changes asks first.
   useEffect(() => {
@@ -205,6 +226,7 @@ export default function RoomTemplateEditorPage() {
 
   function startRoomDraw() {
     if (room) return;
+    setScaling(null);
     setRoomDraw(true);
     setPanTool(false);
     setMeasureMode(false);
@@ -263,6 +285,103 @@ export default function RoomTemplateEditorPage() {
     });
   }
 
+  /* ---------- tracing ---------- */
+
+  /** Load an image (or a PDF's first page) to trace over, then ask for its scale. */
+  async function loadTraceImage(file: File) {
+    setTraceBusy(true);
+    setError("");
+    try {
+      const image = await prepareTraceImage(file);
+      const form = new FormData();
+      form.append("file", image.blob, `${file.name.replace(/\.[^.]+$/, "") || "floor-plan"}.jpg`);
+      const res = await fetch("/api/floorplans/trace", { method: "POST", body: form });
+      if (!res.ok) throw new Error(await readResponseError(res, "Could not load the image."));
+      const { key } = (await res.json()) as { key: string };
+      // Until its scale is set, it fills most of the view.
+      const rect = viewportRef.current?.getBoundingClientRect();
+      const k = Math.min(((rect?.width ?? 800) * 0.8) / view.zoom / image.width, ((rect?.height ?? 600) * 0.8) / view.zoom / image.height);
+      const c = viewCentre();
+      const width = image.width * k;
+      const height = image.height * k;
+      setTrace({ key, x: c.x - width / 2, y: c.y - height / 2, width, height, opacity: traceRef.current?.opacity ?? 0.5 });
+      setDirty(true);
+      startScaling();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load the image.");
+    } finally {
+      setTraceBusy(false);
+    }
+  }
+
+  function startScaling() {
+    setScaling({ a: null, b: null, hover: null });
+    setScaleLength("");
+    setRoomDraw(false);
+    setMeasureMode(false);
+    setPanTool(false);
+    setSelectedIds([]);
+    const t = traceRef.current;
+    if (t?.hidden) setTrace({ ...t, hidden: undefined });
+  }
+
+  /** Shift keeps the line level or upright, as walls on a plan usually are. */
+  function pickScalePoint(p: Point, shift: boolean) {
+    setScaling((s) => (!s || !s.a || s.b ? { a: p, b: null, hover: null } : { ...s, b: shift ? snapAngle(s.a, p, 90) : p, hover: null }));
+    requestAnimationFrame(() => scaleInputRef.current?.focus({ preventScroll: true }));
+  }
+
+  function applyScale() {
+    const t = traceRef.current;
+    const metres = parseMetres(scaleLength);
+    if (!t || !scaling?.a || !scaling.b || !metres) return;
+    const { a, b } = scaling;
+    const between = Math.hypot(b.x - a.x, b.y - a.y);
+    if (between * view.zoom < 4) {
+      setError("Pick two points further apart.");
+      return;
+    }
+    // Scaled about the first point, so it stays under the pointer.
+    const k = (metres * UPM) / between;
+    setTrace({ ...t, x: a.x + (t.x - a.x) * k, y: a.y + (t.y - a.y) * k, width: t.width * k, height: t.height * k, scaled: true });
+    setScaling(null);
+    setDirty(true);
+    setNotice(room ? "Scale set." : "Scale set. Now draw the walls over the image: Room → Draw a room (R).");
+    requestAnimationFrame(() => zoomToFit());
+  }
+
+  function patchTrace(patch: Partial<RoomTrace>) {
+    const t = traceRef.current;
+    if (!t) return;
+    setTrace({ ...t, ...patch });
+    setDirty(true);
+  }
+
+  /** The image and, while setting its scale, the line between the picked points (in plan units). */
+  function renderTrace() {
+    const inv = 1 / view.zoom;
+    const end = scaling?.b ?? scaling?.hover;
+    return (
+      <>
+        {trace && !trace.hidden ? (
+          <img
+            className="fp-trace"
+            src={traceImageUrl(trace.key)}
+            alt=""
+            draggable={false}
+            style={{ left: trace.x, top: trace.y, width: trace.width, height: trace.height, opacity: trace.opacity ?? 0.5 }}
+          />
+        ) : null}
+        {scaling?.a ? (
+          <svg className="fp-trace-scale" width={1} height={1} aria-hidden="true">
+            {end ? <line x1={scaling.a.x} y1={scaling.a.y} x2={end.x} y2={end.y} strokeWidth={2 * inv} strokeDasharray={scaling.b ? undefined : `${6 * inv} ${4 * inv}`} /> : null}
+            {[scaling.a, scaling.b].map((p, i) => (p ? <circle key={i} cx={p.x} cy={p.y} r={4 * inv} strokeWidth={1.5 * inv} /> : null))}
+          </svg>
+        ) : null}
+      </>
+    );
+  }
+
   /* ---------- save ---------- */
 
   async function save() {
@@ -295,6 +414,8 @@ export default function RoomTemplateEditorPage() {
         // Moving the left or top wall moves the room's origin; its place on the venue map follows.
         body: JSON.stringify({
           ...next,
+          // Kept relative to the room, which is saved with its origin at 0,0.
+          trace: trace ? { ...trace, x: Math.round((trace.x - room.x) * 1000) / 1000, y: Math.round((trace.y - room.y) * 1000) / 1000 } : null,
           ...(template && (room.x !== template.room.x || room.y !== template.room.y)
             ? { mapShift: { x: (room.x - template.room.x) / UPM, y: (room.y - template.room.y) / UPM } }
             : {})
@@ -322,6 +443,8 @@ export default function RoomTemplateEditorPage() {
         pastRef.current = pastRef.current.map(shift);
         futureRef.current = futureRef.current.map(shift);
         setView((v) => ({ ...v, pan: { x: v.pan.x - dx * v.zoom, y: v.pan.y - dy * v.zoom } }));
+        const t = traceRef.current;
+        if (t) setTrace({ ...t, x: t.x + dx, y: t.y + dy });
       }
       setObjects(objectsOf(saved));
       setSelectedIds([...ids]);
@@ -343,6 +466,11 @@ export default function RoomTemplateEditorPage() {
     if (meta && key === "s") {
       event.preventDefault();
       if (!saving) void save();
+      return;
+    }
+    if (scaling && event.key === "Escape") {
+      event.preventDefault();
+      setScaling(null);
       return;
     }
     if (isTypingTarget(event.target)) return;
@@ -387,6 +515,7 @@ export default function RoomTemplateEditorPage() {
       return;
     }
     if (!event.altKey && !event.shiftKey && (key === "v" || key === "h" || key === "r" || key === "m")) {
+      setScaling(null);
       if (key === "r") startRoomDraw();
       else if (key === "m") {
         setMeasureMode((v) => !v);
@@ -481,7 +610,7 @@ export default function RoomTemplateEditorPage() {
       </header>
 
       <div className="editor">
-        <section className="card editor-canvas-card">
+        <section className="card editor-canvas-card editor-canvas-card--tracing">
           <div className="toolbar" role="toolbar" aria-label="Room tools">
             <div className="toolbar-add">
               <MenuButton className="toolbar-btn" icon={<Shapes size={15} aria-hidden />} label="Room" title="Draw the walls and add fixtures">
@@ -495,6 +624,14 @@ export default function RoomTemplateEditorPage() {
                   Draw a room…
                 </MenuItem>
                 {room ? null : presetItem("room", <Square size={15} />, "18 × 12 m, then drag its corners")}
+                <MenuItem
+                  icon={<ImagePlus size={15} />}
+                  hint={trace ? "Swap the image you're tracing over" : "Load a floor plan or screenshot to draw the walls over"}
+                  disabled={traceBusy}
+                  onSelect={() => traceFileRef.current?.click()}
+                >
+                  {trace ? "Replace the image to trace…" : "Trace from an image…"}
+                </MenuItem>
                 <MenuSeparator />
                 {FIXTURE_PRESET_IDS.map((id) => presetItem(id))}
               </MenuButton>
@@ -520,6 +657,7 @@ export default function RoomTemplateEditorPage() {
                   setPanTool(false);
                   setRoomDraw(false);
                   setMeasureMode(false);
+                  setScaling(null);
                 }}
                 title="Select and move (V)"
                 aria-label="Select tool"
@@ -559,6 +697,7 @@ export default function RoomTemplateEditorPage() {
                   setMeasureMode((v) => !v);
                   setRoomDraw(false);
                   setPanTool(false);
+                  setScaling(null);
                 }}
                 title="Measure: drag between two points (M)"
                 aria-label="Measure"
@@ -596,11 +735,69 @@ export default function RoomTemplateEditorPage() {
             openingId={openingId}
             onSelectOpening={setOpeningId}
             roomNames={roomNames}
-            emptyHint={
-              <span>
-                Draw the room&apos;s walls with <strong>Room → Draw a room</strong> (R), then add its doors, windows and fixtures.
-              </span>
+            underlay={renderTrace()}
+            onPickPoint={scaling ? pickScalePoint : undefined}
+            onPickHover={
+              scaling
+                ? (p, shift) => setScaling((s) => (s?.a && !s.b ? { ...s, hover: shift ? snapAngle(s.a, p, 90) : p } : s))
+                : undefined
             }
+            emptyHint={
+              trace ? null : (
+                <span>
+                  Draw the room&apos;s walls with <strong>Room → Draw a room</strong> (R), or trace them over a floor plan with{" "}
+                  <strong>Room → Trace from an image</strong>. Then add doors, windows and fixtures.
+                </span>
+              )
+            }
+          />
+          {scaling ? (
+            // The steps sit on the canvas, where the clicking happens, whatever the window's size.
+            <div className="fp-trace-banner" role="status">
+              {scaling.b ? (
+                <>
+                  <label htmlFor="trace-length">How long is that in real life?</label>
+                  <input
+                    id="trace-length"
+                    ref={scaleInputRef}
+                    inputMode="decimal"
+                    value={scaleLength}
+                    placeholder="e.g. 12.5"
+                    onChange={(e) => setScaleLength(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        applyScale();
+                      }
+                    }}
+                  />
+                  <span>m</span>
+                  <button type="button" className="btn-sm btn-primary" disabled={!parseMetres(scaleLength)} onClick={applyScale}>
+                    Set the scale
+                  </button>
+                </>
+              ) : (
+                <span>
+                  {!scaling.a
+                    ? "Click one end of something you know the length of, such as a wall."
+                    : "Now click the other end. Hold Shift to keep the line straight."}
+                </span>
+              )}
+              <button type="button" className="btn-sm" onClick={() => setScaling(null)}>
+                {trace?.scaled ? "Cancel" : "Skip for now"}
+              </button>
+            </div>
+          ) : null}
+          <input
+            ref={traceFileRef}
+            type="file"
+            accept={TRACE_ACCEPT}
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void loadTraceImage(file);
+            }}
           />
         </section>
 
@@ -651,6 +848,70 @@ export default function RoomTemplateEditorPage() {
                     : "Draw the walls first. Pillars, bars, stages and keep-clear zones go in from the Room menu."}
                   {template ? ` Version ${template.version}.` : ""}
                 </p>
+              </div>
+            </Section>
+          )}
+          {primary ? null : (
+            <Section
+              title="Trace from an image"
+              description={trace ? (scaling ? "Setting the scale" : trace.scaled ? "To scale" : "Not to scale yet") : "A floor plan, screenshot or PDF"}
+            >
+              <div className="stack">
+                {scaling ? (
+                  <p className="field-hint" style={{ margin: 0 }}>
+                    Pick two points on the image a known distance apart, then type the real distance. The steps are on the plan.
+                  </p>
+                ) : trace ? (
+                  <>
+                    {trace.scaled ? null : (
+                      <p className="field-hint" style={{ margin: 0 }}>
+                        Set the scale before drawing, so the walls come out the right length.
+                      </p>
+                    )}
+                    <button type="button" className={`btn-sm${trace.scaled ? "" : " btn-primary"}`} onClick={startScaling}>
+                      <RulerDimensionLine size={14} aria-hidden /> {trace.scaled ? "Set the scale again" : "Set the scale"}
+                    </button>
+                    <Field label={`Opacity: ${Math.round((trace.opacity ?? 0.5) * 100)}%`}>
+                      <input
+                        type="range"
+                        aria-label="Image opacity"
+                        min={10}
+                        max={100}
+                        step={5}
+                        value={Math.round((trace.opacity ?? 0.5) * 100)}
+                        onChange={(e) => patchTrace({ opacity: Number(e.target.value) / 100 })}
+                      />
+                    </Field>
+                    <Switch label="Show the image" checked={!trace.hidden} onChange={(shown) => patchTrace({ hidden: shown ? undefined : true })} />
+                    <div className="row">
+                      <button type="button" className="btn-sm" disabled={traceBusy} onClick={() => traceFileRef.current?.click()}>
+                        <ImagePlus size={14} aria-hidden /> {traceBusy ? "Loading…" : "Replace…"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-sm"
+                        onClick={() => {
+                          setTrace(null);
+                          setDirty(true);
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                    <p className="field-hint" style={{ margin: 0 }}>
+                      Kept with the room for next time. Only shown here, never on plans or in print.
+                    </p>
+                  </>
+                ) : (
+                  <Dropzone
+                    accept={TRACE_ACCEPT}
+                    disabled={traceBusy}
+                    icon={<ImagePlus size={18} aria-hidden />}
+                    title={traceBusy ? "Loading…" : "Load a floor plan to trace"}
+                    subtitle="An image or PDF. Set its scale from one known length, then draw the walls over it."
+                    onFile={(file) => void loadTraceImage(file)}
+                  />
+                )}
               </div>
             </Section>
           )}

@@ -160,3 +160,46 @@ export function mergeVenueAsRoom(
     rooms: [...(existing ? target.rooms.map((r) => (r.id === existing.id ? room : r)) : [...target.rooms, room]), ...separate]
   };
 }
+
+/** Point doors that lead to one room at another instead (after a merge took the first room's id away). */
+export function relinkDoors(rooms: VenueRoom[], from: string, to: string): VenueRoom[] {
+  return rooms.map((r) => {
+    const fp = r.floorplan;
+    if (!fp?.room.openings?.some((o) => o.leadsTo === from)) return r;
+    const openings = fp.room.openings.map((o) => (o.leadsTo === from ? { ...o, leadsTo: to } : o));
+    return { ...r, floorplan: { ...fp, room: { ...fp.room, openings } } };
+  });
+}
+
+/**
+ * Fold one room into another of the same venue: a room with a sign pack and the same room brought in
+ * from MazeMap with a floor plan, say. The merged room keeps `into`'s name and takes whichever floor plan
+ * and sign pack either has; notes and custom fields are combined. It keeps the id of the room whose
+ * floor plan it takes, so plans made from that floor plan still find it.
+ */
+export function mergeRooms(venue: Venue, fromId: string, intoId: string): { venue: Venue; roomId: string } {
+  if (fromId === intoId) throw new Error("A room can't be merged into itself.");
+  const from = venue.rooms.find((r) => r.id === fromId);
+  const into = venue.rooms.find((r) => r.id === intoId);
+  if (!from || !into) throw new Error("One of the rooms isn't in this venue any more. Reload the page.");
+  if (from.floorplan && into.floorplan) {
+    throw new Error(`${from.name} and ${into.name} both have a floor plan. To join two floor plans into one, pick both on the venue map and use Combine.`);
+  }
+  if (from.signage && into.signage) {
+    throw new Error(`${from.name} and ${into.name} both have a sign pack. Move or remove one of them first.`);
+  }
+  const id = from.floorplan ? from.id : into.id;
+  const floorplan = into.floorplan ?? from.floorplan;
+  const signage = into.signage ?? from.signage;
+  const merged: VenueRoom = {
+    id,
+    name: into.name,
+    notes: combineText(into.notes, from.notes),
+    fields: combineFields(into.fields, from.fields),
+    ...(floorplan ? { floorplan } : {}),
+    ...(signage ? { signage } : {})
+  };
+  const dropped = id === from.id ? into.id : from.id;
+  const rooms = venue.rooms.filter((r) => r.id !== from.id).map((r) => (r.id === into.id ? merged : r));
+  return { venue: { ...venue, rooms: relinkDoors(rooms, dropped, id) }, roomId: id };
+}

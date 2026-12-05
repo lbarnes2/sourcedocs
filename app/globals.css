@@ -280,6 +280,7 @@ a {
 
 .card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
@@ -290,9 +291,10 @@ a {
   padding-bottom: 16px;
 }
 
+/* At least this wide before the actions move below it, so a description doesn't end up a word per line. */
 .card-head-text {
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 16rem;
 }
 
 .card-title {
@@ -2902,6 +2904,61 @@ button.fp-obj--room:hover .fp-room-wall {
   background: rgba(255, 255, 255, 0.85);
 }
 
+/* An image to trace a room over (room editor), in plan units under everything else. */
+.fp-trace {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Setting the traced image's scale: the line between the two picked points. */
+.fp-trace-scale {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.fp-trace-scale line {
+  stroke: #d97706;
+}
+
+.fp-trace-scale circle {
+  fill: #fff;
+  stroke: #d97706;
+}
+
+.editor-canvas-card--tracing {
+  position: relative;
+}
+
+/* The steps for setting a traced image's scale, over the top of the canvas. */
+.fp-trace-banner {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: calc(100% - 32px);
+  padding: 8px 12px;
+  border: 1px solid #f3c58a;
+  border-radius: 10px;
+  background: #fffaf2;
+  box-shadow: 0 4px 14px rgba(16, 24, 40, 0.12);
+  font-size: 13px;
+}
+
+.fp-trace-banner input {
+  width: 90px;
+}
+
 .fp-room-overlay,
 .fp-sketch {
   position: absolute;
@@ -4663,8 +4720,10 @@ select.pack-move-select {
 }
 
 button.venue-room-title {
+  /* A block, not the usual centred flex button, so a long name ends in "…" rather than spilling off both ends. */
+  display: block;
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: 4em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4678,12 +4737,22 @@ button.venue-room-title {
   cursor: pointer;
 }
 
+.venue-room-head > .icon-btn {
+  flex: none;
+}
+
+/* The badges keep their size on one line; the name gives way first. */
 .venue-room-badges {
   display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
+  flex: 1 0 auto;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 4px;
-  min-width: 0;
+}
+
+/* Notes and details: an icon (and count), with what they say on hover. */
+.badge--icon {
+  padding: 0 6px;
 }
 
 .badge--pack {
@@ -5195,4 +5264,174 @@ button.fp-obj--context {
 
 button.fp-obj--context.fp-obj--selected {
   opacity: 0.75;
+}
+
+/* MazeMap import (venue map) */
+.mm-copied {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mm-foot-hint {
+  margin-right: auto;
+}
+
+.mm-foot-hint--warn {
+  color: var(--danger, #b42318);
+}
+
+.mm-filter {
+  flex: 1;
+  min-width: 0;
+}
+
+.mm-pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  .mm-pick {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mm-preview {
+  width: 100%;
+  height: auto;
+  max-height: 56vh;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.mm-room polygon {
+  fill: var(--surface);
+  stroke: var(--border-strong);
+  stroke-width: 0.15;
+  vector-effect: non-scaling-stroke;
+  cursor: pointer;
+}
+
+.mm-room--open polygon {
+  fill: var(--surface-3);
+}
+
+.mm-room--on polygon {
+  fill: color-mix(in srgb, var(--accent) 24%, var(--surface));
+  stroke: var(--accent);
+}
+
+.mm-room--small polygon {
+  fill: var(--surface-3);
+  cursor: default;
+}
+
+.mm-room--have polygon {
+  fill: var(--surface-3);
+  stroke-dasharray: 3 2;
+  cursor: default;
+}
+
+.mm-room:hover polygon {
+  stroke: var(--accent);
+}
+
+.mm-room text {
+  fill: var(--ink-muted);
+  pointer-events: none;
+  user-select: none;
+}
+
+.mm-room--on text {
+  fill: var(--accent);
+}
+
+.mm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mm-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 52vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mm-list .check-row .field-hint {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.mm-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Click a wall (or its length) on the plan: its editor */
+.fp-wall-length--click {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.fp-wall-length--click:hover,
+.fp-wall-length--on {
+  background: var(--accent);
+  color: #fff;
+}
+
+.fp-wall-pop {
+  position: absolute;
+  z-index: 5;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  cursor: default;
+}
+
+.fp-wall-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.fp-wall-pop-len {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fp-wall-pop-len input {
+  width: 90px;
+}
+
+.fp-wall-pop-add {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fp-wall-pop-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }

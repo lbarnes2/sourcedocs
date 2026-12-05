@@ -6,7 +6,7 @@
  * an optional, named section here (`signage` on the venue, `floorplan` on a room) and saves it through
  * its own API route, so saving one tool's section never overwrites another's.
  */
-import type { FloorplanCanvasObject, FloorplanRoomObject } from "./floorplans";
+import type { FloorplanCanvasObject, FloorplanRoomObject, RoomTrace } from "./floorplans";
 import type { SignageThemeColors, VenueSignageSlot } from "./signage";
 
 /** A label and value added by the user, e.g. "Fire alarm test" → "Tuesdays, 11am". */
@@ -39,6 +39,12 @@ export interface VenueRoomFloorplan {
    * floor the venue no longer has) while the room isn't on the map. Moving it doesn't change `version`.
    */
   mapPosition?: VenueMapPosition;
+  /** An image kept under the room to trace over (room editor only). Changing it doesn't change `version`. */
+  trace?: RoomTrace;
+  /** The MazeMap room it was brought in from, so importing again skips it. */
+  mazemapPoiId?: number;
+  /** MazeMap rooms combined into it (rooms MazeMap splits that are one space), so importing again skips them too. */
+  mazemapAlsoPoiIds?: number[];
 }
 
 /** A room's place on the venue map (Floorplans tool). */
@@ -61,6 +67,20 @@ export interface VenueFloorplan {
   wallThicknessM: number;
   /** In order, lowest first. */
   floors: VenueFloor[];
+  /** Set by the first rooms brought in from MazeMap, so rooms brought in later line up with them. */
+  mazemap?: VenueMazemapAnchor;
+}
+
+/**
+ * How MazeMap's longitude and latitude become venue map metres: measured from `lon`/`lat`, turned by
+ * `angle` degrees (so the building's walls run square to the grid), then moved by `x`/`y`.
+ */
+export interface VenueMazemapAnchor {
+  lon: number;
+  lat: number;
+  angle: number;
+  x: number;
+  y: number;
 }
 
 export interface VenueRoom extends VenueRoomDetails {

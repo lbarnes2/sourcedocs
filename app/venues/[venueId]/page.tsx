@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ChevronDown, ChevronsDownUp, ChevronsUpDown, Combine, Copy, GripVertical, LayoutGrid, ListPlus, Map as MapIcon, NotebookText, Plus, Printer, Save, Signpost, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronsDownUp, ChevronsUpDown, Combine, Copy, GripVertical, LayoutGrid, ListPlus, Map as MapIcon, Merge, NotebookText, Plus, Printer, Save, Signpost, Trash2 } from "lucide-react";
 import { type DragEvent, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { LogoPicker, type LogoPickerItem } from "@/app/components/LogoPicker";
 import { Callout, Field, Modal, Section, Segmented, Toasts } from "@/app/components/ui";
@@ -74,6 +74,8 @@ export default function VenueDetailPage() {
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropOver, setDropOver] = useState<string | null>(null);
   const [merge, setMerge] = useState<MergeForm | null>(null);
+  /** Folding one of this venue's rooms into another. */
+  const [roomMerge, setRoomMerge] = useState<{ fromId: string; intoId: string } | null>(null);
   const [venueLogos, setVenueLogos] = useState<LogoPickerItem[]>([]);
   const [clientLogos, setClientLogos] = useState<LogoPickerItem[]>([]);
   const [logosConfigured, setLogosConfigured] = useState(false);
@@ -495,6 +497,41 @@ export default function VenueDetailPage() {
     }
   }
 
+  const mergeFrom = roomMerge ? (venue?.rooms.find((r) => r.id === roomMerge.fromId) ?? null) : null;
+  const mergeInto = roomMerge ? (venue?.rooms.find((r) => r.id === roomMerge.intoId) ?? null) : null;
+  const roomMergeClash =
+    mergeFrom && mergeInto
+      ? mergeFrom.floorplan && mergeInto.floorplan
+        ? "Both rooms have a floor plan. To join two floor plans into one, pick both on the venue map and use Combine."
+        : mergeFrom.signage && mergeInto.signage
+          ? "Both rooms have a sign pack. Move or remove one of them first."
+          : ""
+      : "";
+
+  async function submitRoomMerge() {
+    if (!venue || !mergeFrom || !mergeInto || roomMergeClash) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/venues/${encodeURIComponent(venue.id)}/rooms/merge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fromId: mergeFrom.id, intoId: mergeInto.id })
+      });
+      if (!res.ok) throw new Error(await readResponseError(res, "Couldn't merge the rooms."));
+      const { venue: merged, roomId } = (await res.json()) as { venue: Venue; roomId: string };
+      adopt(merged);
+      setOpenRooms((set) => new Set(set).add(roomId));
+      setScrollTo(`room-${roomId}`);
+      setNotice(`Merged ${mergeFrom.name} into ${mergeInto.name}.`);
+      setRoomMerge(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't merge the rooms.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const planHref = (roomId: string) => `/floorplans/rooms/${encodeURIComponent(venue.id)}/${encodeURIComponent(roomId)}`;
 
   return (
@@ -575,8 +612,8 @@ export default function VenueDetailPage() {
                 <button
                   type="button"
                   className="btn-sm"
-                  disabled={busy || !venue.rooms.some((r) => r.floorplan)}
-                  title={venue.rooms.some((r) => r.floorplan) ? "Put the rooms on floors, lined up with each other" : "Draw a room's floor plan first"}
+                  disabled={busy}
+                  title="Put the rooms on floors, lined up with each other: draw rooms there, or import them from MazeMap"
                   onClick={() => void leaveTo(`/floorplans/rooms/${encodeURIComponent(venue.id)}/map`)}
                 >
                   <MapIcon size={14} aria-hidden /> Venue map
@@ -614,6 +651,18 @@ export default function VenueDetailPage() {
                       <button type="button" className="icon-btn icon-btn--sm" title="Duplicate room" aria-label={`Duplicate ${room.name || "room"}`} onClick={() => duplicateRoom(room)}>
                         <Copy size={14} />
                       </button>
+                      {saved && venue.rooms.length > 1 ? (
+                        <button
+                          type="button"
+                          className="icon-btn icon-btn--sm"
+                          title={dirty ? "Save your changes first, then merge" : "Merge into another room (say, one brought in from MazeMap)"}
+                          aria-label={`Merge ${room.name || "room"} into another room`}
+                          disabled={busy || dirty}
+                          onClick={() => setRoomMerge({ fromId: room.id, intoId: venue.rooms.find((r) => r.id !== room.id)!.id })}
+                        >
+                          <Merge size={14} />
+                        </button>
+                      ) : null}
                       <button type="button" className="icon-btn icon-btn--sm btn-danger" title="Remove room" aria-label={`Remove ${room.name || "room"}`} onClick={() => deleteRoom(room)}>
                         <Trash2 size={14} />
                       </button>
@@ -629,24 +678,32 @@ export default function VenueDetailPage() {
                           </button>
                           <span className="venue-room-badges">
                             {template ? (
-                              <span className="badge" title={`Floor plan, ${templateSizeText(template)}`}>
-                                <LayoutGrid size={11} aria-hidden /> Floor plan
+                              <span className="badge badge--icon" title={`Floor plan, ${templateSizeText(template)}`} aria-label="Has a floor plan">
+                                <LayoutGrid size={12} aria-hidden />
                               </span>
                             ) : null}
                             {roomPack ? (
-                              <span className="badge badge--pack" title="Sign pack: drag to move it">
+                              <span
+                                className="badge badge--pack"
+                                title={`Sign pack, ${signs} sign${signs === 1 ? "" : "s"}: drag to move it`}
+                                aria-label={`Sign pack, ${signs} sign${signs === 1 ? "" : "s"}`}
+                              >
                                 {packMover(room.id, true)}
-                                <Signpost size={11} aria-hidden /> {signs} sign{signs === 1 ? "" : "s"}
+                                <Signpost size={12} aria-hidden /> {signs}
                               </span>
                             ) : null}
                             {details ? (
-                              <span className="badge" title={room.fields.map((f) => f.label).filter(Boolean).join(", ")}>
-                                <ListPlus size={11} aria-hidden /> {details} detail{details === 1 ? "" : "s"}
+                              <span
+                                className="badge badge--icon"
+                                title={`${details} detail${details === 1 ? "" : "s"}: ${room.fields.map((f) => f.label).filter(Boolean).join(", ")}`}
+                                aria-label={`${details} detail${details === 1 ? "" : "s"}`}
+                              >
+                                <ListPlus size={12} aria-hidden /> {details}
                               </span>
                             ) : null}
                             {room.notes?.trim() ? (
-                              <span className="badge" title={room.notes}>
-                                <NotebookText size={11} aria-hidden /> Notes
+                              <span className="badge badge--icon" title={`Notes: ${room.notes}`} aria-label="Has notes">
+                                <NotebookText size={12} aria-hidden />
                               </span>
                             ) : null}
                           </span>
@@ -772,6 +829,51 @@ export default function VenueDetailPage() {
           </div>
         </div>
       </div>
+
+      {roomMerge && mergeFrom ? (
+        <Modal
+          title={`Merge ${mergeFrom.name} into another room`}
+          onClose={() => setRoomMerge(null)}
+          footer={
+            <>
+              <button type="button" className="btn" onClick={() => setRoomMerge(null)}>
+                Cancel
+              </button>
+              <button type="button" className="btn-primary" disabled={busy || !mergeInto || Boolean(roomMergeClash)} onClick={() => void submitRoomMerge()}>
+                {busy ? "Merging…" : "Merge rooms"}
+              </button>
+            </>
+          }
+        >
+          <div className="stack">
+            <Field label="Merge into">
+              <select value={roomMerge.intoId} onChange={(e) => setRoomMerge({ ...roomMerge, intoId: e.target.value })} autoFocus>
+                {venue.rooms
+                  .filter((r) => r.id !== mergeFrom.id)
+                  .map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                      {r.floorplan ? " · floor plan" : ""}
+                      {r.signage ? " · sign pack" : ""}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+            {roomMergeClash ? (
+              <Callout tone="warning">{roomMergeClash}</Callout>
+            ) : mergeInto ? (
+              <p className="field-hint" style={{ margin: 0 }}>
+                One room called “{mergeInto.name}”
+                {mergeFrom.floorplan || mergeInto.floorplan
+                  ? `, with ${mergeFrom.floorplan ? `${mergeFrom.name}'s` : "its"} floor plan`
+                  : ""}
+                {mergeFrom.signage || mergeInto.signage ? ` and ${mergeFrom.signage ? `${mergeFrom.name}'s` : "its"} sign pack` : ""}. Notes and
+                details are combined, and {mergeFrom.name} goes. This can&apos;t be undone.
+              </p>
+            ) : null}
+          </div>
+        </Modal>
+      ) : null}
 
       {merge ? (
         <Modal

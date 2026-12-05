@@ -2,15 +2,25 @@
  * The Floorplans tool's section of a venue: each room's floor plan template. Turns shared venues into
  * the venue → room template view the plan editor works with, and saves a template back into its room.
  */
-import { sameTemplateContent } from "@/lib/floorplans/roomTemplates";
+import { ROOM_TEMPLATE_UNITS_PER_METRE, sameTemplateContent } from "@/lib/floorplans/roomTemplates";
 import type { VenueMapPayload } from "@/lib/validation/floorplanSchemas";
-import type { FloorplanRoomTemplate, FloorplanVenue, Venue, VenueRoom } from "@/types";
+import type { FloorplanRoomTemplate, FloorplanVenue, RoomTrace, Venue, VenueRoom } from "@/types";
 
 /** A room's floor plan template, or null while the room has no floor plan. */
 export function templateOf(room: VenueRoom): FloorplanRoomTemplate | null {
   if (!room.floorplan) return null;
-  const { version, updatedAt, room: shape, fixtures, mapPosition } = room.floorplan;
-  return { id: room.id, name: room.name, notes: room.notes, version, updatedAt, room: shape, fixtures, ...(mapPosition ? { mapPosition } : {}) };
+  const { version, updatedAt, room: shape, fixtures, mapPosition, trace } = room.floorplan;
+  return {
+    id: room.id,
+    name: room.name,
+    notes: room.notes,
+    version,
+    updatedAt,
+    room: shape,
+    fixtures,
+    ...(mapPosition ? { mapPosition } : {}),
+    ...(trace ? { trace } : {})
+  };
 }
 
 /** A venue as the plan editor sees it: only the rooms that have a floor plan. */
@@ -37,7 +47,13 @@ export function floorplanVenueOf(venue: Venue): FloorplanVenue {
  * from the client: a new floor plan starts at 1, and one whose walls or fixtures changed goes up by one.
  * The room's name and notes follow the template; its custom fields and other tools' sections are kept.
  */
-export function withRoomTemplate(venue: Venue, template: FloorplanRoomTemplate, mapShift?: { x: number; y: number }): Venue {
+export function withRoomTemplate(
+  venue: Venue,
+  template: Omit<FloorplanRoomTemplate, "trace">,
+  mapShift?: { x: number; y: number },
+  /** The image to trace over: null takes it away; undefined keeps the room's (moved with its origin). */
+  trace?: RoomTrace | null
+): Venue {
   const now = new Date().toISOString();
   const stored = venue.rooms.find((r) => r.id === template.id);
   const before = stored?.floorplan;
@@ -50,12 +66,27 @@ export function withRoomTemplate(venue: Venue, template: FloorplanRoomTemplate, 
   const shifted = at
     ? { mapPosition: mapShift ? { ...at, x: round(at.x + mapShift.x), y: round(at.y + mapShift.y) } : at }
     : {};
+  // The image to trace over sits relative to the room's origin, so a kept one moves back by as much as the
+  // origin moved, to stay where it was under the walls. It never changes the version.
+  const unitShift = mapShift && !sameTemplateContent(before ?? content, content) ? mapShift : null;
+  const keptTrace =
+    trace === undefined && before?.trace
+      ? unitShift
+        ? { ...before.trace, x: round(before.trace.x - unitShift.x * ROOM_TEMPLATE_UNITS_PER_METRE), y: round(before.trace.y - unitShift.y * ROOM_TEMPLATE_UNITS_PER_METRE) }
+        : before.trace
+      : (trace ?? undefined);
+  const withTrace = keptTrace ? { trace: keptTrace } : {};
+  // Where it came from in MazeMap stays with it, so importing again still skips it.
+  const origin = {
+    ...(before?.mazemapPoiId != null ? { mazemapPoiId: before.mazemapPoiId } : {}),
+    ...(before?.mazemapAlsoPoiIds?.length ? { mazemapAlsoPoiIds: before.mazemapAlsoPoiIds } : {})
+  };
   // Unchanged walls mean an unmoved origin, whatever the client worked out.
   const floorplan = !before
-    ? { version: 1, updatedAt: now, ...content }
+    ? { version: 1, updatedAt: now, ...content, ...withTrace }
     : sameTemplateContent(before, content)
-      ? { version: before.version, updatedAt: before.updatedAt, ...content, ...kept }
-      : { version: before.version + 1, updatedAt: now, ...content, ...shifted };
+      ? { version: before.version, updatedAt: before.updatedAt, ...content, ...kept, ...withTrace, ...origin }
+      : { version: before.version + 1, updatedAt: now, ...content, ...shifted, ...withTrace, ...origin };
   const room: VenueRoom = {
     ...(stored ?? { id: template.id, fields: [] }),
     name: template.name,
@@ -68,8 +99,18 @@ export function withRoomTemplate(venue: Venue, template: FloorplanRoomTemplate, 
   };
 }
 
+/** A room with a new name, on its floor plan's room too when that carries one. */
+function withRoomName(room: VenueRoom, name: string): VenueRoom {
+  const plan = room.floorplan;
+  return {
+    ...room,
+    name,
+    ...(plan ? { floorplan: plan.room.name != null ? { ...plan, room: { ...plan.room, name } } : plan } : {})
+  };
+}
+
 /**
- * Save the venue map: its floors and wall thickness, and where rooms sit. A room listed with null comes
+ * Save the venue map: its floors and wall thickness, where rooms sit, and rooms renamed on it. A room listed with null comes
  * off the map; a room not listed keeps its place. A place on a floor that's no longer there is dropped.
  */
 export function withVenueMap(venue: Venue, map: VenueMapPayload): Venue {
@@ -77,8 +118,14 @@ export function withVenueMap(venue: Venue, map: VenueMapPayload): Venue {
   const known = new Set(map.floors.map((f) => f.id));
   return {
     ...venue,
-    floorplan: { wallThicknessM: map.wallThicknessM, floors: map.floors },
-    rooms: venue.rooms.map((room) => {
+    floorplan: {
+      wallThicknessM: map.wallThicknessM,
+      floors: map.floors,
+      ...(venue.floorplan?.mazemap ? { mazemap: venue.floorplan.mazemap } : {})
+    },
+    rooms: venue.rooms.map((original) => {
+      const renamed = map.names?.[original.id];
+      const room = renamed && renamed !== original.name ? withRoomName(original, renamed) : original;
       if (!room.floorplan) return room;
       const listed = Object.prototype.hasOwnProperty.call(map.positions, room.id) ? map.positions[room.id] : undefined;
       let position = listed === undefined ? room.floorplan.mapPosition : (listed ?? undefined);
