@@ -9,7 +9,9 @@
 import { cleanCorners, normaliseRoom, type Point } from "@/lib/floorplans/room";
 import { nearestWall, remapOpenings, roomWalls } from "@/lib/floorplans/openings";
 import { ROOM_TEMPLATE_UNITS_PER_METRE } from "@/lib/floorplans/roomTemplates";
+import { MAX_ORIGIN_MOVES } from "@/lib/floorplans/venueRooms";
 import { relinkDoors } from "@/lib/venues/merge";
+import { packForRoom } from "@/lib/venues/roomName";
 import type { FloorplanCanvasObject, FloorplanOpening, FloorplanRoomObject, Venue, VenueRoom } from "@/types";
 
 const UPM = ROOM_TEMPLATE_UNITS_PER_METRE;
@@ -190,6 +192,8 @@ export interface CombineResult {
   roomId: string;
   /** Doors, windows and partitions on walls that are now inside the room, so they went. */
   droppedOpenings: number;
+  /** The rooms they were in. */
+  droppedFrom: string[];
 }
 
 function worldRoom(room: VenueRoom): FloorplanRoomObject {
@@ -235,8 +239,9 @@ export function combineRooms(venue: Venue, roomIds: string[], keepId: string, na
   const walls = roomWalls(shape);
   const near = 0.05 * UPM + tolerance;
   let dropped = 0;
+  const droppedFrom = new Set<string>();
   const openings: FloorplanOpening[] = [];
-  for (const r of worlds) {
+  for (const [i, r] of worlds.entries()) {
     const rw = roomWalls(r);
     for (const o of r.openings ?? []) {
       const w = rw[o.wall];
@@ -247,6 +252,7 @@ export function combineRooms(venue: Venue, roomIds: string[], keepId: string, na
       const parallel = target ? Math.abs(target.ux * w.ux + target.uy * w.uy) > 0.98 : false;
       if (!target || hit.distance > near || !parallel) {
         dropped += 1;
+        droppedFrom.add(list[i].name);
         continue;
       }
       openings.push({ ...o, wall: hit.wall, offset: round(Math.max(o.width / 2, Math.min(target.len - o.width / 2, hit.offset))) });
@@ -282,10 +288,17 @@ export function combineRooms(venue: Venue, roomIds: string[], keepId: string, na
     seen.add(k);
     return true;
   });
-  const signage = keep.signage ?? absorbed.find((r) => r.signage)?.signage;
+  // A pack that printed its old room's name prints the combined room's instead.
+  const packFrom = keep.signage ? keep : absorbed.find((r) => r.signage);
+  const signage = packFrom?.signage ? packForRoom(packFrom.signage, packFrom.name, trimmed) : undefined;
+  // Plans with the kept room on them keep its walls where they were when they take this version.
+  const move = { version: fp.version + 1, x: round(shape.x - keepWorld.x), y: round(shape.y - keepWorld.y) };
+  const originMoves = [...(fp.originMoves ?? []), ...(move.x || move.y ? [move] : [])].slice(-MAX_ORIGIN_MOVES);
+  const formerIds = [...new Set([...(keep.formerIds ?? []), ...absorbed.flatMap((r) => [r.id, ...(r.formerIds ?? [])])])];
   const merged: VenueRoom = {
     ...keep,
     name: trimmed,
+    formerIds,
     notes: [...new Set(notes)].join("\n\n") || undefined,
     fields: fields.map((f, i) => (fields.findIndex((g) => g.id === f.id) === i ? f : { ...f, id: crypto.randomUUID() })),
     ...(signage ? { signage } : {}),
@@ -296,6 +309,7 @@ export function combineRooms(venue: Venue, roomIds: string[], keepId: string, na
       fixtures,
       mapPosition: { floorId: floor, x: round(shape.x / UPM), y: round(shape.y / UPM) },
       ...(trace ? { trace } : {}),
+      ...(originMoves.length ? { originMoves } : {}),
       ...(fp.mazemapPoiId != null ? { mazemapPoiId: fp.mazemapPoiId } : {}),
       ...(poiIds.length ? { mazemapAlsoPoiIds: [...new Set(poiIds)] } : {})
     }
@@ -303,5 +317,5 @@ export function combineRooms(venue: Venue, roomIds: string[], keepId: string, na
 
   let next = venue.rooms.filter((r) => !absorbed.some((a) => a.id === r.id)).map((r) => (r.id === keepId ? merged : r));
   for (const a of absorbed) next = relinkDoors(next, a.id, keepId);
-  return { venue: { ...venue, rooms: next }, roomId: keepId, droppedOpenings: dropped };
+  return { venue: { ...venue, rooms: next }, roomId: keepId, droppedOpenings: dropped, droppedFrom: [...droppedFrom] };
 }

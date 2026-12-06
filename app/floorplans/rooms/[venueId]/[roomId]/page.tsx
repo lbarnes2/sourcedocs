@@ -12,7 +12,7 @@ import { MenuButton, MenuItem, MenuSeparator } from "@/app/floorplans/Menu";
 import { OBJECT_PRESETS } from "@/app/floorplans/presets";
 import { objectsPrintBounds, type Point } from "@/lib/floorplans/geometry";
 import { polygonArea, roomFromWorldPoints, roomLocalBounds, snapAngle } from "@/lib/floorplans/room";
-import { ROOM_TEMPLATE_UNITS_PER_METRE, isFixtureType, templateContentFromPlan } from "@/lib/floorplans/roomTemplates";
+import { ROOM_TEMPLATE_UNITS_PER_METRE, isFixtureType, roomNamesOf, templateContentFromPlan } from "@/lib/floorplans/roomTemplates";
 import { parseMetres, prepareTraceImage, traceImageUrl } from "@/lib/floorplans/traceImageFile";
 import { readResponseError } from "@/lib/http/readError";
 import { floorplanVenueOf, templateOf } from "@/lib/floorplans/venueRooms";
@@ -32,7 +32,8 @@ function isTypingTarget(target: EventTarget | null): boolean {
 
 /** The room and its fixtures as objects on the editor canvas (templates are already at the editor's scale). */
 function objectsOf(template: FloorplanRoomTemplate): FloorplanCanvasObject[] {
-  return [template.room, ...template.fixtures.map((f) => ({ ...f, roomId: template.room.id }))];
+  // Labelled with the room's name (the floor plan's own copy can be out of date in older data).
+  return [{ ...template.room, name: template.name }, ...template.fixtures.map((f) => ({ ...f, roomId: template.room.id }))];
 }
 
 /** Edit one room template: its walls, doors and windows, and the fixtures that stay with the room. */
@@ -45,7 +46,7 @@ export default function RoomTemplateEditorPage() {
 
   const [venue, setVenue] = useState<FloorplanVenue | null>(null);
   /** Doors can lead to the venue's other rooms, named on the door when printed on their own. */
-  const roomNames = useMemo(() => Object.fromEntries((venue?.allRooms ?? []).map((r) => [r.id, r.name])), [venue]);
+  const roomNames = useMemo(() => (venue ? roomNamesOf([venue]) : {}), [venue]);
   const doorways = useMemo(
     () => ({ rooms: (venue?.allRooms ?? []).filter((r) => r.id !== params.roomId), opensInto: {} }),
     [venue, params.roomId]
@@ -461,7 +462,7 @@ export default function RoomTemplateEditorPage() {
     }
   }
 
-  useLeaveGuard(dirty, save, "Save your changes to this room and carry on?");
+  useLeaveGuard(dirty, "Save your changes to this room and carry on?", { busy: saving, save });
 
   /* ---------- keyboard ---------- */
 

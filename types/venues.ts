@@ -41,10 +41,23 @@ export interface VenueRoomFloorplan {
   mapPosition?: VenueMapPosition;
   /** An image kept under the room to trace over (room editor only). Changing it doesn't change `version`. */
   trace?: RoomTrace;
+  /** How far the room's origin moved when it became each version (see `RoomOriginMove`). */
+  originMoves?: RoomOriginMove[];
   /** The MazeMap room it was brought in from, so importing again skips it. */
   mazemapPoiId?: number;
   /** MazeMap rooms combined into it (rooms MazeMap splits that are one space), so importing again skips them too. */
   mazemapAlsoPoiIds?: number[];
+}
+
+/**
+ * The room's origin (the top-left of its walls) moved when it became `version`: its left or top wall
+ * moved, or rooms were combined into it. Template units, in the room's old coordinates. A plan taking the
+ * update moves the room by as much, so its walls stay where they were.
+ */
+export interface RoomOriginMove {
+  version: number;
+  x: number;
+  y: number;
 }
 
 /** A room's place on the venue map (Floorplans tool). */
@@ -84,6 +97,11 @@ export interface VenueMazemapAnchor {
 }
 
 export interface VenueRoom extends VenueRoomDetails {
+  /**
+   * Ids of rooms combined or merged into this one. Plans made from those rooms still find their floor
+   * and their room's name through it (they aren't offered its floor plan as an update).
+   */
+  formerIds?: string[];
   /** Floorplans tool: the room's template. Absent until a floor plan is drawn. */
   floorplan?: VenueRoomFloorplan;
   /** Signage tool: signs that direct people to this room. Its room line defaults to the room's name. */
@@ -126,7 +144,14 @@ export interface Venue extends VenueDetails {
 
 /** Saving a venue's details: its rooms' details in order. A room id not stored yet adds a room. */
 export interface VenueDetailsUpdate extends Omit<VenueDetails, "id"> {
-  rooms: Array<VenueRoomDetails & { /** New rooms only: copy this room's tool sections. */ copyOf?: string }>;
+  rooms: Array<
+    VenueRoomDetails & {
+      /** New rooms only: copy this room's tool sections. */
+      copyOf?: string;
+      /** Added on the page since it loaded (rather than a stored room the page knew about). */
+      added?: boolean;
+    }
+  >;
   /** Rooms the user removed. Stored rooms neither listed in `rooms` nor here are kept. */
   removedRoomIds?: string[];
 }

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { CombineError, combineRooms } from "@/lib/floorplans/combineRooms";
 import { errorMessage } from "@/lib/http/errorMessage";
+import { deleteUnusedTraceImages } from "@/lib/floorplans/traceImages";
 import { updateVenue } from "@/lib/venues/store";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -21,13 +22,19 @@ export async function POST(request: Request, context: Ctx) {
   try {
     let roomId = "";
     let droppedOpenings = 0;
+    let droppedFrom: string[] = [];
+    let traces: string[] = [];
     const venue = await updateVenue(id, (stored) => {
+      traces = stored.rooms.filter((r) => roomIds.includes(r.id)).flatMap((r) => (r.floorplan?.trace ? [r.floorplan.trace.key] : []));
       const result = combineRooms(stored, roomIds, keepId, name);
       roomId = result.roomId;
       droppedOpenings = result.droppedOpenings;
+      droppedFrom = result.droppedFrom;
       return result.venue;
     });
-    return NextResponse.json({ venue, roomId, droppedOpenings });
+    // The rooms combined away took their images to trace over with them (the kept room's stays).
+    await deleteUnusedTraceImages(traces, venue);
+    return NextResponse.json({ venue, roomId, droppedOpenings, droppedFrom });
   } catch (error) {
     const message = error instanceof CombineError ? error.message : errorMessage(error, "Couldn't combine the rooms.");
     return NextResponse.json({ error: message }, { status: 400 });

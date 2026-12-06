@@ -268,7 +268,8 @@ export interface RoomPick {
  */
 function groupAnchor(venue: FloorplanVenue, floorId: string, existing: FloorplanCanvasObject[]) {
   for (const o of existing) {
-    if (o.type !== "room" || !o.group || o.source?.venueId !== venue.id) continue;
+    // By the room's own id: its venue may have been merged into this one since it was added.
+    if (o.type !== "room" || !o.group || !o.source) continue;
     const t = venue.rooms.find((r) => r.id === o.source?.templateId);
     if (t?.mapPosition?.floorId === floorId) return { room: o, position: t.mapPosition };
   }
@@ -379,7 +380,7 @@ export function planMapShift(
   const at = template.mapPosition;
   if (!at) return {};
   for (const mate of groupMates(room, objects)) {
-    if (mate.source?.venueId !== venue.id || mate.source.templateId === template.id) continue;
+    if (!mate.source || mate.source.templateId === template.id) continue;
     const pos = venue.rooms.find((r) => r.id === mate.source?.templateId)?.mapPosition;
     if (pos?.floorId !== at.floorId) continue;
     const x = pos.x + (room.x - mate.x) / unitsPerMetre - at.x;

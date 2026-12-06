@@ -186,7 +186,14 @@ export default function VenueDetailPage() {
       if (detailsDirty) {
         const kept = new Set(draft.rooms.map((r) => r.id));
         const removedRoomIds = venue.rooms.filter((r) => !kept.has(r.id)).map((r) => r.id);
-        saved = await saveVenueDetails(venue.id, { ...draft, removedRoomIds });
+        // Rooms added here say so: a room the page knew that's gone from the store (combined or merged in
+        // another tab) isn't brought back as an empty room.
+        const known = new Set(venue.rooms.map((r) => r.id));
+        saved = await saveVenueDetails(venue.id, {
+          ...draft,
+          rooms: draft.rooms.map((r) => (known.has(r.id) ? r : { ...r, added: true })),
+          removedRoomIds
+        });
       }
       if (packDirty) {
         const res = await fetch(`/api/signage/venues/${encodeURIComponent(venue.id)}`, {
@@ -253,7 +260,7 @@ export default function VenueDetailPage() {
   }
 
   // Any link out of the page (the sidebar, breadcrumbs, printing signs) asks to save first, as the editors do.
-  useLeaveGuard(dirty, async () => Boolean(await save()), "Save your changes to this venue and carry on?");
+  useLeaveGuard(dirty, "Save your changes to this venue and carry on?", { busy, save: async () => Boolean(await save()) });
 
   if (loadError) {
     return (

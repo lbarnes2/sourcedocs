@@ -13,6 +13,7 @@ import {
   MAX_BAR_TIERS
 } from "@/lib/validation/limits";
 import type { BarCategory, BarProduct, BarProductBank } from "@/types/barMenu";
+import { useLeaveGuard } from "@/app/components/useLeaveGuard";
 
 type Contents = Pick<BarProductBank, "tiers" | "categories" | "products">;
 
@@ -127,6 +128,8 @@ export default function BarProductBankPage() {
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
+  // Links out of the page (the sidebar) ask too: the browser's warning only covers reloading or closing the tab.
+  useLeaveGuard(dirty, "You have unsaved changes. Leave this page without saving them?");
 
   const shownTiers = tierFilter ? draft.tiers.filter((t) => t.id === tierFilter) : draft.tiers;
   const q = query.trim().toLowerCase();

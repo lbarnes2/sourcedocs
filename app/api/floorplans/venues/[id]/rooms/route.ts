@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { errorMessage } from "@/lib/http/errorMessage";
-import { deleteTraceImage } from "@/lib/floorplans/traceImages";
+import { deleteUnusedTraceImages } from "@/lib/floorplans/traceImages";
 import { floorplanVenueOf, withRoomTemplate } from "@/lib/floorplans/venueRooms";
 import { floorplanRoomTemplateSchema } from "@/lib/validation/floorplanSchemas";
 import { updateVenue } from "@/lib/venues/store";
@@ -24,9 +24,9 @@ export async function PUT(request: Request, context: Ctx) {
       previous = stored.rooms.find((r) => r.id === template.id)?.floorplan?.trace?.key;
       return withRoomTemplate(stored, template, mapShift, trace);
     });
-    // An image to trace over that was taken away or replaced isn't needed any more.
-    const now = venue.rooms.find((r) => r.id === template.id)?.floorplan?.trace?.key;
-    if (previous && previous !== now) await deleteTraceImage(previous).catch(() => undefined);
+    // An image to trace over that was taken away or replaced isn't needed any more, unless another room
+    // (a duplicate of this one) is traced over it too.
+    if (previous) await deleteUnusedTraceImages([previous], venue);
     return NextResponse.json({ venue: floorplanVenueOf(venue) });
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Failed to save the room.") }, { status: 400 });

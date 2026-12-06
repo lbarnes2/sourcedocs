@@ -3,6 +3,7 @@ import path from "node:path";
 import { buildLogoObjectKey } from "@/lib/logos/logoObjectKey";
 import { sniffRasterFormat } from "@/lib/pdf/imageFormat";
 import { isR2Configured, r2DeleteObject, r2GetObjectBytes, r2PutObjectBytes } from "@/lib/storage/r2";
+import type { Venue } from "@/types";
 
 /**
  * Images kept under room templates to trace the walls over (room editor only). In R2 when it's set up,
@@ -51,6 +52,18 @@ export async function getTraceImage(key: string): Promise<{ bytes: Uint8Array; c
     return { bytes: new Uint8Array(await fs.readFile(path.join(FS_DIR, name))), contentType };
   } catch {
     return null;
+  }
+}
+
+/**
+ * Delete images no room in `venue` is traced over any more (a duplicated room shares its original's image).
+ * Best effort: an image that can't be deleted is only wasted space.
+ */
+export async function deleteUnusedTraceImages(keys: string[], venue: Pick<Venue, "rooms"> | null): Promise<void> {
+  const inUse = new Set(venue?.rooms.flatMap((r) => (r.floorplan?.trace ? [r.floorplan.trace.key] : [])) ?? []);
+  for (const key of new Set(keys)) {
+    if (inUse.has(key)) continue;
+    await deleteTraceImage(key).catch((error) => console.warn("Floorplans: couldn't delete a trace image", error));
   }
 }
 

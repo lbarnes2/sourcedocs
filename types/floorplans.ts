@@ -1,6 +1,6 @@
 import type { PaperOrientation, PaperSize } from "./paper";
 import type { ThemeSettings } from "./index";
-import type { VenueFloor, VenueMapPosition } from "./venues";
+import type { RoomOriginMove, VenueFloor, VenueMapPosition } from "./venues";
 
 export type FloorplanObjectType = "table" | "rect" | "circle" | "text" | "seating" | "room";
 
@@ -164,6 +164,10 @@ export interface FloorplanRoomTemplate {
   mapPosition?: VenueMapPosition;
   /** An image of the room (a floor plan, a screenshot) kept under it to trace over. */
   trace?: RoomTrace;
+  /** How far the room's origin moved at each version, so plans taking an update keep it in place. */
+  originMoves?: RoomOriginMove[];
+  /** Rooms combined or merged into this one (see `VenueRoom.formerIds`). */
+  formerIds?: string[];
 }
 
 /**
@@ -195,7 +199,7 @@ export interface FloorplanVenue {
   /** The venue map's floors, lowest first (empty until the map is saved). */
   floors?: VenueFloor[];
   /** Every room in the venue, with a floor plan or not: what a door can lead to. */
-  allRooms?: Array<{ id: string; name: string }>;
+  allRooms?: Array<{ id: string; name: string; formerIds?: string[] }>;
 }
 
 /** A partition is an openable wall (an airwall): set open or closed on each plan. */

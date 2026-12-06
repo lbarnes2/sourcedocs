@@ -60,9 +60,10 @@ export function AddRoomsDialog({
 
   const onPlan = useMemo(() => {
     const ids = new Set<string>();
-    for (const o of objects) if (o.type === "room" && o.source?.venueId === venueId) ids.add(o.source.templateId);
+    // By room id alone: a room added before its venue was merged into this one still counts as on the plan.
+    for (const o of objects) if (o.type === "room" && o.source) ids.add(o.source.templateId);
     return ids;
-  }, [objects, venueId]);
+  }, [objects]);
 
   const mapped = venue && floor ? venue.rooms.filter((r) => r.mapPosition?.floorId === floor.id) : [];
   const unmapped = venue ? venue.rooms.filter((r) => !r.mapPosition) : [];

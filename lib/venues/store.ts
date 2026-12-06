@@ -72,8 +72,10 @@ function normalizeRoom(raw: unknown): VenueRoom | null {
     floorplan = position ? { ...rest, mapPosition: position } : rest;
   }
   const signage = normalizeSignagePack(o.signage);
+  const formerIds = Array.isArray(o.formerIds) ? o.formerIds.filter((v): v is string => typeof v === "string" && v.length > 0) : [];
   return {
     id: o.id,
+    ...(formerIds.length ? { formerIds } : {}),
     name: text(o.name) ?? "Untitled room",
     notes: text(o.notes),
     fields: normalizeFields(o.fields),

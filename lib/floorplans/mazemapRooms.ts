@@ -9,6 +9,7 @@
 import type { MazemapRoom } from "@/lib/mazemap/client";
 import { cleanCorners, polygonArea, roomFromWorldPoints, type Point } from "@/lib/floorplans/room";
 import { ROOM_TEMPLATE_UNITS_PER_METRE } from "@/lib/floorplans/roomTemplates";
+import { floorKey, ORDINALS, withFloorInOrder } from "@/lib/floorplans/floorNames";
 import { DEFAULT_WALL_THICKNESS_M } from "@/lib/floorplans/venueMap";
 import type { Venue, VenueFloor, VenueMazemapAnchor, VenueRoom } from "@/types";
 
@@ -144,9 +145,6 @@ const FLOOR_WORDS: Record<string, string> = {
   M: "Mezzanine"
 };
 
-/** Floors by number, named as the venue map's Add floor names them. */
-const ORDINALS = ["Ground", "First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth", "Tenth"];
-
 /** MazeMap's short floor names ("1", "G", "LG") as floor names for the venue map: "1" is "First floor". */
 export function floorLabel(floorName: string): string {
   const name = floorName.trim();
@@ -155,27 +153,6 @@ export function floorLabel(floorName: string): string {
   if (/^\d+$/.test(name) && Number(name) < ORDINALS.length) return `${ORDINALS[Number(name)]} floor`;
   if (/^-?\d+[A-Za-z]*$/.test(name)) return `Floor ${name}`;
   return name || "Unnamed floor";
-}
-
-/** Which storey a floor name means (0 ground, 1 first, -1 basement…), or null when it doesn't say. */
-export function floorLevel(name: string): number | null {
-  const n = name.trim().toLowerCase().replace(/\s+/g, " ");
-  const number = /^(?:floor |level )?(-?\d+)$/.exec(n);
-  if (number) return Number(number[1]);
-  const ordinal = /^(\w+) floor$/.exec(n);
-  const at = ordinal ? ORDINALS.findIndex((o) => o.toLowerCase() === ordinal[1]) : -1;
-  if (at >= 0) return at;
-  if (n === "g" || n === "gf" || n === "ground") return 0;
-  if (n === "basement" || n === "b") return -1;
-  if (n === "lower ground floor" || n === "lower ground" || n === "lg") return -0.5;
-  if (n === "upper ground floor" || n === "upper ground" || n === "ug" || n === "mezzanine" || n === "m") return 0.5;
-  return null;
-}
-
-/** Floor names that mean the same storey ("Floor 1", "1", "First floor") match. */
-function floorKey(name: string): string {
-  const level = floorLevel(name);
-  return level == null ? name.trim().toLowerCase() : `#${level}`;
 }
 
 /* ---------- into a venue ---------- */
@@ -268,16 +245,13 @@ export function withMazemapRooms(
 
   // Floors: matched by the storey their names mean ("Floor 1" is "First floor"), otherwise added in their
   // place among the venue's floors (lowest first), or on top when the names don't say which storey.
-  const floors: VenueFloor[] = [...(venue.floorplan?.floors ?? [])];
+  let floors: VenueFloor[] = [...(venue.floorplan?.floors ?? [])];
   const floorIdByKey = new Map(floors.map((f) => [floorKey(f.name), f.id]));
   const newFloors = [...new Map(usable.map((t) => [floorLabel(t.room.floorName), t.room.z])).entries()].sort((a, b) => a[1] - b[1]);
   for (const [label] of newFloors) {
     if (floorIdByKey.has(floorKey(label))) continue;
     const floor = { id: crypto.randomUUID(), name: label };
-    const level = floorLevel(label);
-    const above = level == null ? -1 : floors.findIndex((f) => (floorLevel(f.name) ?? -Infinity) > level);
-    if (above < 0) floors.push(floor);
-    else floors.splice(above, 0, floor);
+    floors = withFloorInOrder(floors, floor);
     floorIdByKey.set(floorKey(label), floor.id);
   }
 
@@ -289,10 +263,13 @@ export function withMazemapRooms(
   // room moved on its own doesn't pull the rest.
   const fromMazemap = new Map(building.map((r) => [r.poiId, r]));
   const moves: Array<{ floorId: string; x: number; y: number }> = [];
+  // A MazeMap room two venue rooms claim (a duplicate made before copies dropped it) can't say which moved.
+  const claims = new Map<number, number>();
+  for (const r of venue.rooms) if (r.floorplan?.mazemapPoiId != null) claims.set(r.floorplan.mazemapPoiId, (claims.get(r.floorplan.mazemapPoiId) ?? 0) + 1);
   for (const r of venue.rooms) {
     const fp = r.floorplan;
     // A combined room's outline isn't MazeMap's any more, so it can't say how far it moved.
-    if (!fp?.mapPosition || fp.mazemapPoiId == null || fp.mazemapAlsoPoiIds?.length) continue;
+    if (!fp?.mapPosition || fp.mazemapPoiId == null || fp.mazemapAlsoPoiIds?.length || claims.get(fp.mazemapPoiId)! > 1) continue;
     const source = fromMazemap.get(fp.mazemapPoiId);
     if (!source) continue;
     const ring = ringOf(source);

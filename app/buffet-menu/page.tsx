@@ -43,6 +43,7 @@ import {
 } from "@/lib/buffetMenu/menuStore";
 import type { AppSettings } from "@/types/appSettings";
 import type { BuffetMenuItem, BuffetMenuSettings } from "@/types/buffetMenu";
+import { useLeaveGuard } from "@/app/components/useLeaveGuard";
 
 type BackgroundItem = { key: string; label: string; assetUrl: string };
 
@@ -684,6 +685,8 @@ export default function BuffetMenuPage() {
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
+  // Links out of the page (the sidebar) ask too: the browser's warning only covers reloading or closing the tab.
+  useLeaveGuard(dirty, "You have unsaved changes. Leave this page without saving them?");
 
   const uncatIds = store.orderMap[BUFFET_UNCAT_CONTAINER] ?? [];
   // Only named dishes print, so only they count towards having something to download.

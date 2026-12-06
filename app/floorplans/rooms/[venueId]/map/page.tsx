@@ -57,6 +57,9 @@ function nextFloorName(floors: VenueFloor[]): string {
   return FLOOR_NAMES.find((n) => !used.has(n.toLowerCase())) ?? `Floor ${floors.length + 1}`;
 }
 
+/** "A", "A and B", "A, B and C". */
+const listNames = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : (names[0] ?? ""));
+
 const metres = (v: number) => Math.round((v / UPM) * 100) / 100;
 /** Positions snap to 10 cm when a room is placed or typed in. */
 const tidy = (v: number) => Math.round(v / (UPM * 0.1)) * (UPM * 0.1);
@@ -496,7 +499,7 @@ export default function VenueMapPage() {
     }
   }
 
-  useLeaveGuard(dirty, save, "Save your changes to the map and carry on?");
+  useLeaveGuard(dirty, "Save your changes to the map and carry on?", { busy: saving || combineBusy || creating, save });
 
   /** Rooms came in from MazeMap (already saved): load the venue again and show them. */
   async function afterImport(result: MazemapImported) {
@@ -554,7 +557,7 @@ export default function VenueMapPage() {
         body: JSON.stringify(combining)
       });
       if (!res.ok) throw new Error(await readResponseError(res, "Couldn't combine the rooms."));
-      const result = (await res.json()) as { venue: Venue; roomId: string; droppedOpenings: number };
+      const result = (await res.json()) as { venue: Venue; roomId: string; droppedOpenings: number; droppedFrom?: string[] };
       const settings = venueMapSettings(result.venue);
       setVenue(result.venue);
       setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements: placementsOf(result.venue, settings.floors), names: {} });
@@ -570,7 +573,9 @@ export default function VenueMapPage() {
         [
           `Combined ${n} rooms into ${combining.name.trim()}.`,
           result.droppedOpenings
-            ? `${result.droppedOpenings} door${result.droppedOpenings === 1 ? "" : "s"} or window${result.droppedOpenings === 1 ? "" : "s"} on the walls between them went.`
+            ? `${result.droppedOpenings} door${result.droppedOpenings === 1 ? "" : "s"} or window${result.droppedOpenings === 1 ? "" : "s"} on the walls between them went${
+                result.droppedFrom?.length ? ` (from ${listNames(result.droppedFrom)})` : ""
+              }.`
             : ""
         ]
           .filter(Boolean)
