@@ -6,6 +6,7 @@
  */
 import { objectBox } from "@/lib/floorplans/geometry";
 import { pointInPolygon, roomWorldPoints, type Point } from "@/lib/floorplans/room";
+import { findRoomHome } from "@/lib/floorplans/roomTemplates";
 import type { FloorplanCanvasObject, FloorplanRoomObject, FloorplanVenue } from "@/types";
 
 /** `name` is for page titles (with the venue's name when the plan uses two venues); `floor` is just the floor's. */
@@ -13,19 +14,27 @@ export type RoomFloor = { key: string; name: string; floor: string; order: numbe
 /** Plan room id → its floor. Rooms not on a venue map are left out. */
 export type RoomFloors = Record<string, RoomFloor>;
 
-/** The floor of each plan room that came from a venue room placed on the venue's map. */
+/**
+ * The floor of each plan room that came from a venue room placed on the venue's map. Rooms are found by
+ * their own id (their venue may since have been merged into another), or through the room they were
+ * combined or merged into.
+ */
 export function planRoomFloors(objects: FloorplanCanvasObject[], venues: FloorplanVenue[]): RoomFloors {
   const out: RoomFloors = {};
-  const used = venues.filter((v) => objects.some((o) => o.type === "room" && o.source?.venueId === v.id));
+  const homes = new Map<string, NonNullable<ReturnType<typeof findRoomHome>>>();
   for (const o of objects) {
     if (o.type !== "room" || !o.source) continue;
-    const vi = used.findIndex((v) => v.id === o.source?.venueId);
-    const venue = used[vi];
-    const floorId = venue?.rooms.find((r) => r.id === o.source?.templateId)?.mapPosition?.floorId;
-    const fi = venue?.floors?.findIndex((f) => f.id === floorId) ?? -1;
-    if (!venue || fi < 0) continue;
+    const home = findRoomHome(venues, o.source);
+    if (home) homes.set(o.id, home);
+  }
+  const used = [...new Map([...homes.values()].map((h) => [h.venue.id, h.venue])).values()];
+  for (const [roomId, { venue, template }] of homes) {
+    const vi = used.indexOf(venue);
+    const floorId = template.mapPosition?.floorId;
+    const fi = venue.floors?.findIndex((f) => f.id === floorId) ?? -1;
+    if (fi < 0) continue;
     const floor = venue.floors![fi];
-    out[o.id] = {
+    out[roomId] = {
       key: `${venue.id}:${floor.id}`,
       // With rooms from two venues, say which venue's floor it is.
       name: used.length > 1 ? `${venue.name}, ${floor.name}` : floor.name,

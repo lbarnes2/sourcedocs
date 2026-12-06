@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { venueDetailsUpdateSchema } from "@/lib/validation/venueSchemas";
+import { deleteUnusedTraceImages } from "@/lib/floorplans/traceImages";
+import { withRoomName } from "@/lib/venues/roomName";
 import { deleteVenue, getVenue, updateVenue } from "@/lib/venues/store";
 import type { VenueRoom } from "@/types";
 
@@ -36,22 +38,40 @@ export async function PATCH(request: Request, context: Ctx) {
   try {
     const removed = new Set(removedRoomIds);
     const listed = new Set(rooms.map((r) => r.id));
-    const venue = await updateVenue(id, (stored) => ({
-      ...stored,
-      ...details,
-      logoKey: details.logoKey ?? null,
-      rooms: [
-        ...rooms.map(({ copyOf, ...room }): VenueRoom => {
-          const own = stored.rooms.find((r) => r.id === room.id);
-          if (own) return { ...own, ...room };
-          const copy = copyOf ? stored.rooms.find((r) => r.id === copyOf) : undefined;
-          // A copy starts off the venue map: on the same spot it would sit on top of the original.
-          const floorplan = copy?.floorplan ? { ...copy.floorplan, mapPosition: undefined } : undefined;
-          return { ...copy, ...(floorplan ? { floorplan } : {}), ...room };
-        }),
-        ...stored.rooms.filter((r) => !listed.has(r.id) && !removed.has(r.id))
-      ]
-    }));
+    let removedTraces: string[] = [];
+    const venue = await updateVenue(id, (stored) => {
+      // A room the page knew about that's gone (combined or merged since the page loaded) mustn't come back empty.
+      const gone = rooms.filter((r) => !r.added && !r.copyOf && !stored.rooms.some((s) => s.id === r.id));
+      if (gone.length) {
+        throw new Error(
+          `${gone.map((r) => r.name).join(", ")} ${gone.length === 1 ? "isn't" : "aren't"} in this venue any more (combined or merged on another page). Reload the page to see the venue as it is now; your changes here weren't saved.`
+        );
+      }
+      removedTraces = stored.rooms.filter((r) => removed.has(r.id)).flatMap((r) => (r.floorplan?.trace ? [r.floorplan.trace.key] : []));
+      return {
+        ...stored,
+        ...details,
+        logoKey: details.logoKey ?? null,
+        rooms: [
+          ...rooms.map(({ copyOf, added: _added, ...room }): VenueRoom => {
+            const own = stored.rooms.find((r) => r.id === room.id);
+            // A renamed room's floor plan and sign pack follow its new name.
+            if (own) return { ...(own.name === room.name ? own : withRoomName(own, room.name)), ...room };
+            const copy = copyOf ? stored.rooms.find((r) => r.id === copyOf) : undefined;
+            if (!copy) return room;
+            // A copy is a room of its own: it starts off the venue map (on the same spot it would sit on top
+            // of the original), isn't the MazeMap room the original came from, and wasn't combined from anything.
+            const { formerIds: _formerIds, ...rest } = copy;
+            const floorplan = copy.floorplan
+              ? { ...copy.floorplan, mapPosition: undefined, mazemapPoiId: undefined, mazemapAlsoPoiIds: undefined }
+              : undefined;
+            return withRoomName({ ...rest, ...(floorplan ? { floorplan } : {}), ...room }, room.name);
+          }),
+          ...stored.rooms.filter((r) => !listed.has(r.id) && !removed.has(r.id))
+        ]
+      };
+    });
+    await deleteUnusedTraceImages(removedTraces, venue);
     return NextResponse.json({ venue });
   } catch (error) {
     const message = errorMessage(error, "Failed to save the venue.");
@@ -62,7 +82,10 @@ export async function PATCH(request: Request, context: Ctx) {
 export async function DELETE(_request: Request, context: Ctx) {
   try {
     const { id } = await context.params;
+    const before = await getVenue(id);
     await deleteVenue(id);
+    // Images its rooms were traced over aren't needed any more.
+    await deleteUnusedTraceImages(before?.rooms.flatMap((r) => (r.floorplan?.trace ? [r.floorplan.trace.key] : [])) ?? [], null);
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Failed to delete the venue.") }, { status: 400 });

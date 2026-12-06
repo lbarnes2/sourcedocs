@@ -201,7 +201,8 @@ export function doorDestinations(objects: FloorplanCanvasObject[], links: DoorLi
     for (const o of room.openings ?? []) {
       const key = linkKey(room.id, o.id);
       if (out.has(key) || !o.leadsTo || o.leadsTo === "outside" || isPartitionKind(o)) continue;
-      const to = rooms.find((r) => r !== room && r.source?.templateId === o.leadsTo && r.source?.venueId === room.source?.venueId);
+      // Room ids are unique across venues, so this still matches after one venue is merged into another.
+      const to = rooms.find((r) => r !== room && r.source?.templateId === o.leadsTo);
       if (to) out.set(key, to);
     }
   }

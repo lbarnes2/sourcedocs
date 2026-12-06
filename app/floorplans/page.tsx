@@ -75,6 +75,7 @@ import {
   fixturesInside,
   findRoomSource,
   pendingRoomUpdates,
+  roomNamesOf,
   templateContentFromPlan,
   type RoomUpdate
 } from "@/lib/floorplans/roomTemplates";
@@ -678,8 +679,9 @@ export default function FloorplansPage() {
   function openTemplatePicker() {
     setRoomDraw(false);
     // Start on the venue the plan's rooms came from, if any.
-    const fromPlan = draftRef.current.objects.find((o): o is FloorplanRoomObject => o.type === "room" && Boolean(o.source))?.source?.venueId;
-    setTemplatePicker({ venueId: fromPlan });
+    const fromPlan = draftRef.current.objects.find((o): o is FloorplanRoomObject => o.type === "room" && Boolean(o.source))?.source;
+    // Where that room is now (its venue may have been merged into another).
+    setTemplatePicker({ venueId: findRoomSource(venues, fromPlan)?.venue.id ?? fromPlan?.venueId });
     // Pick up rooms saved in another tab since this page opened.
     void loadVenues();
   }
@@ -701,14 +703,12 @@ export default function FloorplansPage() {
 
   /** Venue room names, for door labels such as "To Atrium". */
   const roomNames = useMemo(() => {
-    const out: RoomNames = {};
-    for (const v of venues) for (const r of v.allRooms ?? v.rooms) out[r.id] = r.name;
-    return out;
+    return roomNamesOf(venues) as RoomNames;
   }, [venues]);
 
   /** The Inspector's view of a room's doors: where they can lead, and which room each opens into here. */
   function doorwaysFor(room: FloorplanRoomObject): Doorways {
-    const venue = room.source ? venues.find((v) => v.id === room.source?.venueId) : undefined;
+    const venue = findRoomSource(venues, room.source)?.venue;
     const rooms = (venue?.allRooms ?? venue?.rooms ?? []).filter((r) => r.id !== room.source?.templateId).map((r) => ({ id: r.id, name: r.name }));
     const links = doorLinks(objects, unitsPerMetre);
     const destinations = doorDestinations(objects, links);

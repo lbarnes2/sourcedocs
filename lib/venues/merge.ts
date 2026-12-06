@@ -3,7 +3,73 @@
  * goes. Rooms keep their ids (floor plans made from them still find their template). Details the target
  * already has win; ones it lacks are filled from the source; notes and custom fields are combined.
  */
-import type { Venue, VenueField, VenueRoom } from "@/types";
+import { floorKey, withFloorInOrder } from "@/lib/floorplans/floorNames";
+import { ROOM_TEMPLATE_UNITS_PER_METRE } from "@/lib/floorplans/roomTemplates";
+import { packForRoom, withRoomName } from "@/lib/venues/roomName";
+import type { Venue, VenueField, VenueFloor, VenueRoom } from "@/types";
+
+/** Gap left between the target's rooms on its map and the rooms brought in from another venue's map (metres). */
+const MAP_GAP_M = 3;
+
+/** A room that took a new id (or name) on the way in: the old id stays findable, and its floor plan and pack follow the name. */
+function arrived(room: VenueRoom, id: string, name: string): VenueRoom {
+  const renamed = name === room.name ? room : withRoomName(room, name);
+  return id === room.id ? renamed : { ...renamed, id, formerIds: [...new Set([...(room.formerIds ?? []), room.id])] };
+}
+
+/**
+ * Bring the source venue's map along for the rooms that came from it (`brought`, by their ids in `merged`):
+ * its floors join the target's (matched by storey, else added in order), and its rooms keep their places,
+ * moved to the right of the target's rooms when the target has some on its map. The target's wall thickness
+ * and MazeMap link-up win; without one, the source's is taken.
+ */
+function withSourceMap(target: Venue, source: Venue, merged: Venue, brought: Set<string>): Venue {
+  const sourceFloors = source.floorplan?.floors ?? [];
+  if (!sourceFloors.length) return merged;
+  let floors: VenueFloor[] = [...(target.floorplan?.floors ?? [])];
+  const floorFor = new Map<string, string>();
+  const used = new Set(floors.map((f) => f.id));
+  for (const f of sourceFloors) {
+    const match = floors.find((t) => floorKey(t.name) === floorKey(f.name));
+    if (match) {
+      floorFor.set(f.id, match.id);
+      continue;
+    }
+    const added = { id: used.has(f.id) ? crypto.randomUUID() : f.id, name: f.name };
+    used.add(added.id);
+    floors = target.floorplan?.floors.length ? withFloorInOrder(floors, added) : [...floors, added];
+    floorFor.set(f.id, added.id);
+  }
+  // Where the target's rooms end on the right, and their top: the source's rooms go beside them.
+  const width = (r: VenueRoom) => Math.max(0, ...r.floorplan!.room.points.map((p) => p.x)) / ROOM_TEMPLATE_UNITS_PER_METRE;
+  const targetFloors = new Set((target.floorplan?.floors ?? []).map((f) => f.id));
+  const theirs = target.rooms.filter((r) => r.floorplan?.mapPosition && targetFloors.has(r.floorplan.mapPosition.floorId));
+  const ours = merged.rooms.filter((r) => brought.has(r.id) && r.floorplan?.mapPosition && floorFor.has(r.floorplan.mapPosition.floorId));
+  let dx = 0;
+  let dy = 0;
+  if (theirs.length && ours.length) {
+    const edge = Math.max(...theirs.map((r) => r.floorplan!.mapPosition!.x + width(r)));
+    dx = edge + MAP_GAP_M - Math.min(...ours.map((r) => r.floorplan!.mapPosition!.x));
+    dy = Math.min(...theirs.map((r) => r.floorplan!.mapPosition!.y)) - Math.min(...ours.map((r) => r.floorplan!.mapPosition!.y));
+  }
+  const round = (v: number) => Math.round(v * 1000) / 1000;
+  const rooms = merged.rooms.map((r) => {
+    const at = r.floorplan?.mapPosition;
+    if (!brought.has(r.id) || !at || !floorFor.has(at.floorId)) return r;
+    return { ...r, floorplan: { ...r.floorplan!, mapPosition: { floorId: floorFor.get(at.floorId)!, x: round(at.x + dx), y: round(at.y + dy) } } };
+  });
+  const sourceAnchor = source.floorplan?.mazemap;
+  const mazemap = target.floorplan?.mazemap ?? (sourceAnchor ? { ...sourceAnchor, x: round(sourceAnchor.x + dx), y: round(sourceAnchor.y + dy) } : undefined);
+  return {
+    ...merged,
+    rooms,
+    floorplan: {
+      wallThicknessM: target.floorplan?.wallThicknessM ?? source.floorplan!.wallThicknessM,
+      floors,
+      ...(mazemap ? { mazemap } : {})
+    }
+  };
+}
 
 /** Where the source venue's own sign pack goes: the target venue, one of the rooms, or nowhere. */
 export type SourcePackDestination = "venue" | "discard" | { roomId: string; /** Which venue the room is in now. */ from?: "source" | "target" };
@@ -40,12 +106,8 @@ export function mergeVenues(target: Venue, source: Venue, packTo?: SourcePackDes
   const incoming: VenueRoom[] = source.rooms.map((room) => {
     const id = ids.has(room.id) ? crypto.randomUUID() : room.id;
     if (id !== room.id) renamedIds.set(room.id, id);
-    return {
-      ...room,
-      // Two rooms with the same name stay apart, named so you can tell them apart.
-      name: names.has(key(room.name)) ? `${room.name} (${source.name})` : room.name,
-      id
-    };
+    // Two rooms with the same name stay apart, named so you can tell them apart.
+    return arrived(room, id, names.has(key(room.name)) ? `${room.name} (${source.name})` : room.name);
   });
   let rooms = [...target.rooms, ...incoming];
   let signage = target.signage;
@@ -65,7 +127,7 @@ export function mergeVenues(target: Venue, source: Venue, packTo?: SourcePackDes
     }
   }
 
-  return {
+  const merged: Venue = {
     ...target,
     logoKey: target.logoKey ?? source.logoKey ?? null,
     address: target.address ?? source.address,
@@ -76,6 +138,7 @@ export function mergeVenues(target: Venue, source: Venue, packTo?: SourcePackDes
     rooms,
     ...(signage ? { signage } : {})
   };
+  return withSourceMap(target, source, merged, new Set(incoming.map((r) => r.id)));
 }
 
 /** Where a venue merged in as a room lands: a new room, or one the target venue already has. */
@@ -134,11 +197,15 @@ export function mergeVenueAsRoom(
 
   let rest = source.rooms;
   const only = source.rooms.length === 1 ? source.rooms[0] : null;
+  let foldedPlan = false;
   if (only && !(room.floorplan && only.floorplan) && !(room.signage && only.signage)) {
+    const takesId = !existing && !ids.has(only.id);
+    foldedPlan = Boolean(only.floorplan);
     room = {
       ...room,
-      // A new room takes the folded room's id, so plans made from its floor plan still find it.
-      ...(!existing && !ids.has(only.id) ? { id: only.id } : {}),
+      // A new room takes the folded room's id, so plans made from its floor plan still find it; otherwise
+      // the folded room's id is kept as a former id, for the same reason.
+      ...(takesId ? { id: only.id } : { formerIds: [...new Set([...(room.formerIds ?? []), ...(only.formerIds ?? []), only.id])] }),
       notes: combineText(room.notes, only.notes),
       fields: combineFields(room.fields, only.fields),
       ...(only.floorplan ? { floorplan: only.floorplan } : {}),
@@ -146,17 +213,69 @@ export function mergeVenueAsRoom(
     };
     rest = [];
   }
+  // A folded floor plan carries the room's name.
+  if (room.floorplan) room = withRoomName(room, room.name);
   ids.add(room.id);
   taken.add(key(room.name));
 
-  const separate: VenueRoom[] = rest.map((r) => ({
-    ...r,
-    name: freeName(key(r.name).includes(key(source.name)) ? r.name : `${source.name} – ${r.name}`, taken),
-    ...(ids.has(r.id) ? { id: crypto.randomUUID() } : {})
-  }));
+  const separate: VenueRoom[] = rest.map((r) =>
+    arrived(
+      r,
+      ids.has(r.id) ? crypto.randomUUID() : r.id,
+      freeName(key(r.name).includes(key(source.name)) ? r.name : `${source.name} – ${r.name}`, taken)
+    )
+  );
 
-  return {
+  const merged: Venue = {
     ...target,
     rooms: [...(existing ? target.rooms.map((r) => (r.id === existing.id ? room : r)) : [...target.rooms, room]), ...separate]
   };
+  // Rooms that brought a floor plan from the source keep their place on its map.
+  return withSourceMap(target, source, merged, new Set([...(foldedPlan ? [room.id] : []), ...separate.map((r) => r.id)]));
+}
+
+/** Point doors that lead to one room at another instead (after a merge took the first room's id away). */
+export function relinkDoors(rooms: VenueRoom[], from: string, to: string): VenueRoom[] {
+  return rooms.map((r) => {
+    const fp = r.floorplan;
+    if (!fp?.room.openings?.some((o) => o.leadsTo === from)) return r;
+    const openings = fp.room.openings.map((o) => (o.leadsTo === from ? { ...o, leadsTo: to } : o));
+    return { ...r, floorplan: { ...fp, room: { ...fp.room, openings } } };
+  });
+}
+
+/**
+ * Fold one room into another of the same venue: a room with a sign pack and the same room brought in
+ * from MazeMap with a floor plan, say. The merged room keeps `into`'s name and takes whichever floor plan
+ * and sign pack either has; notes and custom fields are combined. It keeps the id of the room whose
+ * floor plan it takes, so plans made from that floor plan still find it.
+ */
+export function mergeRooms(venue: Venue, fromId: string, intoId: string): { venue: Venue; roomId: string } {
+  if (fromId === intoId) throw new Error("A room can't be merged into itself.");
+  const from = venue.rooms.find((r) => r.id === fromId);
+  const into = venue.rooms.find((r) => r.id === intoId);
+  if (!from || !into) throw new Error("One of the rooms isn't in this venue any more. Reload the page.");
+  if (from.floorplan && into.floorplan) {
+    throw new Error(`${from.name} and ${into.name} both have a floor plan. To join two floor plans into one, pick both on the venue map and use Combine.`);
+  }
+  if (from.signage && into.signage) {
+    throw new Error(`${from.name} and ${into.name} both have a sign pack. Move or remove one of them first.`);
+  }
+  const id = from.floorplan ? from.id : into.id;
+  const floorplan = into.floorplan ?? from.floorplan;
+  // A pack coming from the other room stops printing that room's old name.
+  const signage = into.signage ?? (from.signage ? packForRoom(from.signage, from.name, into.name) : undefined);
+  const dropped = id === from.id ? into.id : from.id;
+  const formerIds = [...new Set([...(into.formerIds ?? []), ...(from.formerIds ?? []), dropped])];
+  const merged: VenueRoom = withRoomName({
+    id,
+    name: into.name,
+    formerIds,
+    notes: combineText(into.notes, from.notes),
+    fields: combineFields(into.fields, from.fields),
+    ...(floorplan ? { floorplan } : {}),
+    ...(signage ? { signage } : {})
+  }, into.name);
+  const rooms = venue.rooms.filter((r) => r.id !== from.id).map((r) => (r.id === into.id ? merged : r));
+  return { venue: { ...venue, rooms: relinkDoors(rooms, dropped, id) }, roomId: id };
 }

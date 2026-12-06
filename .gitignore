@@ -9,6 +9,7 @@ data/signage-venues/*.json
 .env.local
 .env.*.local
 data/floorplans/*.json
+data/floorplans/trace/
 data/floorplan-venues/*.json
 data/buffet-settings.json
 .DS_Store
@@ -20,3 +21,4 @@ data/buffet-menus/*.json
 data/venues/*.json
 data/bar-menu/
 data/bar-menus/*.json
+data/mazemap/

@@ -6,7 +6,8 @@ import { renderFloorplanDocumentPdf } from "@/lib/pdf/floorplanDocumentRender";
 import { buildTableGuests, type TableGuestMap } from "@/lib/floorplans/guests";
 import { isValidProjectUuid } from "@/lib/projects/projectKeys";
 import { getProject } from "@/lib/projects/store";
-import { getVenue } from "@/lib/venues/store";
+import { getVenue, listVenues } from "@/lib/venues/store";
+import { roomNamesOf } from "@/lib/floorplans/roomTemplates";
 import type { RoomNames } from "@/lib/floorplans/spaces";
 import { planRoomFloors, type RoomFloors } from "@/lib/floorplans/floors";
 import { floorplanVenueOf } from "@/lib/floorplans/venueRooms";
@@ -50,9 +51,13 @@ async function loadPlanVenues(doc: FloorplanDocument): Promise<{ roomNames: Room
       })
     )
   ).filter((v): v is Venue => v != null);
-  const roomNames: RoomNames = {};
-  for (const venue of venues) for (const room of venue.rooms) roomNames[room.id] = room.name;
-  return { roomNames, roomFloors: perFloor ? planRoomFloors(doc.objects, venues.map(floorplanVenueOf)) : null };
+  // A room whose venue was merged into another (or that was combined into another room) is found by its
+  // id in the other venues.
+  const known = new Set(venues.flatMap((v) => v.rooms.flatMap((r) => [r.id, ...(r.formerIds ?? [])])));
+  const lost = doc.objects.some((o) => o.type === "room" && o.source && !known.has(o.source.templateId));
+  const all = lost ? await listVenues().catch(() => venues) : venues;
+  const plan = all.map(floorplanVenueOf);
+  return { roomNames: roomNamesOf(plan) as RoomNames, roomFloors: perFloor ? planRoomFloors(doc.objects, plan) : null };
 }
 
 export async function POST(request: Request) {

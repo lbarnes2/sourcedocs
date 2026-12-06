@@ -50,7 +50,8 @@ export function objectsFromTemplate(
   const room: FloorplanRoomObject = {
     ...scaleObject(template.room, k, origin.x - template.room.x * k, origin.y - template.room.y * k),
     id: roomId,
-    name: template.room.name?.trim() || template.name,
+    // The venue room's name: the floor plan's own copy can be out of date in older data.
+    name: template.name?.trim() || template.room.name,
     source: { venueId: venue.id, templateId: template.id, version: template.version }
   };
   const fixtures = template.fixtures.map((f) => ({
@@ -145,6 +146,37 @@ export function findRoomSource(
   return inVenue(venues.find((v) => v.id === source.venueId)) ?? venues.map(inVenue).find((hit) => hit != null) ?? null;
 }
 
+/**
+ * Where a plan's room lives now, for its floor and its name: its own template (see `findRoomSource`), or
+ * the room it was combined or merged into. Updates only ever come from its own template.
+ */
+export function findRoomHome(
+  venues: FloorplanVenue[],
+  source: FloorplanRoomObject["source"]
+): { venue: FloorplanVenue; template: FloorplanRoomTemplate } | null {
+  if (!source) return null;
+  const own = findRoomSource(venues, source);
+  if (own) return own;
+  for (const venue of venues) {
+    const template = venue.rooms.find((r) => r.formerIds?.includes(source.templateId));
+    if (template) return { venue, template };
+  }
+  return null;
+}
+
+/** Room id (and any former id) → name, for door labels such as "To Atrium". */
+export function roomNamesOf(venues: Array<Pick<FloorplanVenue, "rooms" | "allRooms">>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const v of venues) {
+    for (const r of v.allRooms ?? v.rooms) {
+      for (const id of r.formerIds ?? []) out[id] ??= r.name;
+    }
+  }
+  // A room's own id wins over another room's former id.
+  for (const v of venues) for (const r of v.allRooms ?? v.rooms) out[r.id] = r.name;
+  return out;
+}
+
 /** A room on a plan whose template has a newer version the plan hasn't taken or skipped. */
 export type RoomUpdate = { room: FloorplanRoomObject; venue: FloorplanVenue; template: FloorplanRoomTemplate };
 
@@ -161,12 +193,31 @@ export function pendingRoomUpdates(objects: FloorplanCanvasObject[], venues: Flo
 }
 
 /**
- * Swap a plan's room (and its fixtures) for the template's current version, in the same place. The
+ * How far the template's origin has moved since `version`, at the plan's scale: a left or top wall moved,
+ * or rooms combined into it. Versions saved before moves were recorded count as not moving.
+ */
+export function originMovedSince(template: FloorplanRoomTemplate, version: number, unitsPerMetre: number): { x: number; y: number } {
+  const k = unitsPerMetre / ROOM_TEMPLATE_UNITS_PER_METRE;
+  let x = 0;
+  let y = 0;
+  for (const m of template.originMoves ?? []) {
+    if (m.version > version && m.version <= template.version) {
+      x += m.x;
+      y += m.y;
+    }
+  }
+  return { x: tidy(x * k), y: tidy(y * k) };
+}
+
+/**
+ * Swap a plan's room (and its fixtures) for the template's current version, in the same place: where the
+ * template's origin moved (a left wall moved, rooms combined into it), the room moves with it. The
  * room keeps its id and lock; everything else on the plan is left as it is.
  */
 export function applyRoomUpdate(objects: FloorplanCanvasObject[], update: RoomUpdate, unitsPerMetre: number): FloorplanCanvasObject[] {
   const { room, venue, template } = update;
-  const fresh = objectsFromTemplate(venue, template, unitsPerMetre, { x: room.x, y: room.y }, room.id);
+  const moved = originMovedSince(template, room.source?.version ?? template.version, unitsPerMetre);
+  const fresh = objectsFromTemplate(venue, template, unitsPerMetre, { x: room.x + moved.x, y: room.y + moved.y }, room.id);
   const updated = normaliseRoom(fresh.room);
   // Partitions the plan had open stay open.
   const wasOpen = new Set((room.openings ?? []).filter((o) => o.open).map((o) => o.id));

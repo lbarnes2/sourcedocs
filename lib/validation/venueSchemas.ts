@@ -30,7 +30,9 @@ export const venueRoomDetailsSchema = z.object({
   name: z.string().trim().min(1, "Give every room a name.").max(200),
   notes: optionalText(5_000),
   fields: venueFieldsSchema,
-  copyOf: z.string().max(100).optional()
+  copyOf: z.string().max(100).optional(),
+  /** Added on the page since it loaded. A room the page knew but that's no longer stored was combined or merged away. */
+  added: z.boolean().optional()
 });
 
 export const venueDetailsUpdateSchema = z.object({

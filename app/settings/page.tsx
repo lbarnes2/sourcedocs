@@ -1,12 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ImagePlus, Star, Trash2 } from "lucide-react";
+import { ImagePlus, MapPinned, Star, Trash2 } from "lucide-react";
 import { Callout, Disclosure, Field, PageHeader, Section, Switch, Toasts } from "@/app/components/ui";
 import { readResponseError } from "@/lib/http/readError";
 import { LOGO_UPLOAD_ACCEPT } from "@/lib/logos/logoUpload";
 import { MAX_BUFFET_ALLERGEN_STATEMENT_CHARS } from "@/lib/validation/limits";
-import type { AppSettings } from "@/types/appSettings";
+import type { AppSettings, MazemapSettings } from "@/types/appSettings";
 import type { BuffetMenuSettings } from "@/types/buffetMenu";
 
 type BackgroundItem = { key: string; label: string; assetUrl: string; builtin: boolean };
@@ -40,7 +40,8 @@ export default function SettingsPage() {
   const [buffet, setBuffet] = useState<BuffetMenuSettings>({ allergenStatement: "", showAllergenStatement: false });
   const [savedBuffet, setSavedBuffet] = useState<BuffetMenuSettings | null>(null);
   const [backgrounds, setBackgrounds] = useState<BackgroundItem[]>([]);
-  const [busy, setBusy] = useState<"contact" | "statement" | "upload" | null>(null);
+  const [busy, setBusy] = useState<"contact" | "statement" | "upload" | "mazemap" | null>(null);
+  const [mazemapLink, setMazemapLink] = useState("");
   const [workingKey, setWorkingKey] = useState<string | null>(null);
   const [uploadWarning, setUploadWarning] = useState("");
   const [error, setError] = useState("");
@@ -161,6 +162,45 @@ export default function SettingsPage() {
       setError(e instanceof Error ? e.message : "Delete failed.");
     } finally {
       setWorkingKey(null);
+    }
+  }
+
+  async function connectMazemap() {
+    if (!savedApp) return;
+    setBusy("mazemap");
+    setError("");
+    try {
+      const res = await fetch("/api/mazemap/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ link: mazemapLink })
+      });
+      if (!res.ok) throw new Error(await readResponseError(res, "Couldn't check that link with MazeMap."));
+      const mazemap = (await res.json()) as MazemapSettings;
+      const saved = await putAppSettings({ ...savedApp, mazemap });
+      setSavedApp(saved);
+      setApp((a) => (a ? { ...a, mazemap: saved.mazemap } : a));
+      setMazemapLink("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't connect MazeMap.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function disconnectMazemap() {
+    if (!savedApp) return;
+    if (!window.confirm("Disconnect MazeMap? Rooms already brought in stay as they are; the saved copies of its campuses are deleted.")) return;
+    setBusy("mazemap");
+    setError("");
+    try {
+      const saved = await putAppSettings({ ...savedApp, mazemap: null });
+      setSavedApp(saved);
+      setApp((a) => (a ? { ...a, mazemap: null } : a));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't disconnect MazeMap.");
+    } finally {
+      setBusy(null);
     }
   }
 
@@ -364,6 +404,75 @@ export default function SettingsPage() {
             onSave={() => void saveStatement()}
             label="Save statement"
           />
+        </div>
+      </Section>
+
+      <Section
+        title={
+          <>
+            <MapPinned size={16} aria-hidden /> MazeMap
+          </>
+        }
+        description="Bring room outlines in from your campus map. Once connected, a venue's map page can import rooms from it, already placed where they are in the building."
+      >
+        <div className="stack">
+          {savedApp?.mazemap ? (
+            <div className="stack">
+              <p style={{ margin: 0 }}>
+                Connected to{" "}
+                {savedApp.mazemap.campuses.length === 1
+                  ? savedApp.mazemap.campuses[0].name
+                  : `${savedApp.mazemap.campuses.length} campuses: ${savedApp.mazemap.campuses.map((c) => c.name).join(", ")}`}
+                .
+              </p>
+              <p className="field-hint" style={{ margin: 0, overflowWrap: "anywhere" }}>
+                From {savedApp.mazemap.link}
+              </p>
+            </div>
+          ) : null}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (mazemapLink.trim()) void connectMazemap();
+            }}
+          >
+            <Field
+              label={savedApp?.mazemap ? "Use a different link" : "MazeMap link"}
+              hint="In MazeMap, open your campus and use Share to copy a link (it starts https://link.mazemap.com or https://use.mazemap.com). A campus number works too."
+            >
+              <input
+                value={mazemapLink}
+                disabled={!savedApp || busy === "mazemap"}
+                maxLength={1000}
+                onChange={(e) => setMazemapLink(e.target.value)}
+                placeholder="https://link.mazemap.com/…"
+              />
+            </Field>
+          </form>
+          <div className="row">
+            <button
+              type="button"
+              className="btn-primary btn-sm"
+              disabled={!savedApp || busy === "mazemap" || !mazemapLink.trim()}
+              onClick={() => void connectMazemap()}
+            >
+              {busy === "mazemap" ? "Checking…" : savedApp?.mazemap ? "Change" : "Connect"}
+            </button>
+            {savedApp?.mazemap ? (
+              <button type="button" className="btn-sm btn-danger" disabled={busy === "mazemap"} onClick={() => void disconnectMazemap()}>
+                Disconnect
+              </button>
+            ) : null}
+          </div>
+          <p className="field-hint" style={{ margin: 0 }}>
+            Rooms the link shows can be brought in. Areas MazeMap keeps to signed-in users, such as residences, never
+            are: this never signs in to MazeMap. Outlines are good for seeing whether furniture roughly fits, not for
+            measuring: add doors and windows in each room&apos;s floor plan.
+          </p>
+          <p className="field-hint" style={{ margin: 0 }}>
+            A copy of each campus&apos;s rooms is saved the first time it&apos;s opened, so the importer is quick after that; refresh it
+            there when MazeMap changes. Disconnecting or using a different link deletes the saved copies.
+          </p>
         </div>
       </Section>
 

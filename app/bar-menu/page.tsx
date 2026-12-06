@@ -19,6 +19,7 @@ import { downloadBlob, renderPdfPageToPng } from "@/lib/pdf/pdfToPngExport";
 import { MAX_BAR_FOOTER_NOTE_CHARS, MAX_BAR_HEADING_CHARS, MAX_BAR_SAVED_NAME_CHARS } from "@/lib/validation/limits";
 import type { AppSettings } from "@/types/appSettings";
 import type { BarMenuSavedFile, BarMenuSelection, BarProductBank, PrintableBarMenu } from "@/types/barMenu";
+import { useLeaveGuard } from "@/app/components/useLeaveGuard";
 
 type BackgroundItem = { key: string; label: string; assetUrl: string };
 type SavedListItem = { id: string; name: string; savedAt: string; tierName: string };
@@ -199,6 +200,8 @@ export default function BarMenuPage() {
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
+  // Links out of the page (the sidebar) ask too: the browser's warning only covers reloading or closing the tab.
+  useLeaveGuard(dirty, "You have unsaved changes. Leave this page without saving them?");
 
   const update = (patch: Partial<BarMenuSelection>) => setSelection((s) => ({ ...s, ...patch }));
   const chosen = useMemo(() => new Set(selection.productIds), [selection.productIds]);

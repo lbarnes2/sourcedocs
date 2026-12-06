@@ -59,6 +59,7 @@ import type {
   RawCsvRow,
   SetMenu
 } from "@/types";
+import { useLeaveGuard } from "@/app/components/useLeaveGuard";
 
 const DOCUMENTS: Array<{ id: DocumentType; label: string; description: string }> = [
   { id: "tablePlanByTable", label: "Table plan · by table", description: "Guests listed under each table" },
@@ -1084,6 +1085,8 @@ export default function HomePage() {
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
+  // Links out of the page (the sidebar) ask too: the browser's warning only covers reloading or closing the tab.
+  useLeaveGuard(dirty, "You have unsaved changes. Leave this page without saving them?");
 
   /** Each course's dishes as they will be listed on the menu card, in their current order. */
   const menuCourses = useMemo(() => {
