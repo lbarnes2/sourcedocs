@@ -5443,3 +5443,62 @@ button.fp-obj--context.fp-obj--selected {
   flex-wrap: wrap;
   gap: 4px;
 }
+
+/* Settings › Floorplan furniture */
+.furniture-table {
+  max-height: none;
+}
+
+.furniture-table select {
+  height: 30px;
+  width: 10.5rem;
+}
+
+.table-wrap.furniture-table .furniture-name {
+  min-width: 10rem;
+}
+
+.table-wrap.furniture-table .furniture-seats {
+  width: 4rem;
+}
+
+.furniture-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.table-wrap.furniture-table .furniture-size input {
+  width: 4.5rem;
+}
+
+.furniture-options {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  white-space: nowrap;
+}
+
+.furniture-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.82rem;
+}
+
+.furniture-swatch {
+  width: 34px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+}
+
+.table-wrap.furniture-table input[type="radio"] {
+  width: 16px;
+  height: 16px;
+  margin: 0 0 0 12px;
+  accent-color: var(--accent);
+}

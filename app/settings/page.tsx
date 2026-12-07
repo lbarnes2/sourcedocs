@@ -3,9 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { ImagePlus, MapPinned, Star, Trash2 } from "lucide-react";
 import { Callout, Disclosure, Field, PageHeader, Section, Switch, Toasts } from "@/app/components/ui";
+import { ChairSettings } from "@/app/settings/ChairSettings";
+import { FurnitureSettings } from "@/app/settings/FurnitureSettings";
 import { readResponseError } from "@/lib/http/readError";
 import { LOGO_UPLOAD_ACCEPT } from "@/lib/logos/logoUpload";
 import { MAX_BUFFET_ALLERGEN_STATEMENT_CHARS } from "@/lib/validation/limits";
+import type { FurnitureItem } from "@/lib/floorplans/furniture";
+import type { ChairType } from "@/lib/floorplans/seating";
 import type { AppSettings, MazemapSettings } from "@/types/appSettings";
 import type { BuffetMenuSettings } from "@/types/buffetMenu";
 
@@ -201,6 +205,30 @@ export default function SettingsPage() {
       setError(e instanceof Error ? e.message : "Couldn't disconnect MazeMap.");
     } finally {
       setBusy(null);
+    }
+  }
+
+  async function saveFurniture(furniture: FurnitureItem[] | null) {
+    if (!savedApp) return;
+    setError("");
+    try {
+      const saved = await putAppSettings({ ...savedApp, furniture });
+      setSavedApp(saved);
+      setApp((a) => (a ? { ...a, furniture: saved.furniture } : a));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save the furniture list.");
+    }
+  }
+
+  async function saveChairs(chairs: ChairType[] | null) {
+    if (!savedApp) return;
+    setError("");
+    try {
+      const saved = await putAppSettings({ ...savedApp, chairs });
+      setSavedApp(saved);
+      setApp((a) => (a ? { ...a, chairs: saved.chairs } : a));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save the chair types.");
     }
   }
 
@@ -475,6 +503,10 @@ export default function SettingsPage() {
           </p>
         </div>
       </Section>
+
+      <FurnitureSettings saved={savedApp ? savedApp.furniture : undefined} onSave={saveFurniture} />
+
+      <ChairSettings saved={savedApp ? savedApp.chairs : undefined} onSave={saveChairs} />
 
       <Toasts>
         {error ? (

@@ -15,13 +15,16 @@ import {
   FILL_SWATCHES,
   MAX_TABLE_SEATS,
   recommendedRectSize,
+  resizeRect,
   roundRadiusForSeats,
   tableSeatCount,
   tableShape
 } from "@/lib/floorplans/geometry";
 import { guestCountFor, tableKey, type TableGuestMap } from "@/lib/floorplans/guests";
+import { isStage } from "@/lib/floorplans/theatre";
 import {
-  CHAIR_PRESETS,
+  DEFAULT_CHAIRS,
+  chairOptionLabel,
   CHEVRON_DEFAULT_ANGLE,
   CHEVRON_MAX_ANGLE,
   MAX_SEATING_ROWS,
@@ -42,7 +45,8 @@ import {
   seatingSeatCount,
   seatingWheelchairCount,
   seatingSize,
-  seatway
+  seatway,
+  type ChairType
 } from "@/lib/floorplans/seating";
 import {
   cleanCorners,
@@ -102,6 +106,8 @@ interface Props {
   roomGroup?: { names: string[]; locked: boolean; onLock: (locked: boolean) => void; onDetach: () => void };
   /** Doors: the rooms they can lead to, and the room each opens into on this plan (by opening id). */
   doorways?: Doorways;
+  /** Chair types for seating blocks (Settings › Chair types). */
+  chairs?: ChairType[];
 }
 
 /** "Room 2", "Room 2 and the Atrium", "Room 2, Room 3 and the Atrium". */
@@ -303,7 +309,8 @@ export function Inspector({
   onOpeningId,
   roomTemplate,
   roomGroup,
-  doorways
+  doorways,
+  chairs = DEFAULT_CHAIRS
 }: Props) {
   const patchTable = (fn: (t: FloorplanTableObject) => FloorplanTableObject, key?: string) =>
     onPatch((o) => (o.type === "table" ? fn(o) : o), key);
@@ -341,6 +348,7 @@ export function Inspector({
             block={primary}
             multiple={selectionCount > 1}
             unitsPerMetre={unitsPerMetre}
+            chairs={chairs}
             patchSeating={(fn, key) => onPatch((o) => (o.type === "seating" ? fn(o) : o), key)}
             seatTool={seatEdit?.id === primary.id ? seatEdit.tool : null}
             onSeatTool={onSeatEdit}
@@ -380,13 +388,13 @@ export function Inspector({
                 label="Width (m)"
                 units={primary.width}
                 upm={unitsPerMetre}
-                onChange={(v) => onPatch((o) => (o.type === "rect" ? { ...o, width: v } : o), "width")}
+                onChange={(v) => onPatch((o) => (o.type === "rect" ? resizeRect(o, v, o.height) : o), "width")}
               />
               <LengthField
                 label="Depth (m)"
                 units={primary.height}
                 upm={unitsPerMetre}
-                onChange={(v) => onPatch((o) => (o.type === "rect" ? { ...o, height: v } : o), "height")}
+                onChange={(v) => onPatch((o) => (o.type === "rect" ? resizeRect(o, o.width, v) : o), "height")}
               />
               <RotationField
                 value={primary.rotation ?? 0}
@@ -423,6 +431,12 @@ export function Inspector({
                   o.type === "rect" ? { ...o, keepClear: keepClear || undefined, fill: keepClear ? "none" : o.fill === "none" ? undefined : o.fill } : o
                 )
               }
+            />
+            <Switch
+              label="Stage"
+              hint="Auto layout and Fill an area set the seating out in front of it, and the checks measure the front row from it."
+              checked={isStage(primary)}
+              onChange={(stage) => onPatch((o) => (o.type === "rect" ? { ...o, stage } : o))}
             />
             <Switch
               label="Exit"
@@ -795,6 +809,7 @@ function SeatingFields({
   block,
   multiple,
   unitsPerMetre,
+  chairs,
   patchSeating,
   seatTool,
   onSeatTool,
@@ -803,6 +818,7 @@ function SeatingFields({
   block: FloorplanSeatingObject;
   multiple: boolean;
   unitsPerMetre: number | null;
+  chairs: ChairType[];
   patchSeating: (fn: (s: FloorplanSeatingObject) => FloorplanSeatingObject, key?: string) => void;
   seatTool: "remove" | "wheelchair" | null;
   onSeatTool?: (tool: "remove" | "wheelchair" | null) => void;
@@ -819,7 +835,14 @@ function SeatingFields({
   const shape = rowShape(block);
   const size = seatingSize(block);
   const metres = (units: number) => (upm ? `${(units / upm).toFixed(2)} m` : `${Math.round(units)} units`);
-  const preset = CHAIR_PRESETS.find((p) => p.id === block.chairPreset);
+  // Named only while the block is still that chair type's size: a type edited in Settings since, or a
+  // block resized by hand, shows as a custom size.
+  const preset = chairs.find(
+    (p) =>
+      p.id === block.chairPreset &&
+      Math.abs(p.widthM * k - block.chairWidth) < 0.01 * k &&
+      Math.abs(p.depthM * k - block.chairDepth) < 0.01 * k
+  );
 
   // Every change keeps the front row where it is; the block grows away from the stage.
   const change = (fn: (s: FloorplanSeatingObject) => FloorplanSeatingObject, key?: string) =>
@@ -827,7 +850,7 @@ function SeatingFields({
 
   const setChair = (id: string) =>
     change((s) => {
-      const p = chairPreset(id);
+      const p = chairPreset(id, chairs);
       const w = p.widthM * k;
       const d = p.depthM * k;
       return {
@@ -968,9 +991,9 @@ function SeatingFields({
         <Field label="Chair" className="span-all">
           <select value={preset?.id ?? ""} onChange={(e) => e.target.value && setChair(e.target.value)}>
             {preset ? null : <option value="">Custom size</option>}
-            {CHAIR_PRESETS.map((p) => (
+            {chairs.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.label} ({Math.round(p.widthM * 100)} × {Math.round(p.depthM * 100)} cm)
+                {chairOptionLabel(p)}
               </option>
             ))}
           </select>

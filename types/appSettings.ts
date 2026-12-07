@@ -1,3 +1,6 @@
+import type { FurnitureItem } from "@/lib/floorplans/furniture";
+import type { ChairType } from "@/lib/floorplans/seating";
+
 /** App-wide settings managed on the Settings page (not tied to any one event, menu or profile). */
 export type AppSettings = {
   /** Phone number on the back cover of banqueting menu cards; blank = not printed. */
@@ -8,6 +11,10 @@ export type AppSettings = {
   defaultDisplayBackgroundKey: string;
   /** The organisation's MazeMap, for importing room outlines into the Floorplans tool. Null: not connected. */
   mazemap: MazemapSettings | null;
+  /** The Floorplans furniture library. Null: never changed, so the built-in defaults are offered. */
+  furniture: FurnitureItem[] | null;
+  /** The Floorplans chair types, default first. Null: never changed, so the built-in defaults are offered. */
+  chairs: ChairType[] | null;
 };
 
 /** A MazeMap connection: the link someone pasted, and the campuses it opens. */

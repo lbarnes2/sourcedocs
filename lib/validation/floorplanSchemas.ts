@@ -40,7 +40,8 @@ const rectObjectSchema = objectBase.extend({
   label: z.string().max(200).optional(),
   fill: colorSchema.optional(),
   exit: z.boolean().optional(),
-  keepClear: z.boolean().optional()
+  keepClear: z.boolean().optional(),
+  stage: z.boolean().optional()
 });
 
 const circleObjectSchema = objectBase.extend({

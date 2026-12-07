@@ -9,7 +9,9 @@ import { useLeaveGuard } from "@/app/components/useLeaveGuard";
 import { FloorplanCanvas, type CanvasView, clampZoom } from "@/app/floorplans/FloorplanCanvas";
 import { Inspector } from "@/app/floorplans/Inspector";
 import { MenuButton, MenuItem, MenuSeparator } from "@/app/floorplans/Menu";
-import { OBJECT_PRESETS } from "@/app/floorplans/presets";
+import { allPresets } from "@/app/floorplans/presets";
+import { useFloorplanLibrary } from "@/app/floorplans/useFloorplanLibrary";
+import { furnitureSizeText } from "@/lib/floorplans/furniture";
 import { objectsPrintBounds, type Point } from "@/lib/floorplans/geometry";
 import { polygonArea, roomFromWorldPoints, roomLocalBounds, snapAngle } from "@/lib/floorplans/room";
 import { ROOM_TEMPLATE_UNITS_PER_METRE, isFixtureType, roomNamesOf, templateContentFromPlan } from "@/lib/floorplans/roomTemplates";
@@ -20,7 +22,8 @@ import type { FloorplanCanvasObject, FloorplanRoomObject, FloorplanRoomTemplate,
 
 const UPM = ROOM_TEMPLATE_UNITS_PER_METRE;
 const GRID = UPM / 2;
-const FIXTURE_PRESET_IDS = ["pillar", "stage", "bar", "buffet", "dance-floor", "entrance", "av-desk", "keep-clear"];
+/** Built-in fixtures; furniture from the library (Settings) is listed after them. Tables stay with the plan. */
+const FIXTURE_PRESET_IDS = ["entrance", "keep-clear"];
 const MAX_HISTORY = 100;
 const TRACE_ACCEPT = "image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf";
 
@@ -40,6 +43,9 @@ function objectsOf(template: FloorplanRoomTemplate): FloorplanCanvasObject[] {
 export default function RoomTemplateEditorPage() {
   const params = useParams<{ venueId: string; roomId: string }>();
   const router = useRouter();
+  const library = useFloorplanLibrary();
+  const { furniture } = library;
+  const presets = useMemo(() => allPresets(library), [library]);
   const venueId = params.venueId;
   /** "new" adds a room; a room on the Venues page that has no floor plan yet also starts empty. */
   const [isNew, setIsNew] = useState(params.roomId === "new");
@@ -245,7 +251,7 @@ export default function RoomTemplateEditorPage() {
   }
 
   function addPreset(presetId: string) {
-    const preset = OBJECT_PRESETS.find((p) => p.id === presetId);
+    const preset = presets.find((p) => p.id === presetId);
     if (!preset) return;
     const c = viewCentre();
     const centre = { x: Math.round(c.x / GRID) * GRID, y: Math.round(c.y / GRID) * GRID };
@@ -559,7 +565,7 @@ export default function RoomTemplateEditorPage() {
   /* ---------- render ---------- */
 
   function presetItem(id: string, icon?: ReactNode, hint?: string) {
-    const preset = OBJECT_PRESETS.find((p) => p.id === id);
+    const preset = presets.find((p) => p.id === id);
     if (!preset) return null;
     return (
       <MenuItem key={id} icon={icon} hint={hint} onSelect={() => addPreset(id)}>
@@ -642,6 +648,9 @@ export default function RoomTemplateEditorPage() {
                 </MenuItem>
                 <MenuSeparator />
                 {FIXTURE_PRESET_IDS.map((id) => presetItem(id))}
+                {furniture
+                  .filter((f) => f.kind === "item")
+                  .map((f) => presetItem(`furniture:${f.id}`, undefined, furnitureSizeText(f)))}
               </MenuButton>
               <button type="button" className="toolbar-btn" onClick={() => addPreset("text")} title="Add a text label">
                 <Type size={15} aria-hidden /> Text

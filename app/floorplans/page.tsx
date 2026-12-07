@@ -44,6 +44,7 @@ import {
   Settings2,
   PencilRuler,
   Shapes,
+  Sofa,
   Square,
   SquareDashedMousePointer,
   Trash2,
@@ -65,10 +66,13 @@ import { MenuButton, MenuItem, MenuLabel, MenuPanel, MenuSeparator } from "@/app
 import { buildMeasurements, type Measurement } from "@/lib/floorplans/measure";
 import { NumericInput } from "@/app/floorplans/NumericInput";
 import { MAX_FLOORPLAN_GRID } from "@/lib/validation/limits";
-import { OBJECT_PRESETS } from "@/app/floorplans/presets";
+import { allPresets } from "@/app/floorplans/presets";
+import { useFloorplanLibrary } from "@/app/floorplans/useFloorplanLibrary";
 import { buildPlanIssues, planTotals, type PlanIssue } from "@/lib/floorplans/checks";
 import { findFreeCentre, seatsBlocked, seatsOnWalls, seatsOutsideRoom } from "@/lib/floorplans/collision";
+import { furnitureSizeText } from "@/lib/floorplans/furniture";
 import { BANQUET_DEFAULTS, fillAreaWithTables, type BanquetFillSettings } from "@/lib/floorplans/banquet";
+import { movingObjects, shiftWithRooms } from "@/lib/floorplans/moveTogether";
 import { isLockedObject, migrateRoomOutlines, pointInPolygon, roomFromWorldPoints, roomWorldPoints } from "@/lib/floorplans/room";
 import {
   applyRoomUpdate,
@@ -81,7 +85,7 @@ import {
 } from "@/lib/floorplans/roomTemplates";
 import { groupMates, planMapShift, roomsForPlan, type RoomPick } from "@/lib/floorplans/venueMap";
 import { doorDestinations, doorLinks, joinedSpaceRoom, linkKey, type RoomNames } from "@/lib/floorplans/spaces";
-import { CHAIR_PRESETS, CHEVRON_MAX_ANGLE, ROW_SHAPES, seatingRowLengths, withSeatState, type RowShape, type SeatState } from "@/lib/floorplans/seating";
+import { CHEVRON_MAX_ANGLE, chairOptionLabel, chairPreset, type ChairType, ROW_SHAPES, seatingRowLengths, withSeatState, type RowShape, type SeatState } from "@/lib/floorplans/seating";
 import {
   GENERATED_SEATING_ID,
   MAX_THEATRE_SEATS,
@@ -152,8 +156,8 @@ const STYLE_OPTIONS: Array<{ value: TableStyle; label: string; title: string }> 
 ];
 
 /** Which add menu each preset lives in; the seating block and text label have their own places. */
-const TABLE_PRESET_IDS = ["round-6ft", "round-5ft", "rect-table", "top-table"];
-const ROOM_PRESET_IDS = ["keep-clear", "stage", "dance-floor", "bar", "buffet", "entrance", "av-desk", "pillar"];
+const TABLE_PRESET_IDS = ["round-6ft", "round-5ft", "cabaret-6ft", "cabaret-5ft", "rect-table", "top-table"];
+const ROOM_PRESET_IDS = ["keep-clear", "entrance"];
 
 const SHORTCUTS: Array<[string, string]> = [
   ["Drag", "Move (Shift-drag moves off the grid)"],
@@ -331,6 +335,9 @@ export default function FloorplansPage() {
   /** A short-lived note about something that just happened. */
   const [notice, setNotice] = useState("");
   const router = useRouter();
+  const library = useFloorplanLibrary();
+  const { furniture, chairs } = library;
+  const presets = useMemo(() => allPresets(library), [library]);
   // Venues and their room templates, for "Add a room from a template" and for spotting newer versions.
   const [venues, setVenues] = useState<FloorplanVenue[]>([]);
   const [templatePicker, setTemplatePicker] = useState<{ venueId?: string } | null>(null);
@@ -978,7 +985,7 @@ export default function FloorplansPage() {
   }
 
   function addPreset(presetId: string) {
-    const preset = OBJECT_PRESETS.find((p) => p.id === presetId);
+    const preset = presets.find((p) => p.id === presetId);
     if (!preset) return;
     const existing = draftRef.current.objects;
     let centre = snapPoint(viewCentre());
@@ -1085,8 +1092,9 @@ export default function FloorplansPage() {
     }
   }
 
+  /** Arrow keys: move the selection as a drag would, rooms with their group, fixtures and contents. */
   function nudge(dx: number, dy: number) {
-    const ids = new Set(movableSelected());
+    const ids = new Set(movingObjects(validSelected, draftRef.current.objects).keys());
     if (!ids.size) return;
     commitObjects(
       (list) => list.map((o) => (ids.has(o.id) ? ({ ...o, x: o.x + dx, y: o.y + dy } as FloorplanCanvasObject) : o)),
@@ -1121,23 +1129,22 @@ export default function FloorplansPage() {
       top: Math.min(...bounds.map((b) => b.minY)),
       bottom: Math.max(...bounds.map((b) => b.maxY))
     };
-    const ids = new Set(picked.map((o) => o.id));
-    commitObjects((list) =>
-      list.map((o) => {
-        if (!ids.has(o.id)) return o;
-        const b = objectBodyBounds(o);
-        const c = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
-        let dx = 0;
-        let dy = 0;
-        if (mode === "left") dx = group.left - b.minX;
-        if (mode === "right") dx = group.right - b.maxX;
-        if (mode === "hcenter") dx = (group.left + group.right) / 2 - c.x;
-        if (mode === "top") dy = group.top - b.minY;
-        if (mode === "bottom") dy = group.bottom - b.maxY;
-        if (mode === "vcenter") dy = (group.top + group.bottom) / 2 - c.y;
-        return { ...o, x: o.x + dx, y: o.y + dy } as FloorplanCanvasObject;
-      })
-    );
+    const shift = new Map<string, { x: number; y: number }>();
+    for (const o of picked) {
+      const b = objectBodyBounds(o);
+      const c = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
+      let dx = 0;
+      let dy = 0;
+      if (mode === "left") dx = group.left - b.minX;
+      if (mode === "right") dx = group.right - b.maxX;
+      if (mode === "hcenter") dx = (group.left + group.right) / 2 - c.x;
+      if (mode === "top") dy = group.top - b.minY;
+      if (mode === "bottom") dy = group.bottom - b.maxY;
+      if (mode === "vcenter") dy = (group.top + group.bottom) / 2 - c.y;
+      shift.set(o.id, { x: dx, y: dy });
+    }
+    // A room lined up takes its fixtures and contents with it.
+    commitObjects((list) => shiftWithRooms(list, shift));
   }
 
   function distributeSelected(axis: "horizontal" | "vertical") {
@@ -1157,14 +1164,12 @@ export default function FloorplansPage() {
           : first.cy + (i * (last.cy - first.cy)) / (centres.length - 1);
       target.set(entry.o.id, t);
     });
-    commitObjects((list) =>
-      list.map((o) => {
-        const t = target.get(o.id);
-        if (t == null) return o;
-        const b = objectBox(o);
-        return axis === "horizontal" ? withCentre(o, t, b.cy) : withCentre(o, b.cx, t);
-      })
-    );
+    const shift = new Map<string, { x: number; y: number }>();
+    for (const { o, c } of centres) {
+      const t = target.get(o.id)!;
+      shift.set(o.id, axis === "horizontal" ? { x: t - c.cx, y: 0 } : { x: 0, y: t - c.cy });
+    }
+    commitObjects((list) => shiftWithRooms(list, shift));
   }
 
   function renumberByPosition() {
@@ -1276,7 +1281,8 @@ export default function FloorplansPage() {
     const generated = buildTheatreLayout(draft.autoLayout.theatre, {
       unitsPerMetre: unitsPerMetre ?? DEFAULT_UNITS_PER_METRE,
       objects,
-      fallbackCentre: viewCentre()
+      fallbackCentre: viewCentre(),
+      chairs
     });
     commit((doc) => ({
       ...doc,
@@ -1839,7 +1845,7 @@ export default function FloorplansPage() {
 
   const guestFeaturesOff = !tableGuests;
   function presetItem(id: string, icon?: ReactNode, hint?: string) {
-    const preset = OBJECT_PRESETS.find((p) => p.id === id);
+    const preset = presets.find((p) => p.id === id);
     if (!preset) return null;
     return (
       <MenuItem key={id} icon={icon} hint={hint} onSelect={() => addPreset(id)}>
@@ -2061,6 +2067,7 @@ export default function FloorplansPage() {
       {fillPrompt ? (
         <FillPrompt
           area={fillPrompt.area}
+          chairs={chairs}
           initialMargin={fillPrompt.marginM}
           initialFacing={fillPrompt.facing}
           settings={theatre}
@@ -2284,6 +2291,7 @@ export default function FloorplansPage() {
             ) : (
               <TheatreForm
                 settings={theatre}
+                chairs={chairs}
                 stageLabel={stage ? stage.label || "Stage" : null}
                 scaled={Boolean(unitsPerMetre)}
                 hasSeating={seatingBlocks.length > 0}
@@ -2692,6 +2700,9 @@ export default function FloorplansPage() {
               <MenuButton className="toolbar-btn" icon={<CircleDot size={15} aria-hidden />} label="Tables" title="Add tables, renumber">
                 <MenuLabel>Add</MenuLabel>
                 {TABLE_PRESET_IDS.map((id) => presetItem(id))}
+                {furniture
+                  .filter((f) => f.kind === "table")
+                  .map((f) => presetItem(`furniture:${f.id}`, undefined, furnitureSizeText(f)))}
                 <MenuItem
                   icon={<SquareDashedMousePointer size={15} />}
                   hint="Drag a rectangle on the plan, or select a room and use Fill"
@@ -2723,6 +2734,7 @@ export default function FloorplansPage() {
               </MenuButton>
               <MenuButton className="toolbar-btn" icon={<Armchair size={15} aria-hidden />} label="Seating" title="Add theatre seating">
                 {presetItem("seating", <Rows3 size={15} />, "Rows of chairs you can resize")}
+                {presetItem("chair", <Armchair size={15} />, "One chair you can move and turn")}
                 <MenuItem
                   icon={<SquareDashedMousePointer size={15} />}
                   hint="Drag a rectangle on the plan"
@@ -2730,6 +2742,10 @@ export default function FloorplansPage() {
                   onSelect={() => startFillDraw("theatre")}
                 >
                   Fill an area…
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem icon={<Settings2 size={15} />} hint="Chair sizes and the default" onSelect={() => window.open("/settings#chairs", "_blank")}>
+                  Edit chair types…
                 </MenuItem>
               </MenuButton>
               <MenuButton className="toolbar-btn" icon={<Shapes size={15} aria-hidden />} label="Room" title="Draw the room and add room features">
@@ -2745,6 +2761,15 @@ export default function FloorplansPage() {
                 <MenuSeparator />
                 <MenuItem icon={<Building2 size={15} />} onSelect={() => router.push("/venues")}>
                   Venues…
+                </MenuItem>
+              </MenuButton>
+              <MenuButton className="toolbar-btn" icon={<Sofa size={15} aria-hidden />} label="Furniture" title="Add stages, bars, lecterns and your own furniture">
+                {furniture
+                  .filter((f) => f.kind === "item")
+                  .map((f) => presetItem(`furniture:${f.id}`, undefined, furnitureSizeText(f)))}
+                {furniture.some((f) => f.kind === "item") ? <MenuSeparator /> : null}
+                <MenuItem icon={<Settings2 size={15} />} hint="Sizes, colours and your own tables" onSelect={() => window.open("/settings#furniture", "_blank")}>
+                  Edit the furniture list…
                 </MenuItem>
               </MenuButton>
               <button type="button" className="toolbar-btn" onClick={() => addPreset("text")} title="Add a text label">
@@ -3006,6 +3031,7 @@ fillPrompt ? { polygons: [areaPolygon(fillPrompt.area)] } : canvasHighlight
         <aside className="editor-side">
           {primary ? (
             <Inspector
+              chairs={chairs}
               primary={primary}
               selectionCount={validSelected.length}
               tableGuests={tableGuests}
@@ -3176,10 +3202,13 @@ function TheatreForm({
   stageLabel,
   scaled,
   hasSeating,
+  chairs,
   onChange,
   onGenerate
 }: {
   settings: ReturnType<typeof resolveTheatreSettings>;
+  /** Chair types from Settings; a saved chair that's no longer listed shows as the default. */
+  chairs: ChairType[];
   stageLabel: string | null;
   scaled: boolean;
   hasSeating: boolean;
@@ -3233,10 +3262,10 @@ function TheatreForm({
           {shape === "chevron" ? " A chevron always has a centre aisle." : ""}
         </p>
         <Field label="Chair" className="span-all">
-          <select value={settings.chairPreset} onChange={(e) => onChange({ chairPreset: e.target.value })}>
-            {CHAIR_PRESETS.map((p) => (
+          <select value={chairPreset(settings.chairPreset, chairs).id} onChange={(e) => onChange({ chairPreset: e.target.value })}>
+            {chairs.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.label} ({Math.round(p.widthM * 100)} × {Math.round(p.depthM * 100)} cm)
+                {chairOptionLabel(p)}
               </option>
             ))}
           </select>
@@ -3352,11 +3381,14 @@ function FillPrompt({
   initialKind,
   banquet,
   guestNumbers,
+  chairs,
   onCancel,
   onFill,
   onFillTables
 }: {
   area: FillArea;
+  /** Chair types from Settings; a saved chair that's no longer listed shows as the default. */
+  chairs: ChairType[];
   /** Filling a room: chairs outside its walls, or within the margin of one, are left out. */
   room?: FloorplanRoomObject;
   initialMargin: number;
@@ -3410,6 +3442,7 @@ function FillPrompt({
         marginM: margin,
         maxRun: form.maxRun,
         objects,
+        chairs,
         blocked: (block) => {
           const blocked = seatsBlocked(block, objects, clearance);
           // Chairs never stand across the walls of a room the area overlaps.
@@ -3417,7 +3450,7 @@ function FillPrompt({
           return room ? [...blocked, ...onWalls, ...seatsOutsideRoom(block, room, margin * unitsPerMetre)] : [...blocked, ...onWalls];
         }
       }),
-    [kind, area, form, margin, unitsPerMetre, objects, clearance, room]
+    [kind, area, form, margin, unitsPerMetre, objects, clearance, room, chairs]
   );
   const total = result.blocks.reduce((n, b) => n + (b.type === "seating" ? seatingRowLengths(b).reduce((x, y) => x + y, 0) : 0), 0);
   const takenOut = total - result.seats;
@@ -3533,10 +3566,10 @@ function FillPrompt({
                 <NumericInput min={0} max={20} value={margin} onCommit={(n) => n != null && setMargin(n)} />
               </Field>
               <Field label="Chair" className="span-all">
-                <select value={form.chairPreset} onChange={(e) => set({ chairPreset: e.target.value })}>
-                  {CHAIR_PRESETS.map((p) => (
+                <select value={chairPreset(form.chairPreset, chairs).id} onChange={(e) => set({ chairPreset: e.target.value })}>
+                  {chairs.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.label} ({Math.round(p.widthM * 100)} × {Math.round(p.depthM * 100)} cm)
+                      {chairOptionLabel(p)}
                     </option>
                   ))}
                 </select>
