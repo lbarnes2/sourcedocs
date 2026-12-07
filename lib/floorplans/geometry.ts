@@ -525,6 +525,21 @@ export function resizeFromCorner(
   return { ...obj, width: w, height: h, radius: Math.max(MIN, Math.min(w, h) / 2), x: cx, y: cy };
 }
 
+/**
+ * A rectangle with a new width and depth, grown or shrunk from its own top-left corner (as it sits when
+ * turned), so typing a size doesn't slide a turned rectangle sideways.
+ */
+export function resizeRect<T extends { x: number; y: number; width: number; height: number; rotation?: number }>(
+  obj: T,
+  width: number,
+  height: number
+): T {
+  const shift = rotatePoint({ x: (width - obj.width) / 2, y: (height - obj.height) / 2 }, obj.rotation ?? 0);
+  const cx = obj.x + obj.width / 2 + shift.x;
+  const cy = obj.y + obj.height / 2 + shift.y;
+  return { ...obj, width, height, x: cx - width / 2, y: cy - height / 2 };
+}
+
 export function normaliseRotation(deg: number): number {
   const r = ((deg % 360) + 360) % 360;
   return Math.round(r * 10) / 10;

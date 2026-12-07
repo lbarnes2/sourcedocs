@@ -6,8 +6,10 @@ import {
   roundTableRadius,
   type RoundTableSize
 } from "@/lib/floorplans/geometry";
+import { buildFurniture, type FurnitureItem } from "@/lib/floorplans/furniture";
+import { tableTemplate } from "@/lib/floorplans/model";
 import { rectangularRoom } from "@/lib/floorplans/room";
-import { seatingDimensions } from "@/lib/floorplans/seating";
+import { DEFAULT_CHAIRS, seatingDimensions, type ChairType } from "@/lib/floorplans/seating";
 import type { FloorplanCanvasObject, FloorplanRectObject } from "@/types";
 
 export interface ObjectPreset {
@@ -77,9 +79,67 @@ function roundTablePreset(id: string, label: string, size: RoundTableSize): Obje
   };
 }
 
+/**
+ * One cabaret table: the same table "Fill an area" makes with the Cabaret type and this round size,
+ * open side facing up the page (towards a stage at the top). Turn it with the rotate handle.
+ */
+function cabaretTablePreset(id: string, label: string, size: RoundTableSize): ObjectPreset {
+  return {
+    id,
+    label,
+    behind: false,
+    build: (c, existing, upm) => ({
+      id: crypto.randomUUID(),
+      type: "table",
+      tableNumber: nextTableNumber(existing),
+      x: c.x,
+      y: c.y,
+      ...tableTemplate(ROUND_TABLE_SIZES[size].seats, "cabaret", upm / DEFAULT_UNITS_PER_METRE, size)
+    })
+  };
+}
+
+/** A block of theatre seating, in the default chair (the first chair type). */
+function seatingPreset(chairs: ChairType[]): ObjectPreset {
+  return {
+    id: "seating",
+    label: "Seating block",
+    behind: false,
+    build: (c, _existing, upm) => ({
+      id: crypto.randomUUID(),
+      type: "seating",
+      x: c.x,
+      y: c.y,
+      rows: 6,
+      seatsPerRow: 10,
+      ...seatingDimensions(undefined, upm, {}, chairs)
+    })
+  };
+}
+
+/** A one-chair seating block: it rotates, counts in the seat totals and prints like any other chair. */
+function singleChairPreset(chairs: ChairType[]): ObjectPreset {
+  return {
+    id: "chair",
+    label: "Single chair",
+    behind: false,
+    build: (c, _existing, upm) => ({
+      id: crypto.randomUUID(),
+      type: "seating",
+      x: c.x,
+      y: c.y,
+      rows: 1,
+      seatsPerRow: 1,
+      ...seatingDimensions(undefined, upm, {}, chairs)
+    })
+  };
+}
+
 export const OBJECT_PRESETS: ObjectPreset[] = [
   roundTablePreset("round-6ft", "6 ft round", "6ft"),
   roundTablePreset("round-5ft", "5 ft round", "5ft"),
+  cabaretTablePreset("cabaret-6ft", "6 ft cabaret", "6ft"),
+  cabaretTablePreset("cabaret-5ft", "5 ft cabaret", "5ft"),
   {
     id: "rect-table",
     label: "Rectangular table",
@@ -122,39 +182,9 @@ export const OBJECT_PRESETS: ObjectPreset[] = [
       };
     }
   },
-  {
-    id: "seating",
-    label: "Seating block",
-    behind: false,
-    build: (c, _existing, upm) => ({
-      id: crypto.randomUUID(),
-      type: "seating",
-      x: c.x,
-      y: c.y,
-      rows: 6,
-      seatsPerRow: 10,
-      ...seatingDimensions("banquet", upm)
-    })
-  },
-  rectPreset("stage", "Stage", 6, 3, "#8a96a3", true),
-  rectPreset("dance-floor", "Dance floor", 5, 5, "#d6cbe8", true),
-  rectPreset("bar", "Bar", 4, 0.8, "#ecdcb4"),
-  rectPreset("buffet", "Buffet", 4.8, 0.9, "#c3dfc9"),
+  seatingPreset(DEFAULT_CHAIRS),
+  singleChairPreset(DEFAULT_CHAIRS),
   exitPreset(rectPreset("entrance", "Entrance", 2, 0.5, "#efc4c4")),
-  rectPreset("av-desk", "AV desk", 1.8, 0.8, "#d9dde2"),
-  {
-    id: "pillar",
-    label: "Pillar",
-    behind: false,
-    build: (c, _existing, upm) => ({
-      id: crypto.randomUUID(),
-      type: "circle",
-      x: c.x,
-      y: c.y,
-      radius: Math.max(4, Math.round(0.25 * upm)),
-      fill: "#8a96a3"
-    })
-  },
   {
     id: "keep-clear",
     label: "Keep-clear zone",
@@ -177,3 +207,24 @@ export const OBJECT_PRESETS: ObjectPreset[] = [
     build: (c) => ({ id: crypto.randomUUID(), type: "text", x: c.x - 24, y: c.y - 10, text: "Label", fontSize: 16 })
   }
 ];
+
+/** A furniture-library entry (Settings › Floorplan furniture) as an Add-menu preset. */
+export function furniturePreset(item: FurnitureItem): ObjectPreset {
+  return {
+    id: `furniture:${item.id}`,
+    label: item.name,
+    behind: item.kind === "item" && Boolean(item.floor),
+    build: (c, existing, upm) => buildFurniture(item, c, existing, upm)
+  };
+}
+
+/**
+ * The built-in presets plus the furniture library's, for looking one up by id. Seating starts in the
+ * default chair type from Settings.
+ */
+export function allPresets(library: { furniture: FurnitureItem[]; chairs: ChairType[] }): ObjectPreset[] {
+  const seating = seatingPreset(library.chairs);
+  const chair = singleChairPreset(library.chairs);
+  const builtIn = OBJECT_PRESETS.map((p) => (p.id === seating.id ? seating : p.id === chair.id ? chair : p));
+  return [...builtIn, ...library.furniture.map(furniturePreset)];
+}

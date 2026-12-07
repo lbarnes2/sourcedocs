@@ -1,4 +1,29 @@
 import { z } from "zod";
+import { MAX_FURNITURE_ITEMS, MAX_FURNITURE_SEATS, MAX_FURNITURE_SIZE_M } from "@/lib/floorplans/furniture";
+import { MAX_CHAIR_TYPES } from "@/lib/floorplans/seating";
+
+const metres = z.number().finite().min(0.05).max(MAX_FURNITURE_SIZE_M);
+
+export const furnitureItemSchema = z.object({
+  id: z.string().trim().min(1).max(100),
+  name: z.string().trim().min(1).max(60),
+  kind: z.enum(["table", "item"]),
+  shape: z.enum(["rect", "round"]),
+  widthM: metres,
+  depthM: metres,
+  seats: z.number().int().min(0).max(MAX_FURNITURE_SEATS),
+  seatsOneSide: z.boolean().optional(),
+  fill: z.union([z.string().regex(/^#[0-9a-fA-F]{6}$/), z.literal("none")]).optional(),
+  floor: z.boolean().optional(),
+  showName: z.boolean().optional()
+});
+
+export const chairTypeSchema = z.object({
+  id: z.string().trim().min(1).max(40),
+  label: z.string().trim().min(1).max(40),
+  widthM: z.number().finite().min(0.1).max(2),
+  depthM: z.number().finite().min(0.1).max(2)
+});
 
 export const appSettingsSchema = z.object({
   contactPhone: z.string().max(100).transform((s) => s.trim()),
@@ -10,5 +35,7 @@ export const appSettingsSchema = z.object({
       config: z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/).optional(),
       campuses: z.array(z.object({ id: z.number().int().positive(), name: z.string().trim().min(1).max(200) })).min(1).max(100)
     })
-    .nullable()
+    .nullable(),
+  furniture: z.array(furnitureItemSchema).max(MAX_FURNITURE_ITEMS).nullable(),
+  chairs: z.array(chairTypeSchema).min(1).max(MAX_CHAIR_TYPES).nullable()
 });

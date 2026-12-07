@@ -54,6 +54,11 @@ export interface FloorplanRectObject extends FloorplanBaseObject {
   exit?: boolean;
   /** A keep-clear zone: drawn hatched, and tables, seating and the fill tools stay off it. */
   keepClear?: boolean;
+  /**
+   * The stage, which Auto layout, Fill an area and the front-row measurement work from. Unset: a shape
+   * labelled "stage" counts, so older plans keep working.
+   */
+  stage?: boolean;
 }
 
 export interface FloorplanCircleObject extends FloorplanBaseObject {

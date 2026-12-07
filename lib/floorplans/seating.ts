@@ -28,18 +28,35 @@ export function rowShape(s: Pick<FloorplanSeatingObject, "rowShape">): RowShape 
   return s.rowShape === "curved" || s.rowShape === "chevron" ? s.rowShape : "straight";
 }
 
-/** Common chair sizes, in metres. Venues' chairs vary, so the sizes stay editable per block. */
-export const CHAIR_PRESETS = [
+/** A chair type: its size in metres. The list is set in Settings › Chair types. */
+export type ChairType = { id: string; label: string; widthM: number; depthM: number };
+
+export const MAX_CHAIR_TYPES = 30;
+
+/**
+ * The chair types offered until Settings changes them. Venues' chairs vary, so the sizes stay editable
+ * per block too. The first in a list is the default for new seating.
+ */
+export const DEFAULT_CHAIRS: ChairType[] = [
   { id: "banquet", label: "Banquet", widthM: 0.45, depthM: 0.45 },
   { id: "chiavari", label: "Chiavari", widthM: 0.4, depthM: 0.42 },
   { id: "conference", label: "Conference", widthM: 0.5, depthM: 0.52 },
   { id: "folding", label: "Folding", widthM: 0.44, depthM: 0.46 }
-] as const;
+];
 
-export type ChairPresetId = (typeof CHAIR_PRESETS)[number]["id"];
+/** The chair types to offer: the saved list, or the defaults when it's never been changed. */
+export function chairTypes(saved: ChairType[] | null | undefined): ChairType[] {
+  return saved?.length ? saved : DEFAULT_CHAIRS;
+}
 
-export function chairPreset(id: string | undefined) {
-  return CHAIR_PRESETS.find((p) => p.id === id) ?? CHAIR_PRESETS[0];
+/** The chair type `id`, or the list's default (its first) when it isn't in the list. */
+export function chairPreset(id: string | undefined, chairs: ChairType[] = DEFAULT_CHAIRS): ChairType {
+  return chairs.find((p) => p.id === id) ?? chairs[0] ?? DEFAULT_CHAIRS[0];
+}
+
+/** "Banquet (45 × 45 cm)". */
+export function chairOptionLabel(p: ChairType): string {
+  return `${p.label} (${Math.round(p.widthM * 100)} × ${Math.round(p.depthM * 100)} cm)`;
 }
 
 /** Starting values (metres) for new blocks. */
@@ -57,9 +74,10 @@ export const MAX_SEATS_PER_ROW = 200;
 export function seatingDimensions(
   preset: string | undefined,
   unitsPerMetre: number,
-  overrides: { seatwayM?: number; aisleWidthM?: number } = {}
+  overrides: { seatwayM?: number; aisleWidthM?: number } = {},
+  chairs: ChairType[] = DEFAULT_CHAIRS
 ): Pick<FloorplanSeatingObject, "chairWidth" | "chairDepth" | "seatSpacing" | "rowPitch" | "aisleWidth" | "chairPreset"> {
-  const p = chairPreset(preset);
+  const p = chairPreset(preset, chairs);
   const k = unitsPerMetre;
   return {
     chairPreset: p.id,

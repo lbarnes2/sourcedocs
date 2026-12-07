@@ -15,7 +15,8 @@ import {
   seatingPositions,
   seatingSeatCount,
   seatingSize,
-  seatKey
+  seatKey,
+  type ChairType
 } from "@/lib/floorplans/seating";
 import type { FloorplanCanvasObject, FloorplanRectObject, FloorplanSeatingObject, FloorplanTheatreSettings } from "@/types";
 
@@ -57,11 +58,16 @@ export function theatreRows(s: Required<FloorplanTheatreSettings>): number {
   return Math.max(1, Math.ceil(s.totalSeats / Math.max(1, s.seatsPerRow)));
 }
 
-/** The plan's stage: the biggest rectangle labelled "stage", if there is one. */
+/** Whether a shape is a stage: marked as one, or (if never set) labelled "stage". */
+export function isStage(o: FloorplanCanvasObject): o is FloorplanRectObject {
+  return o.type === "rect" && (o.stage ?? /stage/i.test(o.label ?? ""));
+}
+
+/** The plan's stage: the biggest rectangle marked as one, if there is one. */
 export function findStage(objects: FloorplanCanvasObject[]): FloorplanRectObject | null {
   let best: FloorplanRectObject | null = null;
   for (const o of objects) {
-    if (o.type !== "rect" || !/stage/i.test(o.label ?? "")) continue;
+    if (!isStage(o)) continue;
     if (!best || o.width * o.height > best.width * best.height) best = o;
   }
   return best;
@@ -261,14 +267,15 @@ function placeBlocks(blocks: FloorplanSeatingObject[], rotation: number, origin:
 
 export function buildTheatreLayout(
   settings: FloorplanTheatreSettings | undefined,
-  options: { unitsPerMetre: number; objects: FloorplanCanvasObject[]; fallbackCentre: Point }
+  /** `chairs`: the chair types to pick `settings.chairPreset` from (Settings › Chair types). */
+  options: { unitsPerMetre: number; objects: FloorplanCanvasObject[]; fallbackCentre: Point; chairs?: ChairType[] }
 ): FloorplanSeatingObject[] {
   const s = resolveTheatreSettings(settings);
   const k = options.unitsPerMetre;
   const perRow = Math.max(1, Math.round(s.seatsPerRow));
   const rows = theatreRows(s);
   const aisleW = s.aisleWidthM * k;
-  const dims = seatingDimensions(s.chairPreset, k, { seatwayM: s.seatwayM, aisleWidthM: s.aisleWidthM });
+  const dims = seatingDimensions(s.chairPreset, k, { seatwayM: s.seatwayM, aisleWidthM: s.aisleWidthM }, options.chairs);
   const rotation = FACING_ROTATION[s.facing];
   const aislePositions = evenAisles(perRow, s.aisles);
   let laid = assemble(perRow, rows, aislePositions, s, dims, aisleW, k);
@@ -336,12 +343,14 @@ export function fillAreaWithSeating(
     maxRun: number;
     objects: FloorplanCanvasObject[];
     blocked: (block: FloorplanSeatingObject) => string[];
+    /** The chair types to pick `settings.chairPreset` from (Settings › Chair types). */
+    chairs?: ChairType[];
   }
 ): FillResult {
   const s = resolveTheatreSettings(settings);
   const k = options.unitsPerMetre;
   const aisleW = s.aisleWidthM * k;
-  const dims = seatingDimensions(s.chairPreset, k, { seatwayM: s.seatwayM, aisleWidthM: s.aisleWidthM });
+  const dims = seatingDimensions(s.chairPreset, k, { seatwayM: s.seatwayM, aisleWidthM: s.aisleWidthM }, options.chairs);
   const facingRot = FACING_ROTATION[s.facing];
   const rotation = (((area.rotation + facingRot) % 360) + 360) % 360;
   const sideways = facingRot === 90 || facingRot === 270;

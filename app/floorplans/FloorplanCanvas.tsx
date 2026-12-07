@@ -36,7 +36,6 @@ import {
   MOVED_NAME_SIZE_M,
   normaliseRoom,
   pointAlong,
-  pointInPolygon,
   polygonArea,
   removeCorner,
   roomWorldPoints,
@@ -44,6 +43,7 @@ import {
   snapAngle,
   wallLengths
 } from "@/lib/floorplans/room";
+import { movingObjects } from "@/lib/floorplans/moveTogether";
 import {
   clampOffset,
   doorLeafPath,
@@ -1005,35 +1005,8 @@ export function FloorplanCanvas(props: Props) {
     } else if (ids.length > 1) {
       collapseTo = id;
     }
-    const start = new Map<string, FloorplanCanvasObject>();
-    p.objects.forEach((o) => {
-      // A locked room, and its fixtures, stay put, even when dragged along with other things.
-      if (ids.includes(o.id) && !isLockedObject(o, p.objects)) start.set(o.id, o);
-    });
-    // Rooms lined up together from a venue map move as one.
-    const groups = new Set<string>();
-    start.forEach((o) => {
-      if (o.type === "room" && o.group) groups.add(o.group);
-    });
-    if (groups.size) {
-      p.objects.forEach((o) => {
-        if (o.type === "room" && o.group && groups.has(o.group) && !start.has(o.id) && !isLockedObject(o, p.objects)) start.set(o.id, o);
-      });
-    }
-    // A room's pillars, bars and other fixtures go where it goes.
-    p.objects.forEach((o) => {
-      if (o.roomId && start.get(o.roomId)?.type === "room" && !start.has(o.id)) start.set(o.id, o);
-    });
-    // So do the tables, seating and labels standing in it, unless Alt is held (to move just the walls).
-    const movingRooms = Array.from(start.values()).filter((o): o is FloorplanRoomObject => o.type === "room");
-    if (movingRooms.length && !event.altKey && !p.rigidRooms) {
-      const floors = movingRooms.map((r) => roomWorldPoints(r));
-      p.objects.forEach((o) => {
-        if (start.has(o.id) || o.type === "room" || isLockedObject(o, p.objects)) return;
-        const b = objectBox(o);
-        if (floors.some((poly) => pointInPolygon({ x: b.cx, y: b.cy }, poly))) start.set(o.id, o);
-      });
-    }
+    // Locked rooms stay put; a room takes its group, fixtures and contents along (Alt: just the walls).
+    const start = movingObjects(ids, p.objects, { wallsOnly: event.altKey, rigidRooms: p.rigidRooms });
     if (!start.size) return;
     // Pressing a wall of the room that's already picked: a click opens the wall's editor.
     const picked = p.objects.find((o) => o.id === id);
@@ -1251,7 +1224,10 @@ export function FloorplanCanvas(props: Props) {
           aria-label={`Table ${obj.tableNumber}${obj.label ? `, ${obj.label}` : ""}`}
           style={wrapper}
         >
-          {seatOffsets(obj).map((off, i) => (
+          {/* The button is already turned by the table's rotation, so lay the chairs out unturned here:
+              seatOffsets would otherwise turn them a second time (the PDF and collision checks use the
+              turned offsets in plan space). */}
+          {seatOffsets({ ...obj, rotation: 0 }).map((off, i) => (
             <span
               key={i}
               className="fp-chair"
