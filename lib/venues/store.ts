@@ -12,7 +12,8 @@ import { normalizeSignagePack } from "@/lib/signage/venuePack";
 import { withKeyLock } from "@/lib/storage/keyedLock";
 import { isR2Configured, r2DeleteObject, r2GetObjectUtf8, r2ListObjectKeys, r2PutObjectUtf8 } from "@/lib/storage/r2";
 import { migrateLegacyVenues } from "@/lib/venues/migrate";
-import type { Venue, VenueField, VenueFloorplan, VenueMapPosition, VenueMazemapAnchor, VenueRoom } from "@/types";
+import { VENUE_PHOTO_KEY_PATTERN } from "@/lib/venues/photoKey";
+import type { Venue, VenueField, VenueFloorplan, VenueMapPosition, VenueMazemapAnchor, VenuePhoto, VenueRoom } from "@/types";
 
 const PREFIX = "venues/";
 const DIR = path.join(process.cwd(), "data", "venues");
@@ -30,6 +31,30 @@ function normalizeFields(raw: unknown): VenueField[] {
       label: typeof f.label === "string" ? f.label : "",
       value: typeof f.value === "string" ? f.value : ""
     }));
+}
+
+function normalizePhotos(raw: unknown): VenuePhoto[] {
+  if (!Array.isArray(raw)) return [];
+  const size = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 1);
+  return raw
+    .filter((p): p is Record<string, unknown> => Boolean(p) && typeof p === "object")
+    .filter((p) => typeof p.key === "string" && VENUE_PHOTO_KEY_PATTERN.test(p.key))
+    .map((p) => {
+      const caption = text(p.caption);
+      return {
+        id: typeof p.id === "string" && p.id ? p.id : crypto.randomUUID(),
+        key: p.key as string,
+        ...(caption ? { caption } : {}),
+        width: size(p.width),
+        height: size(p.height)
+      };
+    });
+}
+
+/** Spread into a venue or room: `photos` only when there are some. */
+function photosOf(raw: unknown): { photos?: VenuePhoto[] } {
+  const photos = normalizePhotos(raw);
+  return photos.length ? { photos } : {};
 }
 
 function normalizeMapPosition(raw: unknown): VenueMapPosition | undefined {
@@ -79,6 +104,7 @@ function normalizeRoom(raw: unknown): VenueRoom | null {
     name: text(o.name) ?? "Untitled room",
     notes: text(o.notes),
     fields: normalizeFields(o.fields),
+    ...photosOf(o.photos),
     ...(floorplan ? { floorplan } : {}),
     ...(signage ? { signage } : {})
   };
@@ -100,6 +126,7 @@ export function normalizeVenue(raw: unknown): Venue | null {
     email: text(o.email),
     notes: text(o.notes),
     fields: normalizeFields(o.fields),
+    ...photosOf(o.photos),
     updatedAt: typeof o.updatedAt === "string" ? o.updatedAt : new Date(0).toISOString(),
     rooms: (Array.isArray(o.rooms) ? o.rooms : []).map(normalizeRoom).filter((r): r is VenueRoom => r != null),
     ...(signage ? { signage } : {}),

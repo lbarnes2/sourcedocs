@@ -16,12 +16,27 @@ export interface VenueField {
   value: string;
 }
 
+/**
+ * A photo of a venue or room, shrunk in the browser before upload (see `lib/venues/photoFile.ts`).
+ * Several rooms can share one image (a duplicated room keeps its original's photos).
+ */
+export interface VenuePhoto {
+  id: string;
+  /** Storage key, under `venue-photos/`. */
+  key: string;
+  caption?: string;
+  /** Pixels, as uploaded. */
+  width: number;
+  height: number;
+}
+
 /** The parts of a room that aren't any one tool's: edited on the Venues page. */
 export interface VenueRoomDetails {
   id: string;
   name: string;
   notes?: string;
   fields: VenueField[];
+  photos?: VenuePhoto[];
 }
 
 /**
@@ -131,6 +146,7 @@ export interface VenueDetails {
   email?: string;
   notes?: string;
   fields: VenueField[];
+  photos?: VenuePhoto[];
 }
 
 export interface Venue extends VenueDetails {

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { venueDetailsUpdateSchema } from "@/lib/validation/venueSchemas";
 import { deleteUnusedTraceImages } from "@/lib/floorplans/traceImages";
+import { deleteUnusedVenuePhotos, venuePhotoKeys } from "@/lib/venues/photos";
 import { withRoomName } from "@/lib/venues/roomName";
 import { deleteVenue, getVenue, updateVenue } from "@/lib/venues/store";
 import type { VenueRoom } from "@/types";
@@ -39,6 +40,7 @@ export async function PATCH(request: Request, context: Ctx) {
     const removed = new Set(removedRoomIds);
     const listed = new Set(rooms.map((r) => r.id));
     let removedTraces: string[] = [];
+    let photosBefore: string[] = [];
     const venue = await updateVenue(id, (stored) => {
       // A room the page knew about that's gone (combined or merged since the page loaded) mustn't come back empty.
       const gone = rooms.filter((r) => !r.added && !r.copyOf && !stored.rooms.some((s) => s.id === r.id));
@@ -47,6 +49,7 @@ export async function PATCH(request: Request, context: Ctx) {
           `${gone.map((r) => r.name).join(", ")} ${gone.length === 1 ? "isn't" : "aren't"} in this venue any more (combined or merged on another page). Reload the page to see the venue as it is now; your changes here weren't saved.`
         );
       }
+      photosBefore = venuePhotoKeys(stored);
       removedTraces = stored.rooms.filter((r) => removed.has(r.id)).flatMap((r) => (r.floorplan?.trace ? [r.floorplan.trace.key] : []));
       return {
         ...stored,
@@ -72,6 +75,7 @@ export async function PATCH(request: Request, context: Ctx) {
       };
     });
     await deleteUnusedTraceImages(removedTraces, venue);
+    await deleteUnusedVenuePhotos(photosBefore, venue);
     return NextResponse.json({ venue });
   } catch (error) {
     const message = errorMessage(error, "Failed to save the venue.");
@@ -86,6 +90,7 @@ export async function DELETE(_request: Request, context: Ctx) {
     await deleteVenue(id);
     // Images its rooms were traced over aren't needed any more.
     await deleteUnusedTraceImages(before?.rooms.flatMap((r) => (r.floorplan?.trace ? [r.floorplan.trace.key] : [])) ?? [], null);
+    await deleteUnusedVenuePhotos(venuePhotoKeys(before), null);
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Failed to delete the venue.") }, { status: 400 });

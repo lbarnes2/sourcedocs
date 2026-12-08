@@ -10,7 +10,7 @@ import { cleanCorners, normaliseRoom, type Point } from "@/lib/floorplans/room";
 import { nearestWall, remapOpenings, roomWalls } from "@/lib/floorplans/openings";
 import { ROOM_TEMPLATE_UNITS_PER_METRE } from "@/lib/floorplans/roomTemplates";
 import { MAX_ORIGIN_MOVES } from "@/lib/floorplans/venueRooms";
-import { relinkDoors } from "@/lib/venues/merge";
+import { combinePhotos, relinkDoors } from "@/lib/venues/merge";
 import { packForRoom } from "@/lib/venues/roomName";
 import type { FloorplanCanvasObject, FloorplanOpening, FloorplanRoomObject, Venue, VenueRoom } from "@/types";
 
@@ -301,6 +301,7 @@ export function combineRooms(venue: Venue, roomIds: string[], keepId: string, na
     formerIds,
     notes: [...new Set(notes)].join("\n\n") || undefined,
     fields: fields.map((f, i) => (fields.findIndex((g) => g.id === f.id) === i ? f : { ...f, id: crypto.randomUUID() })),
+    ...combinePhotos(keep.photos, ...absorbed.map((r) => r.photos)),
     ...(signage ? { signage } : {}),
     floorplan: {
       version: fp.version + 1,

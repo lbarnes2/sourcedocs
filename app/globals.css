@@ -5502,3 +5502,119 @@ button.fp-obj--context.fp-obj--selected {
   margin: 0 0 0 12px;
   accent-color: var(--accent);
 }
+
+/* Venue and room photos (venue page) */
+.venue-photos {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-radius: var(--radius);
+  outline: 2px dashed transparent;
+  outline-offset: 4px;
+  transition: outline-color 0.12s ease;
+}
+
+.venue-photos--over {
+  outline-color: var(--accent);
+}
+
+.venue-photo-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.venue-photos--compact .venue-photo-grid {
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 8px;
+}
+
+.venue-photo {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.venue-photo-img {
+  display: block;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.venue-photo-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+input.venue-photo-caption {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 0.8rem;
+}
+
+.venue-photo-actions {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.venue-photo:hover .venue-photo-actions,
+.venue-photo:focus-within .venue-photo-actions {
+  opacity: 1;
+}
+
+.venue-photo-actions .icon-btn {
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: var(--shadow);
+}
+
+@media (hover: none) {
+  .venue-photo-actions {
+    opacity: 1;
+  }
+}
+
+.venue-photos-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* Print venue summary dialog */
+.summary-rooms {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.summary-rooms-all {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.summary-rooms-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 6px 14px;
+  max-height: 260px;
+  overflow-y: auto;
+}

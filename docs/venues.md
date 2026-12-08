@@ -8,8 +8,9 @@ Venues are shared by every tool. A venue has rooms; both carry details that aren
 Venue
   id, name, logoKey, address, phone, email, notes
   fields: { id, label, value }[]          custom details, e.g. "Fire alarm test" → "Tuesdays, 11am"
+  photos?: { id, key, caption, width, height }[]
   rooms: VenueRoom[]
-    id, name, notes, fields
+    id, name, notes, fields, photos?
     floorplan?    Floorplans tool: the room's template (walls, doors, fixtures, version)
     signage?      Signage tool: signs to this room; its room line prints the room's name unless set
   signage?        Signage tool: the venue's own sign pack (for venues signed as a whole)
@@ -23,11 +24,19 @@ Nothing is required apart from names. Custom fields are free label/value pairs; 
 
 The first time venues are read, the older stores are brought in once (`lib/venues/migrate.ts`): signage profiles (`signage/venues/`) become venues with a sign pack, and floorplan venues (`floorplan-venues/`) become venues whose rooms carry their templates. A signage profile and a floorplan venue with the same name become one venue. The old files are left where they are, and `venues/__migrated.json` records that the move happened.
 
+## Photos
+
+Venues and rooms can each have photos (24 and 12 at most), with captions. The browser shrinks a photo to 1280 px on its longest side as a JPEG before uploading it (`lib/venues/photoFile.ts`): sharp enough for the summary print-out, around 150–300 KB each. `POST /api/venue-photos` stores it (R2 under `venue-photos/`, or `data/venue-photos/` on disk) and returns its key; the venue or room keeps the key when the venue is saved. Saving a venue deletes photos it no longer refers to (a duplicated room shares its original's photos, so they're only deleted once nothing in the venue uses them), and deleting a venue deletes its photos. Merges and combines carry photos across with the notes and details.
+
+## Venue summary
+
+**Print summary** on the venue page downloads an A4 PDF for a duty manager (`POST /api/venues/[id]/summary` with `{ roomIds, photos, plans }`, drawn by `lib/pdf/venueSummaryPdf.ts`). It prints the venue as saved (the dialog saves first). The venue's name, address, phone and email are in the header band; its details in a two-column table, notes in a tinted box, photos in justified rows. Each room picked gets a card: floor and size in its header, details and notes beside its floor plan (drawn by the floor plan printer, cropped to the room), photos underneath. Rooms with little recorded (four details or fewer, short notes, no photos) print as tiles, three to a row. Cards run onto the next page with a "continued" header; short ones are kept whole.
+
 ## Who saves what
 
 | What | Route | Changes |
 |---|---|---|
-| Venue and room details | `PATCH /api/venues/[id]` | name, logo, contact details, notes, custom fields, rooms (add, rename, remove, order). Tool sections are kept as stored. |
+| Venue and room details | `PATCH /api/venues/[id]` | name, logo, contact details, notes, custom fields, photos, rooms (add, rename, remove, order). Tool sections are kept as stored. |
 | Sign pack | `PUT` / `DELETE /api/signage/venues/[id]` (add `?room=<roomId>` for a room's pack) | `venue.signage`, or that room's `signage` |
 | Merge another venue in | `POST /api/venues/[id]/merge` | moves the other venue's rooms (with their sections) in, fills details this venue lacks, combines notes and custom fields, puts the other venue's own sign pack where asked, then deletes the other venue |
 | A room's floor plan | `PUT /api/floorplans/venues/[id]/rooms` | `room.floorplan` (plus the room's name and notes), with versioning |

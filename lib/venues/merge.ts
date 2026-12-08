@@ -6,7 +6,7 @@
 import { floorKey, withFloorInOrder } from "@/lib/floorplans/floorNames";
 import { ROOM_TEMPLATE_UNITS_PER_METRE } from "@/lib/floorplans/roomTemplates";
 import { packForRoom, withRoomName } from "@/lib/venues/roomName";
-import type { Venue, VenueField, VenueFloor, VenueRoom } from "@/types";
+import type { Venue, VenueField, VenueFloor, VenuePhoto, VenueRoom } from "@/types";
 
 /** Gap left between the target's rooms on its map and the rooms brought in from another venue's map (metres). */
 const MAP_GAP_M = 3;
@@ -87,6 +87,20 @@ function combineFields(a: VenueField[], b: VenueField[]): VenueField[] {
   ];
 }
 
+/** Both lists of photos, without repeats (a duplicated room shares its original's photos). */
+export function combinePhotos(...lists: Array<VenuePhoto[] | undefined>): { photos?: VenuePhoto[] } {
+  const seen = new Set<string>();
+  const ids = new Set<string>();
+  const photos: VenuePhoto[] = [];
+  for (const p of lists.flatMap((l) => l ?? [])) {
+    if (seen.has(p.key)) continue;
+    seen.add(p.key);
+    photos.push(ids.has(p.id) ? { ...p, id: crypto.randomUUID() } : p);
+    ids.add(p.id);
+  }
+  return photos.length ? { photos } : {};
+}
+
 function combineText(a: string | undefined, b: string | undefined): string | undefined {
   if (!a?.trim()) return b;
   if (!b?.trim() || key(a) === key(b)) return a;
@@ -135,6 +149,7 @@ export function mergeVenues(target: Venue, source: Venue, packTo?: SourcePackDes
     email: target.email ?? source.email,
     notes: combineText(target.notes, source.notes),
     fields: combineFields(target.fields, source.fields),
+    ...combinePhotos(target.photos, source.photos),
     rooms,
     ...(signage ? { signage } : {})
   };
@@ -191,7 +206,8 @@ export function mergeVenueAsRoom(
   room = {
     ...room,
     notes: combineText(room.notes, source.notes),
-    fields: combineFields(room.fields, [...contact, ...source.fields])
+    fields: combineFields(room.fields, [...contact, ...source.fields]),
+    ...combinePhotos(room.photos, source.photos)
   };
   if (source.signage && !(room.signage && keepRoomPack)) room = { ...room, signage: packAsRoomPack(source.signage, source.name) };
 
@@ -208,6 +224,7 @@ export function mergeVenueAsRoom(
       ...(takesId ? { id: only.id } : { formerIds: [...new Set([...(room.formerIds ?? []), ...(only.formerIds ?? []), only.id])] }),
       notes: combineText(room.notes, only.notes),
       fields: combineFields(room.fields, only.fields),
+      ...combinePhotos(room.photos, only.photos),
       ...(only.floorplan ? { floorplan: only.floorplan } : {}),
       ...(only.signage ? { signage: only.signage } : {})
     };
@@ -273,6 +290,7 @@ export function mergeRooms(venue: Venue, fromId: string, intoId: string): { venu
     formerIds,
     notes: combineText(into.notes, from.notes),
     fields: combineFields(into.fields, from.fields),
+    ...combinePhotos(into.photos, from.photos),
     ...(floorplan ? { floorplan } : {}),
     ...(signage ? { signage } : {})
   }, into.name);

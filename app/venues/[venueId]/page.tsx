@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ChevronDown, ChevronsDownUp, ChevronsUpDown, Combine, Copy, GripVertical, LayoutGrid, ListPlus, Map as MapIcon, Merge, NotebookText, Plus, Printer, Save, Signpost, Trash2, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Camera, ChevronDown, ChevronsDownUp, ChevronsUpDown, Combine, Copy, FileText, GripVertical, LayoutGrid, ListPlus, Map as MapIcon, Merge, NotebookText, Plus, Printer, Save, Signpost, Trash2, TriangleAlert } from "lucide-react";
 import { type DragEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { LogoPicker, type LogoPickerItem } from "@/app/components/LogoPicker";
 import { Callout, Field, Modal, Section, Segmented, Toasts } from "@/app/components/ui";
@@ -11,6 +11,7 @@ import { RoomThumb, templateSizeText } from "@/app/floorplans/RoomThumb";
 import { SignPackEditor, newSignagePack } from "@/app/signage/SignPackEditor";
 import { templateOf } from "@/lib/floorplans/venueRooms";
 import { readResponseError } from "@/lib/http/readError";
+import { MAX_ROOM_PHOTOS, MAX_VENUE_PHOTOS } from "@/lib/venues/photoFile";
 import {
   ROOM_FIELD_SUGGESTIONS,
   VENUE_FIELD_SUGGESTIONS,
@@ -21,7 +22,9 @@ import {
   saveVenueDetails
 } from "@/lib/venues/client";
 import type { Venue, VenueDetailsUpdate, VenueField, VenueRoom, VenueRoomDetails, VenueSignagePack } from "@/types";
+import { PrintSummaryDialog } from "../PrintSummaryDialog";
 import { VenueFieldsEditor } from "../VenueFieldsEditor";
+import { VenuePhotos } from "../VenuePhotos";
 
 type RoomDraft = VenueRoomDetails & { copyOf?: string };
 type Draft = Omit<VenueDetailsUpdate, "rooms"> & { rooms: RoomDraft[] };
@@ -36,7 +39,8 @@ function draftOf(v: Venue): Draft {
     email: v.email ?? "",
     notes: v.notes ?? "",
     fields: v.fields,
-    rooms: v.rooms.map((r) => ({ id: r.id, name: r.name, notes: r.notes ?? "", fields: r.fields }))
+    photos: v.photos ?? [],
+    rooms: v.rooms.map((r) => ({ id: r.id, name: r.name, notes: r.notes ?? "", fields: r.fields, photos: r.photos ?? [] }))
   };
 }
 
@@ -83,6 +87,7 @@ export default function VenueDetailPage() {
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropOver, setDropOver] = useState<string | null>(null);
   const [merge, setMerge] = useState<MergeForm | null>(null);
+  const [printing, setPrinting] = useState(false);
   /** Folding one of this venue's rooms into another. */
   const [roomMerge, setRoomMerge] = useState<{ fromId: string; intoId: string } | null>(null);
   const [venueLogos, setVenueLogos] = useState<LogoPickerItem[]>([]);
@@ -289,14 +294,22 @@ export default function VenueDetailPage() {
 
   function addRoom() {
     const id = crypto.randomUUID();
-    set({ rooms: [...draft!.rooms, { id, name: "", notes: "", fields: [] }] });
+    set({ rooms: [...draft!.rooms, { id, name: "", notes: "", fields: [], photos: [] }] });
     toggleIn(setOpenRooms, id, true);
   }
 
   function duplicateRoom(room: RoomDraft) {
     const source = room.copyOf ?? room.id;
     const at = draft!.rooms.findIndex((r) => r.id === room.id);
-    const copy: RoomDraft = { ...room, id: crypto.randomUUID(), name: `${room.name} (copy)`, fields: room.fields.map((f) => ({ ...f, id: crypto.randomUUID() })), copyOf: source };
+    const copy: RoomDraft = {
+      ...room,
+      id: crypto.randomUUID(),
+      name: `${room.name} (copy)`,
+      fields: room.fields.map((f) => ({ ...f, id: crypto.randomUUID() })),
+      // The copy shares the original's photos (the images aren't copied).
+      photos: room.photos?.map((p) => ({ ...p, id: crypto.randomUUID() })),
+      copyOf: source
+    };
     set({ rooms: [...draft!.rooms.slice(0, at + 1), copy, ...draft!.rooms.slice(at + 1)] });
     const copiedPack = roomPacks[room.id];
     setRoomPacks((m) => ({ ...m, [copy.id]: copiedPack ? structuredClone(copiedPack) : null }));
@@ -567,6 +580,14 @@ export default function VenueDetailPage() {
           <Link href="/venues" className="btn">
             <ArrowLeft size={15} aria-hidden /> Venues
           </Link>
+          <button
+            type="button"
+            disabled={busy}
+            title="An A4 PDF of the venue and its rooms, to hand to a duty manager"
+            onClick={() => setPrinting(true)}
+          >
+            <FileText size={15} aria-hidden /> Print summary
+          </button>
           <button type="button" className="btn-primary" disabled={busy || !dirty} onClick={() => void save()}>
             <Save size={15} aria-hidden /> {busy ? "Saving…" : dirty ? "Save venue" : "Saved"}
           </button>
@@ -608,6 +629,16 @@ export default function VenueDetailPage() {
 
           <Section title="More details" description="Anything else worth keeping: fire alarm tests, where the defibrillator is, who to call.">
             <VenueFieldsEditor fields={draft.fields} onChange={setFields} suggestions={venueSuggestions} />
+          </Section>
+
+          <Section title="Photos" description="The entrance, reception, the loading bay: printed on the venue summary. Rooms have photos of their own.">
+            <VenuePhotos
+              photos={draft.photos ?? []}
+              onChange={(photos) => set({ photos })}
+              max={MAX_VENUE_PHOTOS}
+              disabled={busy}
+              onError={setError}
+            />
           </Section>
         </div>
 
@@ -729,6 +760,16 @@ export default function VenueDetailPage() {
                                 <ListPlus size={12} aria-hidden /> {details}
                               </span>
                             ) : null}
+                            {room.photos?.length ? (
+                              <span
+                                className="badge badge--icon"
+                                role="img"
+                                title={`${room.photos.length} photo${room.photos.length === 1 ? "" : "s"}`}
+                                aria-label={`${room.photos.length} photo${room.photos.length === 1 ? "" : "s"}`}
+                              >
+                                <Camera size={12} aria-hidden /> {room.photos.length}
+                              </span>
+                            ) : null}
                             {room.notes?.trim() ? (
                               <span className="badge badge--icon" role="img" title={`Notes: ${shortText(room.notes)}`} aria-label="Has notes">
                                 <NotebookText size={12} aria-hidden />
@@ -798,6 +839,14 @@ export default function VenueDetailPage() {
                         suggestions={fieldLabelSuggestions(usedRoomLabels, ROOM_FIELD_SUGGESTIONS, room.fields.map((f) => f.label))}
                         addLabel="Add a room detail"
                       />
+                      <VenuePhotos
+                        compact
+                        photos={room.photos ?? []}
+                        onChange={(photos) => setRoom(room.id, { photos })}
+                        max={MAX_ROOM_PHOTOS}
+                        disabled={busy}
+                        onError={setError}
+                      />
                       <SignPackPanel
                         mover={packMover(room.id)}
                         printHref={`/signage?venue=${encodeURIComponent(`${venue.id}/${room.id}`)}`}
@@ -862,6 +911,22 @@ export default function VenueDetailPage() {
           </div>
         </div>
       </div>
+
+      {printing ? (
+        <PrintSummaryDialog
+          venue={venue}
+          rooms={draft.rooms.map((r) => ({
+            id: r.id,
+            name: r.name,
+            hasPlan: Boolean(venue.rooms.find((x) => x.id === (r.copyOf ?? r.id))?.floorplan),
+            photos: r.photos?.length ?? 0
+          }))}
+          venuePhotos={draft.photos?.length ?? 0}
+          dirty={dirty}
+          beforePrint={save}
+          onClose={() => setPrinting(false)}
+        />
+      ) : null}
 
       {roomMerge && mergeFrom ? (
         <Modal
