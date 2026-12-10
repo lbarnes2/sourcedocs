@@ -11,7 +11,7 @@ import type { Venue } from "@/types";
  * for a duty manager. Unsaved changes are saved first (`beforePrint`), so the print-out matches the page.
  */
 /** A room as the page shows it, unsaved changes included. */
-export type SummaryRoom = { id: string; name: string; hasPlan: boolean; photos: number };
+export type SummaryRoom = { id: string; name: string; hasPlan: boolean; photos: number; /** On a floor of the venue map. */ onMap: boolean };
 
 export function PrintSummaryDialog({
   venue,
@@ -32,11 +32,13 @@ export function PrintSummaryDialog({
   const [picked, setPicked] = useState<Set<string>>(() => new Set(rooms.map((r) => r.id)));
   const [photos, setPhotos] = useState(true);
   const [plans, setPlans] = useState(true);
+  const [map, setMap] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const hasPhotos = venuePhotos > 0 || rooms.some((r) => picked.has(r.id) && r.photos > 0);
   const hasPlans = rooms.some((r) => picked.has(r.id) && r.hasPlan);
+  const hasMap = rooms.some((r) => picked.has(r.id) && r.onMap);
   const all = rooms.length > 0 && rooms.every((r) => picked.has(r.id));
 
   function toggle(id: string, on: boolean) {
@@ -59,7 +61,7 @@ export function PrintSummaryDialog({
       const res = await fetch(`/api/venues/${encodeURIComponent(saved.id)}/summary`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ roomIds, photos, plans })
+        body: JSON.stringify({ roomIds, photos, plans, map })
       });
       if (!res.ok) throw new Error(await readResponseError(res, "Couldn't make the venue summary."));
       const blob = await res.blob();
@@ -96,8 +98,8 @@ export function PrintSummaryDialog({
     >
       <div className="stack">
         <p className="field-hint" style={{ margin: 0 }}>
-          An A4 PDF of the venue&apos;s details, contacts, notes and photos, then a section for each room you pick: its details, notes,
-          floor plan and photos. Rooms with little recorded are printed three to a row.
+          An A4 PDF of the venue&apos;s details, contacts, notes, map and photos, then a section for each room you pick: its details,
+          notes, floor plan and photos. Rooms with little recorded are printed three to a row.
         </p>
         {rooms.length ? (
           <fieldset className="summary-rooms">
@@ -124,14 +126,25 @@ export function PrintSummaryDialog({
           </p>
         )}
         <Switch
-          checked={plans}
+          checked={plans && hasPlans}
           onChange={setPlans}
           label="Floor plans"
           hint={hasPlans ? "Each room's plan beside its details." : "None of the rooms picked has a floor plan."}
           disabled={!hasPlans}
         />
         <Switch
-          checked={photos}
+          checked={map && hasMap}
+          onChange={setMap}
+          label="Venue map"
+          hint={
+            hasMap
+              ? "Each floor the rooms you picked are on, with every room on it, so you can see where they are."
+              : "None of the rooms picked is on the venue map. Place them on it from Venue map under Rooms."
+          }
+          disabled={!hasMap}
+        />
+        <Switch
+          checked={photos && hasPhotos}
           onChange={setPhotos}
           label="Photos"
           hint={hasPhotos ? "The venue's photos, and each room's under its details." : "No photos yet. Add them under Photos and in each room."}

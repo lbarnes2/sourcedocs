@@ -16,7 +16,7 @@ Venue
   signage?        Signage tool: the venue's own sign pack (for venues signed as a whole)
 ```
 
-Nothing is required apart from names. Custom fields are free label/value pairs; the Venues page suggests labels already used on other venues, then a short built-in list (`lib/venues/client.ts`).
+Nothing is required apart from names. Custom fields are free label/value pairs. The Venues page suggests labels from the lists in Settings › Suggested details first, in their order, then labels already used on other venues (most used first). They're only suggestions: each venue and room keeps its own copy of a label, so changing or removing one in Settings never changes a venue. A list never changed (stored as null) uses the built-in one (`lib/venues/fieldLabels.ts`).
 
 ## Storage
 
@@ -30,7 +30,7 @@ Venues and rooms can each have photos (24 and 12 at most), with captions. The br
 
 ## Venue summary
 
-**Print summary** on the venue page downloads an A4 PDF for a duty manager (`POST /api/venues/[id]/summary` with `{ roomIds, photos, plans }`, drawn by `lib/pdf/venueSummaryPdf.ts`). It prints the venue as saved (the dialog saves first). The venue's name, address, phone and email are in the header band; its details in a two-column table, notes in a tinted box, photos in justified rows. Each room picked gets a card: floor and size in its header, details and notes beside its floor plan (drawn by the floor plan printer, cropped to the room), photos underneath. Rooms with little recorded (four details or fewer, short notes, no photos) print as tiles, three to a row. Cards run onto the next page with a "continued" header; short ones are kept whole.
+**Print summary** on the venue page downloads an A4 PDF for a duty manager (`POST /api/venues/[id]/summary` with `{ roomIds, photos, plans, map }`, drawn by `lib/pdf/venueSummaryPdf.ts`). It prints the venue as saved (the dialog saves first). The venue's name, address, phone and email are in the header band; its details in a two-column table, notes in a tinted box, then the venue map (each floor one of the picked rooms is on, with every room on it; when only some of a floor's rooms are printed, those are shaded; floors sit two to a row when they keep most of their size), then photos in justified rows. Each room picked gets a card: floor and size in its header, details and notes beside its floor plan (drawn by the floor plan printer, cropped to the room), photos underneath. Rooms with little recorded (four details or fewer, short notes, no photos) print as tiles, three to a row. Cards run onto the next page with a "continued" header; short ones are kept whole.
 
 ## Who saves what
 

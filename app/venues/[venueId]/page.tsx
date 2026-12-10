@@ -12,15 +12,9 @@ import { SignPackEditor, newSignagePack } from "@/app/signage/SignPackEditor";
 import { templateOf } from "@/lib/floorplans/venueRooms";
 import { readResponseError } from "@/lib/http/readError";
 import { MAX_ROOM_PHOTOS, MAX_VENUE_PHOTOS } from "@/lib/venues/photoFile";
-import {
-  ROOM_FIELD_SUGGESTIONS,
-  VENUE_FIELD_SUGGESTIONS,
-  deleteVenue,
-  fetchVenue,
-  fetchVenues,
-  fieldLabelSuggestions,
-  saveVenueDetails
-} from "@/lib/venues/client";
+import { deleteVenue, fetchVenue, fetchVenues, saveVenueDetails } from "@/lib/venues/client";
+import { BUILTIN_ROOM_FIELD_LABELS, BUILTIN_VENUE_FIELD_LABELS, fieldLabelSuggestions, roomFieldLabels, venueFieldLabels } from "@/lib/venues/fieldLabels";
+import type { AppSettings } from "@/types/appSettings";
 import type { Venue, VenueDetailsUpdate, VenueField, VenueRoom, VenueRoomDetails, VenueSignagePack } from "@/types";
 import { PrintSummaryDialog } from "../PrintSummaryDialog";
 import { VenueFieldsEditor } from "../VenueFieldsEditor";
@@ -93,6 +87,8 @@ export default function VenueDetailPage() {
   const [venueLogos, setVenueLogos] = useState<LogoPickerItem[]>([]);
   const [clientLogos, setClientLogos] = useState<LogoPickerItem[]>([]);
   const [logosConfigured, setLogosConfigured] = useState(false);
+  /** Labels to suggest first, from Settings (empty until they load; the built-in ones if they can't). */
+  const [labelLists, setLabelLists] = useState<{ venue: string[]; room: string[] }>({ venue: [], room: [] });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -124,6 +120,17 @@ export default function VenueDetailPage() {
     fetchVenues()
       .then((list) => !cancelled && setOthers(list.filter((v) => v.id !== venueId)))
       .catch(() => undefined);
+    void fetch("/api/settings")
+      .then(async (res) => (res.ok ? ((await res.json()) as AppSettings) : null))
+      .catch(() => null)
+      .then((settings) => {
+        if (cancelled) return;
+        setLabelLists(
+          settings
+            ? { venue: venueFieldLabels(settings), room: roomFieldLabels(settings) }
+            : { venue: BUILTIN_VENUE_FIELD_LABELS, room: BUILTIN_ROOM_FIELD_LABELS }
+        );
+      });
     void Promise.all([fetch("/api/logos/venue"), fetch("/api/logos/client")])
       .then(async ([vr, cr]) => {
         const vj = vr.ok ? await vr.json() : { configured: false, items: [] };
@@ -164,8 +171,8 @@ export default function VenueDetailPage() {
   }, [dirty]);
 
   const venueSuggestions = useMemo(
-    () => fieldLabelSuggestions(others.flatMap((v) => v.fields.map((f) => f.label)), VENUE_FIELD_SUGGESTIONS, draft?.fields.map((f) => f.label) ?? []),
-    [others, draft?.fields]
+    () => fieldLabelSuggestions(others.flatMap((v) => v.fields.map((f) => f.label)), labelLists.venue, draft?.fields.map((f) => f.label) ?? []),
+    [others, draft?.fields, labelLists.venue]
   );
   const usedRoomLabels = useMemo(
     () => [...others, ...(venue ? [venue] : [])].flatMap((v) => v.rooms.flatMap((r) => r.fields.map((f) => f.label))),
@@ -836,7 +843,7 @@ export default function VenueDetailPage() {
                       <VenueFieldsEditor
                         fields={room.fields}
                         onChange={(fields) => setRoom(room.id, { fields })}
-                        suggestions={fieldLabelSuggestions(usedRoomLabels, ROOM_FIELD_SUGGESTIONS, room.fields.map((f) => f.label))}
+                        suggestions={fieldLabelSuggestions(usedRoomLabels, labelLists.room, room.fields.map((f) => f.label))}
                         addLabel="Add a room detail"
                       />
                       <VenuePhotos
@@ -919,6 +926,11 @@ export default function VenueDetailPage() {
             id: r.id,
             name: r.name,
             hasPlan: Boolean(venue.rooms.find((x) => x.id === (r.copyOf ?? r.id))?.floorplan),
+            // A copy starts off the map; a room's place counts only on a floor the venue still has.
+            onMap: Boolean(
+              !r.copyOf &&
+                venue.floorplan?.floors.some((f) => f.id === venue.rooms.find((x) => x.id === r.id)?.floorplan?.mapPosition?.floorId)
+            ),
             photos: r.photos?.length ?? 0
           }))}
           venuePhotos={draft.photos?.length ?? 0}

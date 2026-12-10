@@ -6,7 +6,7 @@ import type { VenueField } from "@/types";
 
 /**
  * Free-form details as label + value rows ("Fire alarm test" → "Tuesdays, 11am"). Nothing is required;
- * suggested labels come from other venues and a short built-in list.
+ * suggested labels come from the lists in Settings, then labels used on other venues.
  */
 export function VenueFieldsEditor({
   fields,

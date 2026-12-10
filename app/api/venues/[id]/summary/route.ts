@@ -12,7 +12,8 @@ type Ctx = { params: Promise<{ id: string }> };
 const bodySchema = z.object({
   roomIds: z.array(z.string().min(1).max(100)).max(200),
   photos: z.boolean().default(true),
-  plans: z.boolean().default(true)
+  plans: z.boolean().default(true),
+  map: z.boolean().default(true)
 });
 
 /** The venue summary PDF: the venue as saved, with the rooms asked for (in that order). */

@@ -15,6 +15,10 @@ export type AppSettings = {
   furniture: FurnitureItem[] | null;
   /** The Floorplans chair types, default first. Null: never changed, so the built-in defaults are offered. */
   chairs: ChairType[] | null;
+  /** Detail labels the Venues page suggests for venues, in order. Null: never changed, so the built-in ones are. */
+  venueFieldLabels: string[] | null;
+  /** The same for rooms. */
+  roomFieldLabels: string[] | null;
 };
 
 /** A MazeMap connection: the link someone pasted, and the campuses it opens. */

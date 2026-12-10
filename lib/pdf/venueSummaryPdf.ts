@@ -13,13 +13,14 @@ import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, type PDFEmbeddedPage, type PDFFont, type PDFImage, type PDFPage, popGraphicsState, pushGraphicsState, rgb, translate } from "pdf-lib";
 import { DEFAULT_PRINT_OPTIONS, planPrintBounds, printFit, printLayout } from "@/lib/floorplans/geometry";
 import { buildEmptyFloorplanDraft } from "@/lib/floorplans/model";
-import { polygonArea, roomLocalBounds } from "@/lib/floorplans/room";
+import { polygonArea, roomLocalBounds, roomWorldPoints } from "@/lib/floorplans/room";
 import { ROOM_TEMPLATE_UNITS_PER_METRE, objectsFromTemplate, roomNamesOf } from "@/lib/floorplans/roomTemplates";
+import { floorObjects, placementsOf } from "@/lib/floorplans/venueMap";
 import { floorplanVenueOf, templateOf } from "@/lib/floorplans/venueRooms";
 import { renderFloorplanDocumentPdf } from "@/lib/pdf/floorplanDocumentRender";
 import { fitTextToFont, titleFontFor } from "@/lib/pdf/fontText";
 import { embedRasterBytes } from "@/lib/pdf/imageFormat";
-import type { Venue, VenueField, VenuePhoto, VenueRoom } from "@/types";
+import type { FloorplanCanvasObject, FloorplanRoomObject, Venue, VenueField, VenuePhoto, VenueRoom } from "@/types";
 
 const mm = (v: number) => (v * 72) / 25.4;
 const PAGE_W = mm(210);
@@ -64,6 +65,8 @@ export interface VenueSummaryOptions {
   roomIds: string[];
   photos: boolean;
   plans: boolean;
+  /** The venue map: the floors the printed rooms are on. */
+  map: boolean;
 }
 
 export interface VenueSummaryInput {
@@ -330,7 +333,12 @@ function photoRows(photos: LoadedPhoto[], x: number, width: number, targetH: num
 
 /* ---------- floor plans ---------- */
 
-type RoomPlan = { page: PDFEmbeddedPage; ratio: number };
+type RoomPlan = {
+  page: PDFEmbeddedPage;
+  ratio: number;
+  /** A point in plan units as a fraction of the drawing: 0–1 across from the left, 0–1 up from the bottom. */
+  at: (x: number, y: number) => { u: number; v: number };
+};
 
 /**
  * A room's floor plan, drawn by the floor plan printer (so it looks as it does on plans) and cropped to
@@ -340,17 +348,25 @@ async function roomPlan(pdf: PDFDocument, venue: Venue, room: VenueRoom): Promis
   const template = templateOf(room);
   if (!template) return null;
   const fv = floorplanVenueOf(venue);
-  const doc = buildEmptyFloorplanDraft(room.name);
+  const placed = objectsFromTemplate(fv, template, ROOM_TEMPLATE_UNITS_PER_METRE, { x: 0, y: 0 });
+  return drawnPlan(pdf, [{ ...placed.room, hideName: true }, ...placed.fixtures], roomNamesOf([fv]), room.name);
+}
+
+/**
+ * Plan objects (at the template scale) drawn by the floor plan printer, cropped to them and embedded
+ * here, so rooms and maps look as they do on plans.
+ */
+async function drawnPlan(pdf: PDFDocument, objects: FloorplanCanvasObject[], roomNames: Record<string, string>, title: string): Promise<RoomPlan | null> {
   const upm = ROOM_TEMPLATE_UNITS_PER_METRE;
-  const placed = objectsFromTemplate(fv, template, upm, { x: 0, y: 0 });
-  doc.objects = [{ ...placed.room, hideName: true }, ...placed.fixtures];
+  const doc = buildEmptyFloorplanDraft(title);
+  doc.objects = objects;
   const bounds = planPrintBounds(doc.objects, upm);
   if (!bounds) return null;
   const orientation = bounds.maxX - bounds.minX >= bounds.maxY - bounds.minY ? "landscape" : "portrait";
   doc.canvas = { ...doc.canvas, paperSize: "A4", orientation, unitsPerMetre: upm };
   doc.print = { ...DEFAULT_PRINT_OPTIONS, legend: false, scaleBar: false };
-  doc.metadata = { ...doc.metadata, title: room.name };
-  const bytes = await renderFloorplanDocumentPdf(doc, { roomNames: roomNamesOf([fv]) });
+  doc.metadata = { ...doc.metadata, title };
+  const bytes = await renderFloorplanDocumentPdf(doc, { roomNames });
 
   // Where the printer put the room (as it works it out), plus room for door labels around it.
   const layout = printLayout("A4", orientation, false);
@@ -366,7 +382,101 @@ async function roomPlan(pdf: PDFDocument, venue: Venue, room: VenueRoom): Promis
   };
   const source = await PDFDocument.load(bytes);
   const page = await pdf.embedPage(source.getPage(0), box);
-  return { page, ratio: (box.right - box.left) / (box.top - box.bottom) };
+  const w = box.right - box.left;
+  const h = box.top - box.bottom;
+  return { page, ratio: w / h, at: (x, y) => ({ u: (toX(x) - box.left) / w, v: (toY(y) - box.bottom) / h }) };
+}
+
+/* ---------- the venue map ---------- */
+
+type FloorMap = {
+  name: string;
+  plan: RoomPlan;
+  /** Outlines (plan units) of the rooms in this summary, when only some of the floor's rooms are. */
+  highlight: Array<Array<{ x: number; y: number }>>;
+};
+
+/**
+ * The venue map: each floor that has one of the printed rooms on it, with every room on that floor (so
+ * you can see where the printed rooms are), named, doors labelled with where they lead.
+ */
+async function floorMaps(pdf: PDFDocument, venue: Venue, roomIds: string[]): Promise<FloorMap[]> {
+  const floors = venue.floorplan?.floors ?? [];
+  const placements = placementsOf(venue, floors);
+  const printed = new Set(roomIds);
+  const names = roomNamesOf([floorplanVenueOf(venue)]);
+  const out: FloorMap[] = [];
+  for (const floor of floors) {
+    if (!venue.rooms.some((r) => printed.has(r.id) && placements[r.id]?.floorId === floor.id)) continue;
+    const objects = floorObjects(venue, placements, floor.id);
+    const plan = await drawnPlan(pdf, objects, names, floor.name);
+    if (!plan) continue;
+    const rooms = objects.filter((o): o is FloorplanRoomObject => o.type === "room");
+    const some = rooms.filter((r) => printed.has(r.id));
+    out.push({ name: floor.name, plan, highlight: some.length < rooms.length ? some.map(roomWorldPoints) : [] });
+  }
+  return out;
+}
+
+const MAP_MAX_H = mm(105);
+const MAP_GAP = 8;
+/** Two floors share a row when each keeps at least this share of the size it would print at alone. */
+const MAP_PAIR_KEEP = 0.55;
+
+/** A row per floor, or per two narrow floors; each with its name above. */
+function mapRows(maps: FloorMap[], fonts: Fonts): Row[] {
+  const rows: Row[] = [];
+  const captionH = LABEL_LH + 3;
+  const size = (m: FloorMap, w: number) => {
+    let width = w;
+    let height = width / m.plan.ratio;
+    if (height > MAP_MAX_H) {
+      height = MAP_MAX_H;
+      width = height * m.plan.ratio;
+    }
+    return { width, height };
+  };
+  const halfW = (CONTENT_W - MAP_GAP) / 2;
+  // Side by side when both floors keep most of their size at half the width (tall or squarish floors do).
+  const pairs = (a: FloorMap, b: FloorMap) => [a, b].every((m) => size(m, halfW).width >= size(m, CONTENT_W).width * MAP_PAIR_KEEP);
+  for (let i = 0; i < maps.length; ) {
+    const pair = maps[i + 1] && pairs(maps[i], maps[i + 1]) ? [maps[i], maps[i + 1]] : [maps[i]];
+    i += pair.length;
+    const cellW = (CONTENT_W - MAP_GAP * (pair.length - 1)) / pair.length;
+    const sized = pair.map((m) => ({ m, ...size(m, cellW) }));
+    const h = captionH + Math.max(...sized.map((s) => s.height));
+    rows.push({
+      h,
+      gapBefore: 4,
+      draw: (page, top) =>
+        sized.forEach(({ m, width, height }, k) => {
+          const x = MARGIN_X + k * (cellW + MAP_GAP);
+          const name = ellipsize(fitTextToFont(m.name, fonts.bold), fonts.bold, LABEL + 0.5, cellW);
+          page.drawText(name, { x, y: top - (LABEL + 0.5) * 0.95, size: LABEL + 0.5, font: fonts.bold, color: C.muted });
+          if (m.highlight.length) {
+            const note = "· rooms in this summary are shaded";
+            const nx = x + fonts.bold.widthOfTextAtSize(name, LABEL + 0.5) + 4;
+            if (nx + fonts.italic.widthOfTextAtSize(note, SMALL + 0.5) <= x + cellW) {
+              page.drawText(note, { x: nx, y: top - (LABEL + 0.5) * 0.95, size: SMALL + 0.5, font: fonts.italic, color: C.faint });
+            }
+          }
+          const y = top - captionH - height;
+          page.drawRectangle({ x, y, width, height, color: C.planBg, borderColor: C.rule, borderWidth: 0.6 });
+          page.drawPage(m.plan.page, { x, y, width, height });
+          // Over the drawing: a tint and a heavier outline on the rooms this summary covers.
+          for (const outline of m.highlight) {
+            const path = outline
+              .map((pt, j) => {
+                const { u, v } = m.plan.at(pt.x, pt.y);
+                return `${j ? "L" : "M"}${(x + u * width).toFixed(2)} ${(-(y + v * height)).toFixed(2)}`;
+              })
+              .join(" ");
+            page.drawSvgPath(`${path} Z`, { x: 0, y: 0, color: C.accent, opacity: 0.16, borderColor: C.accent, borderWidth: 1.4, borderOpacity: 0.85 });
+          }
+        })
+    });
+  }
+  return rows;
 }
 
 function sizeText(room: VenueRoom): string {
@@ -802,6 +912,13 @@ export async function renderVenueSummaryPdf(input: VenueSummaryInput): Promise<U
   }
   const notes = fitTextToFont(venue.notes?.trim() ?? "", fonts.regular);
   if (notes) rows.push(...noteRows(wrap(notes, fonts.regular, BODY, noteTextWidth(CONTENT_W)), MARGIN_X, CONTENT_W, fonts).map((r, i) => (i === 0 ? { ...r, gapBefore: 7 } : r)));
+  if (options.map) {
+    const maps = await floorMaps(pdf, venue, options.roomIds).catch((error) => {
+      console.warn("Venue summary: couldn't draw the venue map", error);
+      return [];
+    });
+    if (maps.length) rows.push(headingRow(maps.length === 1 ? "Venue map" : `Venue map (${maps.length} floors)`, MARGIN_X, CONTENT_W, fonts), ...mapRows(maps, fonts));
+  }
   const venuePhotos = await loadPhotos(venue.photos);
   if (venuePhotos.length) rows.push(headingRow("Photos", MARGIN_X, CONTENT_W, fonts), ...photoRows(venuePhotos, MARGIN_X, CONTENT_W, mm(36), fonts));
 

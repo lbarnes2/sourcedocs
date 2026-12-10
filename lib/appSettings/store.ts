@@ -14,7 +14,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   defaultDisplayBackgroundKey: BUILTIN_DISPLAY_BACKGROUND_KEY,
   mazemap: null,
   furniture: null,
-  chairs: null
+  chairs: null,
+  venueFieldLabels: null,
+  roomFieldLabels: null
 };
 
 function parse(raw: string | null): AppSettings {

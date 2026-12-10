@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { MAX_FURNITURE_ITEMS, MAX_FURNITURE_SEATS, MAX_FURNITURE_SIZE_M } from "@/lib/floorplans/furniture";
 import { MAX_CHAIR_TYPES } from "@/lib/floorplans/seating";
+import { MAX_FIELD_LABEL_CHARS, MAX_FIELD_LABELS, cleanFieldLabels } from "@/lib/venues/fieldLabels";
+
+/** A list of suggested detail labels: tidied (no blanks or repeats) as it's saved. */
+const fieldLabelsSchema = z.array(z.string().max(MAX_FIELD_LABEL_CHARS)).max(MAX_FIELD_LABELS).transform(cleanFieldLabels).nullable();
 
 const metres = z.number().finite().min(0.05).max(MAX_FURNITURE_SIZE_M);
 
@@ -37,5 +41,7 @@ export const appSettingsSchema = z.object({
     })
     .nullable(),
   furniture: z.array(furnitureItemSchema).max(MAX_FURNITURE_ITEMS).nullable(),
-  chairs: z.array(chairTypeSchema).min(1).max(MAX_CHAIR_TYPES).nullable()
+  chairs: z.array(chairTypeSchema).min(1).max(MAX_CHAIR_TYPES).nullable(),
+  venueFieldLabels: fieldLabelsSchema,
+  roomFieldLabels: fieldLabelsSchema
 });
