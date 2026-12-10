@@ -12,10 +12,19 @@ function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+/**
+ * Digital signage screens are opened by TVs that can't sign in. Their secret link code is what
+ * protects them, so the screen page and the two endpoints it polls are left open. Nothing else is.
+ */
+function isPublicScreenPath(pathname: string): boolean {
+  return /^\/screen\/[^/]+\/?$/.test(pathname) || /^\/api\/live\/[^/]+(\/image\/[^/]+)?\/?$/.test(pathname);
+}
+
 export function middleware(request: NextRequest) {
   const username = process.env.APP_USERNAME;
   const password = process.env.APP_PASSWORD;
   if (!username || !password) return NextResponse.next();
+  if (isPublicScreenPath(request.nextUrl.pathname)) return NextResponse.next();
 
   const header = request.headers.get("authorization") ?? "";
   if (header.startsWith("Basic ")) {

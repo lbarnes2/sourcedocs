@@ -8,6 +8,8 @@ export type NavTool = {
   description: string;
   icon: LucideIcon;
   color: string;
+  /** Pages under this tool, listed beneath it in the sidebar. */
+  children?: Array<{ href: string; name: string }>;
 };
 
 export const NAV_TOOLS: NavTool[] = [
@@ -39,9 +41,10 @@ export const NAV_TOOLS: NavTool[] = [
     href: "/signage",
     name: "Event signage",
     shortName: "Signage",
-    description: "Directional sign packs from venue profiles, or a one-off sign.",
+    description: "Directional sign packs from venue profiles, one-off signs, and live signs on TV screens.",
     icon: Signpost,
-    color: "#0d7377"
+    color: "#0d7377",
+    children: [{ href: "/signage/digital", name: "Digital signage" }]
   },
   {
     href: "/floorplans",

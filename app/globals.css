@@ -5669,3 +5669,292 @@ input.venue-photo-caption {
 .label-list-rows input[aria-invalid="true"] {
   border-color: var(--danger);
 }
+
+/* ==========================================================================
+   Digital signage: the TV page (/screen/<code>)
+   ========================================================================== */
+.screen-root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: #000;
+  color: #fff;
+  cursor: none;
+  user-select: none;
+}
+
+.screen-stage {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 100vw;
+  height: 100vh;
+  transform: translate(-50%, -50%);
+}
+
+/* A TV hung on its side still draws landscape, so the picture is turned to stand upright. */
+.screen-stage--r90,
+.screen-stage--r270 {
+  width: 100vh;
+  height: 100vw;
+}
+
+.screen-stage--r90 {
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+
+.screen-stage--r270 {
+  transform: translate(-50%, -50%) rotate(-90deg);
+}
+
+.screen-picture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.screen-picture--in {
+  animation: screen-fade-in 0.6s ease both;
+}
+
+@keyframes screen-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.screen-message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.2vmin;
+  padding: 6vmin;
+  text-align: center;
+  font-size: 2.4vmin;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.screen-message strong {
+  font-size: 4.5vmin;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+/* ==========================================================================
+   Digital signage: managing screens (/signage/digital)
+   ========================================================================== */
+.screen-help {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--ink-2);
+  font-size: 0.88rem;
+}
+
+.screen-group-title {
+  margin: 4px 0 0;
+  font-size: 0.95rem;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.screen-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.screen-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.screen-card[aria-busy="true"] {
+  opacity: 0.6;
+}
+
+.screen-thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: var(--surface-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.screen-thumb-tv {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #000;
+}
+
+/* A TV on its side: a 9:16 screen standing in the middle of the card's box. */
+.screen-thumb--portrait .screen-thumb-tv {
+  inset: 0 auto;
+  left: 50%;
+  height: 100%;
+  aspect-ratio: 9 / 16;
+  transform: translateX(-50%);
+}
+
+.screen-thumb-tv img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.screen-thumb-empty {
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 0.82rem;
+}
+
+.screen-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 10px;
+}
+
+.screen-card-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.screen-link {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.screen-link code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  color: var(--ink-2);
+}
+
+.screen-link a.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius);
+  color: var(--ink-muted);
+}
+
+.screen-link a.icon-btn:hover {
+  background: var(--surface-3);
+  color: var(--ink);
+}
+
+.screen-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.screen-card-spacer {
+  flex: 1;
+}
+
+/* Send to screen dialog */
+.send-screen-pages {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.send-screen-page {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  height: auto;
+  padding: 6px;
+  white-space: normal;
+  text-align: left;
+  font-size: 0.8rem;
+}
+
+.send-screen-page[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+
+.send-screen-page img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: #000;
+  border-radius: 4px;
+}
+
+.send-screen-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.send-screen-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.send-screen-row:hover {
+  background: var(--surface-2);
+}
+
+.send-screen-row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+/* A page under a tool (e.g. Signage › Digital signage), indented under its icon. */
+.sidebar-sublink {
+  padding: 5px 10px 5px 38px;
+  font-size: 0.84rem;
+}
+
+.send-screen-page-blank {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: var(--surface-3);
+  border-radius: 4px;
+}

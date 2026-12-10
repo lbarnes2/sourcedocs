@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Download, Save } from "lucide-react";
+import { Download, MonitorPlay, Save } from "lucide-react";
 import { ArrowSymbolPicker } from "./ArrowSymbolPicker";
 import { GeneralSignTemplates } from "./GeneralSignTemplates";
+import { SendToScreenDialog } from "./SendToScreenDialog";
 import { SymbolPicker } from "./SymbolPicker";
 import { LogoPicker } from "@/app/components/LogoPicker";
 import { Callout, ColorField, Field, Modal, Section, Segmented, Switch } from "@/app/components/ui";
@@ -110,6 +111,7 @@ export function GeneralSignTab({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [sendJson, setSendJson] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState("");
   const [previewLoading, setPreviewLoading] = useState(false);
 
@@ -324,6 +326,16 @@ export function GeneralSignTab({
     }
   }
 
+  /** Send this sign to a TV: always drawn 16:9, whatever paper is chosen for printing. */
+  function sendToScreen() {
+    if (wifiIncomplete) {
+      setError("Enter the Wi-Fi network name, or switch off Wi-Fi details.");
+      return;
+    }
+    setError("");
+    setSendJson(JSON.stringify({ ...requestBody, paperSize: "16:9" }));
+  }
+
   const themed = tone === "plain" || tone === "info";
   const [pageW, pageH] = pdfPageDimensions(paper, orientation);
 
@@ -464,6 +476,15 @@ export function GeneralSignTab({
           {error ? <Callout tone="error">{error}</Callout> : null}
           <div className="card-foot card-foot--inset">
             <Segmented value={format} options={FORMAT_OPTIONS} onChange={setFormat} aria-label="Output format" />
+            <button
+              type="button"
+              disabled={busy}
+              title={paper === "16:9" ? "Show this sign on a TV" : "Show this sign on a TV (drawn as a 16:9 display sign)"}
+              onClick={sendToScreen}
+            >
+              <MonitorPlay size={16} aria-hidden />
+              Send to screen
+            </button>
             <button type="button" className="btn-primary" disabled={busy} onClick={() => void download()}>
               <Download size={16} aria-hidden />
               {busy ? "Working…" : "Download sign"}
@@ -547,6 +568,14 @@ export function GeneralSignTab({
             />
           </Field>
         </Modal>
+      ) : null}
+      {sendJson ? (
+        <SendToScreenDialog
+          title={`General sign: ${heading.trim() || "Untitled"}`}
+          pages={[{ pageNumber: 1, label: heading.trim() || "Sign", orientation }]}
+          loadPdf={async () => (await fetchPdf(sendJson)).blob()}
+          onClose={() => setSendJson(null)}
+        />
       ) : null}
     </div>
   );

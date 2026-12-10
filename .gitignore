@@ -23,3 +23,6 @@ data/bar-menu/
 data/bar-menus/*.json
 data/mazemap/
 data/venue-photos/
+data/signage-screens.json
+data/screen-images/
+data/screen-seen/
