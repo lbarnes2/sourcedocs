@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Download, Plus, Signpost, X } from "lucide-react";
+import { Download, MonitorPlay, Plus, Signpost, X } from "lucide-react";
 import { ArrowSymbolPicker } from "./ArrowSymbolPicker";
 import { GeneralSignTab } from "./GeneralSignTab";
+import { SendToScreenDialog, type SendablePage } from "./SendToScreenDialog";
 import { PackSummary } from "./SignPackEditor";
 import { LogoPicker } from "@/app/components/LogoPicker";
 import {
@@ -24,6 +25,7 @@ import { PAPER_SIZE_OPTIONS } from "@/lib/paperSizes";
 import { readResponseError } from "@/lib/http/readError";
 import { downloadBlob, downloadPdfBlobAsPngs, downloadPdfBlobsAsPngZip } from "@/lib/pdf/pdfToPngExport";
 import * as limits from "@/lib/validation/limits";
+import { labelForArrow } from "@/lib/signage/arrowOptions";
 import { SIGNAGE_LOGO_NONE_SENTINEL } from "@/lib/signage/logoSelection";
 import type {
   PaperSize,
@@ -237,7 +239,22 @@ export default function SignagePage() {
 
   const adhocDual = adhocSecondaryArrow !== "none";
 
+  const [sendDialog, setSendDialog] = useState<{ title: string; loadPdf: () => Promise<Blob>; pages: SendablePage[] } | null>(null);
+
   const savedProfile = useMemo(() => profiles.find((p) => p.id === selectedId) ?? null, [profiles, selectedId]);
+
+  /** The pack's 16:9 display signs, as pages of its 16:9 PDF (repeat copies of a sign are offered once). */
+  const packScreenPages = useMemo<SendablePage[]>(() => {
+    const pages: SendablePage[] = [];
+    let pageNumber = 1;
+    savedProfile?.slots.forEach((slot, index) => {
+      if (slot.paperSize !== "16:9" || slot.count < 1) return;
+      const what = slot.message?.trim() ? `${labelForArrow(slot.arrow)} · ${slot.message.trim()}` : labelForArrow(slot.arrow);
+      pages.push({ pageNumber, label: `Sign ${index + 1}: ${what}`, orientation: slot.orientation });
+      pageNumber += slot.count;
+    });
+    return pages;
+  }, [savedProfile]);
 
   const loadProfiles = useCallback(async () => {
     setError("");
@@ -309,40 +326,48 @@ export default function SignagePage() {
     setAdhocSecondaryEventDate("");
   }
 
+  function packProblem(): string | null {
+    if (!selectedId) return "Choose a venue first.";
+    if (!packEventName.trim()) return "Enter an event name for the pack.";
+    return null;
+  }
+
+  function packRequestBody() {
+    const themeOverride = packOverrideTheme
+      ? {
+          primaryColor: packPrimary.trim(),
+          accentColor: packAccent.trim(),
+          textColor: packText.trim()
+        }
+      : undefined;
+    const venueLogoKey = signageLogoKeyForApi(packVenueKey);
+    const clientLogoKey = signageLogoKeyForApi(packClientKey);
+    const body = {
+      mode: "pack" as const,
+      venueProfileId: savedProfile?.venueId ?? selectedId,
+      ...(savedProfile?.roomId ? { roomId: savedProfile.roomId } : {}),
+      eventName: packEventName.trim(),
+      themeOverride,
+      ...(venueLogoKey !== undefined ? { venueLogoKey } : {}),
+      ...(clientLogoKey !== undefined ? { clientLogoKey } : {}),
+      ...(packVenueOverride.trim() ? { venueLabel: packVenueOverride.trim() } : {}),
+      ...(packSubVenueOverride.trim() ? { subVenueLabel: packSubVenueOverride.trim() } : {}),
+      ...(packEventDate.trim() ? { eventDate: packEventDate.trim() } : {})
+    };
+    return body;
+  }
+
   async function generatePack() {
-    if (!selectedId) {
-      setError("Choose a venue first.");
-      return;
-    }
-    if (!packEventName.trim()) {
-      setError("Enter an event name for the pack.");
+    const problem = packProblem();
+    if (problem) {
+      setError(problem);
       return;
     }
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const themeOverride = packOverrideTheme
-        ? {
-            primaryColor: packPrimary.trim(),
-            accentColor: packAccent.trim(),
-            textColor: packText.trim()
-          }
-        : undefined;
-      const venueLogoKey = signageLogoKeyForApi(packVenueKey);
-      const clientLogoKey = signageLogoKeyForApi(packClientKey);
-      const body = {
-        mode: "pack" as const,
-        venueProfileId: savedProfile?.venueId ?? selectedId,
-        ...(savedProfile?.roomId ? { roomId: savedProfile.roomId } : {}),
-        eventName: packEventName.trim(),
-        themeOverride,
-        ...(venueLogoKey !== undefined ? { venueLogoKey } : {}),
-        ...(clientLogoKey !== undefined ? { clientLogoKey } : {}),
-        ...(packVenueOverride.trim() ? { venueLabel: packVenueOverride.trim() } : {}),
-        ...(packSubVenueOverride.trim() ? { subVenueLabel: packSubVenueOverride.trim() } : {}),
-        ...(packEventDate.trim() ? { eventDate: packEventDate.trim() } : {})
-      };
+      const body = packRequestBody();
       const r = await fetch("/api/signage/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -399,42 +424,50 @@ export default function SignagePage() {
     }
   }
 
+  function adhocProblem(): string | null {
+    if (!adhocEventName.trim()) return "Enter an event name.";
+    if (adhocDual && !adhocEventName2.trim()) return "Enter a name for the second event, or remove it from the sign.";
+    return null;
+  }
+
+  function adhocRequestBody(paperSize: PaperSize) {
+    const body = {
+      mode: "adhoc" as const,
+      eventName: adhocEventName.trim(),
+      paperSize,
+      orientation: adhocOrientation,
+      arrow: adhocArrow,
+      theme: adhocTheme,
+      venueLogoKey: signageLogoKeyForApi(adhocVenueKey),
+      clientLogoKey: signageLogoKeyForApi(adhocClientKey),
+      ...(adhocVenueLine.trim() ? { venueLabel: adhocVenueLine.trim() } : {}),
+      ...(adhocSubVenueLine.trim() ? { subVenueLabel: adhocSubVenueLine.trim() } : {}),
+      ...(adhocEventDate.trim() ? { eventDate: adhocEventDate.trim() } : {}),
+      ...(!adhocDual && adhocMessage.trim() ? { message: adhocMessage.trim() } : {}),
+      ...(adhocDual
+        ? {
+            secondaryArrow: adhocSecondaryArrow,
+            dualEventArrangement: adhocDualArrangement,
+            ...(adhocEventName2.trim() ? { eventName2: adhocEventName2.trim() } : {}),
+            ...(adhocSecondaryVenueLine.trim() ? { secondaryVenueLabel: adhocSecondaryVenueLine.trim() } : {}),
+            ...(adhocSecondarySubVenueLine.trim() ? { secondarySubVenueLabel: adhocSecondarySubVenueLine.trim() } : {}),
+            ...(adhocSecondaryEventDate.trim() ? { secondaryEventDate: adhocSecondaryEventDate.trim() } : {})
+          }
+        : {})
+    };
+    return body;
+  }
+
   async function generateAdhoc() {
-    if (!adhocEventName.trim()) {
-      setError("Enter an event name.");
-      return;
-    }
-    if (adhocDual && !adhocEventName2.trim()) {
-      setError("Enter a name for the second event, or remove it from the sign.");
+    const problem = adhocProblem();
+    if (problem) {
+      setError(problem);
       return;
     }
     setBusy(true);
     setError("");
     try {
-      const body = {
-        mode: "adhoc" as const,
-        eventName: adhocEventName.trim(),
-        paperSize: adhocPaper,
-        orientation: adhocOrientation,
-        arrow: adhocArrow,
-        theme: adhocTheme,
-        venueLogoKey: signageLogoKeyForApi(adhocVenueKey),
-        clientLogoKey: signageLogoKeyForApi(adhocClientKey),
-        ...(adhocVenueLine.trim() ? { venueLabel: adhocVenueLine.trim() } : {}),
-        ...(adhocSubVenueLine.trim() ? { subVenueLabel: adhocSubVenueLine.trim() } : {}),
-        ...(adhocEventDate.trim() ? { eventDate: adhocEventDate.trim() } : {}),
-        ...(!adhocDual && adhocMessage.trim() ? { message: adhocMessage.trim() } : {}),
-        ...(adhocDual
-          ? {
-              secondaryArrow: adhocSecondaryArrow,
-              dualEventArrangement: adhocDualArrangement,
-              ...(adhocEventName2.trim() ? { eventName2: adhocEventName2.trim() } : {}),
-              ...(adhocSecondaryVenueLine.trim() ? { secondaryVenueLabel: adhocSecondaryVenueLine.trim() } : {}),
-              ...(adhocSecondarySubVenueLine.trim() ? { secondarySubVenueLabel: adhocSecondarySubVenueLine.trim() } : {}),
-              ...(adhocSecondaryEventDate.trim() ? { secondaryEventDate: adhocSecondaryEventDate.trim() } : {})
-            }
-          : {})
-      };
+      const body = adhocRequestBody(adhocPaper);
       const r = await fetch("/api/signage/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -454,6 +487,53 @@ export default function SignagePage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function fetchSignPdf(body: unknown): Promise<Response> {
+    const r = await fetch("/api/signage/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    if (!r.ok) throw new Error(await readResponseError(r, "Generation failed."));
+    return r;
+  }
+
+  /** Send this sign to a TV: always drawn 16:9, whatever paper is chosen for printing. */
+  function sendAdhocToScreen() {
+    const problem = adhocProblem();
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    const body = adhocRequestBody("16:9");
+    const names = [adhocEventName.trim(), ...(adhocDual ? [adhocEventName2.trim()] : [])].join(" / ");
+    setError("");
+    setSendDialog({
+      title: `Single sign: ${names}`,
+      pages: [{ pageNumber: 1, label: names, orientation: adhocOrientation }],
+      loadPdf: async () => (await fetchSignPdf(body)).blob()
+    });
+  }
+
+  function sendPackToScreen() {
+    const problem = packProblem();
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    const body = packRequestBody();
+    setError("");
+    setSendDialog({
+      title: `${savedProfile?.name ?? "Sign pack"}: ${packEventName.trim()}`,
+      pages: packScreenPages,
+      loadPdf: async () => {
+        const data = (await (await fetchSignPdf(body)).json()) as { pdfs?: Array<{ fileSuffix: string; base64: string }> };
+        const pdf = data.pdfs?.find((p) => p.fileSuffix === "16x9");
+        if (!pdf) throw new Error("This pack has no 16:9 display signs.");
+        return pdfBase64ToBlob(pdf.base64);
+      }
+    });
   }
 
   /** Packs grouped by venue: the venue's own pack first, then its rooms'. */
@@ -611,6 +691,19 @@ export default function SignagePage() {
       </div>
       <div className="card-foot card-foot--inset">
         <Segmented value={packOutputFormat} options={FORMAT_OPTIONS} onChange={setPackOutputFormat} aria-label="Output format" />
+        <button
+          type="button"
+          disabled={busy || !selectedId || !packScreenPages.length}
+          title={
+            selectedId && !packScreenPages.length
+              ? "This pack has no 16:9 display signs. Add one in Venues to show it on a screen."
+              : "Show one of this pack's 16:9 signs on a TV"
+          }
+          onClick={sendPackToScreen}
+        >
+          <MonitorPlay size={16} aria-hidden />
+          Send to screen
+        </button>
         <button type="button" className="btn-primary" disabled={busy || !selectedId} onClick={() => void generatePack()}>
           <Download size={16} aria-hidden />
           {busy ? "Working…" : "Download sign pack"}
@@ -742,6 +835,15 @@ export default function SignagePage() {
         </div>
         <div className="card-foot card-foot--inset">
           <Segmented value={adhocOutputFormat} options={FORMAT_OPTIONS} onChange={setAdhocOutputFormat} aria-label="Output format" />
+          <button
+            type="button"
+            disabled={busy}
+            title={adhocPaper === "16:9" ? "Show this sign on a TV" : "Show this sign on a TV (drawn as a 16:9 display sign)"}
+            onClick={sendAdhocToScreen}
+          >
+            <MonitorPlay size={16} aria-hidden />
+            Send to screen
+          </button>
           <button type="button" className="btn-primary" disabled={busy} onClick={() => void generateAdhoc()}>
             <Download size={16} aria-hidden />
             {busy ? "Working…" : "Download sign"}
@@ -755,7 +857,13 @@ export default function SignagePage() {
     <main className="page">
       <PageHeader
         title="Event signage"
-        description={<>Print a venue&apos;s full sign pack in one go, or make a one-off sign. Sign packs are set up in <Link className="text-link" href="/venues">Venues</Link>.</>}
+        description={
+          <>
+            Print a venue&apos;s full sign pack in one go, or make a one-off sign. Sign packs are set up in{" "}
+            <Link className="text-link" href="/venues">Venues</Link>. To show signs on TVs, see{" "}
+            <Link className="text-link" href="/signage/digital">Digital signage</Link>.
+          </>
+        }
       />
 
       {/* Errors float bottom-right, as on the other tools, so they are seen wherever the page is scrolled. */}
@@ -798,6 +906,14 @@ export default function SignagePage() {
         <div hidden={tab !== "general"}>
           <GeneralSignTab venueLogos={venueLogos} clientLogos={clientLogos} logosConfigured={logosConfigured} />
         </div>
+      ) : null}
+      {sendDialog ? (
+        <SendToScreenDialog
+          title={sendDialog.title}
+          pages={sendDialog.pages}
+          loadPdf={sendDialog.loadPdf}
+          onClose={() => setSendDialog(null)}
+        />
       ) : null}
     </main>
   );

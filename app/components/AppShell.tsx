@@ -1,9 +1,11 @@
 "use client";
 
+import { Analytics } from "@vercel/analytics/next";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import Link from "next/link";
 import { Settings } from "lucide-react";
 import { usePathname } from "next/navigation";
-import { type ReactNode, useEffect } from "react";
+import { Fragment, type ReactNode, useEffect } from "react";
 import { NAV_TOOLS } from "./navTools";
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -23,6 +25,11 @@ export function AppShell({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // A TV showing a digital sign gets the bare page: no sidebar, nothing to click, and no analytics
+  // (their scripts would ask a TV that can't sign in for the app's password, and would count a
+  // screen left on all day as visits).
+  if (pathname?.startsWith("/screen/")) return <>{children}</>;
+
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -34,19 +41,35 @@ export function AppShell({ children }: { children: ReactNode }) {
         </Link>
         <nav className="sidebar-nav" aria-label="Tools">
           {NAV_TOOLS.map((tool) => {
-            const active = pathname === tool.href || pathname?.startsWith(`${tool.href}/`);
+            const inChild = tool.children?.some((c) => pathname === c.href || pathname?.startsWith(`${c.href}/`));
+            const active = !inChild && (pathname === tool.href || pathname?.startsWith(`${tool.href}/`));
             const Icon = tool.icon;
             return (
-              <Link
-                key={tool.href}
-                href={tool.href}
-                className={active ? "sidebar-link sidebar-link--active" : "sidebar-link"}
-                aria-current={active ? "page" : undefined}
-                style={{ ["--tool-color" as string]: tool.color }}
-              >
-                <Icon size={18} className="sidebar-link-icon" aria-hidden />
-                <span>{tool.shortName}</span>
-              </Link>
+              <Fragment key={tool.href}>
+                <Link
+                  href={tool.href}
+                  className={active ? "sidebar-link sidebar-link--active" : "sidebar-link"}
+                  aria-current={active ? "page" : undefined}
+                  style={{ ["--tool-color" as string]: tool.color }}
+                >
+                  <Icon size={18} className="sidebar-link-icon" aria-hidden />
+                  <span>{tool.shortName}</span>
+                </Link>
+                {tool.children?.map((child) => {
+                  const childActive = pathname === child.href || pathname?.startsWith(`${child.href}/`);
+                  return (
+                    <Link
+                      key={child.href}
+                      href={child.href}
+                      className={childActive ? "sidebar-link sidebar-sublink sidebar-link--active" : "sidebar-link sidebar-sublink"}
+                      aria-current={childActive ? "page" : undefined}
+                      style={{ ["--tool-color" as string]: tool.color }}
+                    >
+                      <span>{child.name}</span>
+                    </Link>
+                  );
+                })}
+              </Fragment>
             );
           })}
         </nav>
@@ -62,6 +85,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         </nav>
       </aside>
       <div className="shell-main">{children}</div>
+      <Analytics />
+      <SpeedInsights />
     </div>
   );
 }
