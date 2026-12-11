@@ -499,7 +499,7 @@ export default function SignagePage() {
     return r;
   }
 
-  /** Send this sign to a TV: always drawn 16:9, whatever paper is chosen for printing. */
+  /** Put this sign on a TV: always drawn 16:9, whatever paper is chosen for printing. */
   function sendAdhocToScreen() {
     const problem = adhocProblem();
     if (problem) {
@@ -697,12 +697,12 @@ export default function SignagePage() {
           title={
             selectedId && !packScreenPages.length
               ? "This pack has no 16:9 display signs. Add one in Venues to show it on a screen."
-              : "Show one of this pack's 16:9 signs on a TV"
+              : "Add this pack's 16:9 signs to a TV's slides"
           }
           onClick={sendPackToScreen}
         >
           <MonitorPlay size={16} aria-hidden />
-          Send to screen
+          Add to screen
         </button>
         <button type="button" className="btn-primary" disabled={busy || !selectedId} onClick={() => void generatePack()}>
           <Download size={16} aria-hidden />
@@ -838,11 +838,11 @@ export default function SignagePage() {
           <button
             type="button"
             disabled={busy}
-            title={adhocPaper === "16:9" ? "Show this sign on a TV" : "Show this sign on a TV (drawn as a 16:9 display sign)"}
+            title={adhocPaper === "16:9" ? "Add this sign to a TV's slides" : "Add this sign to a TV's slides (drawn as a 16:9 display sign)"}
             onClick={sendAdhocToScreen}
           >
             <MonitorPlay size={16} aria-hidden />
-            Send to screen
+            Add to screen
           </button>
           <button type="button" className="btn-primary" disabled={busy} onClick={() => void generateAdhoc()}>
             <Download size={16} aria-hidden />

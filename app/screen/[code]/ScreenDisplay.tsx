@@ -1,16 +1,20 @@
 "use client";
 
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { SCREEN_HEARTBEAT_MS, SCREEN_POLL_MS } from "@/lib/screens/code";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { SCREEN_HEARTBEAT_MS, SCREEN_POLL_MS, slideIndexAt } from "@/lib/screens/code";
 import type { LiveScreenState, ScreenRotation } from "@/types";
 
-/** Reload the whole page about twice a day, so a TV left on for days picks up app updates and frees memory. */
+/** Reload the whole page about twice a day, so a TV left on for days frees memory. */
 const RELOAD_AFTER_MS = 12 * 60 * 60 * 1000;
 /** A check or picture that takes longer than this is given up on and tried again. */
 const FETCH_TIMEOUT_MS = 15_000;
 const IMAGE_LOAD_TIMEOUT_MS = 60_000;
 /** Matches the fade-in in globals.css (`.screen-picture--in`). */
 const FADE_MS = 600;
+/** A single slide is re-checked this often, in case its picture failed to load the first time. */
+const RETRY_MS = 30_000;
+
+type WakeLockLike = { release: () => Promise<void> };
 
 async function fetchWithTimeout(url: string): Promise<Response> {
   const controller = new AbortController();
@@ -22,35 +26,39 @@ async function fetchWithTimeout(url: string): Promise<Response> {
   }
 }
 
-type WakeLockLike = { release: () => Promise<void> };
+/** Reload only when the page itself answers, so a TV never ends up on a browser error page. */
+async function reloadIfReachable() {
+  try {
+    if ((await fetchWithTimeout(window.location.href)).ok) window.location.reload();
+  } catch {
+    // Try again at the next check.
+  }
+}
 
 /**
- * Full-screen picture for a TV. Polls for changes; a new picture is loaded in the background and
- * faded in over the old one, so the screen never goes blank. If a check fails (venue Wi-Fi drops),
- * the last picture stays up and it tries again next time.
+ * Full-screen slides for a TV. Each slide is loaded in the background and faded in over the one
+ * before, so the screen never goes blank. Slides change on the clock (every N seconds since
+ * midnight 1970), so TVs showing the same screen, or screens with the same timing, change together.
+ * The page checks for changes every 30 seconds; if a check fails (venue Wi-Fi drops) it carries on
+ * with what it has.
  */
 export function ScreenDisplay({ code, initial }: { code: string; initial: LiveScreenState | null }) {
-  const [state, setState] = useState<LiveScreenState | null>(initial);
+  const [live, setLive] = useState<LiveScreenState | null>(initial);
   const [gone, setGone] = useState(initial === null);
-  const [shown, setShown] = useState<string | null>(initial?.imageUrl ?? null);
+  const [shown, setShown] = useState<string | null>(initial?.slides[0] ?? null);
   const [previous, setPrevious] = useState<string | null>(null);
 
-  const versionRef = useRef(initial?.version ?? "");
+  const liveRef = useRef(initial);
+  /** True until the first slide is up: on a freshly loaded page it just appears, without a fade. */
+  const freshRef = useRef(true);
   const shownRef = useRef(shown);
   /** The picture being fetched in the background, and when that started. */
   const loadingRef = useRef<{ url: string; since: number } | null>(null);
 
-  const apply = useCallback((next: LiveScreenState) => {
-    if (next.version === versionRef.current) return;
-    const url = next.imageUrl;
-    // Same picture (only the name or rotation changed), or nothing to show: no loading needed.
-    if (!url || url === shownRef.current) {
+  // Show a slide: load it in the background, then fade it in (or, `instant`, just swap it in).
+  const goToRef = useRef((url: string, instant: boolean) => {
+    if (url === shownRef.current) {
       loadingRef.current = null; // anything still loading is out of date now
-      versionRef.current = next.version;
-      setState(next);
-      if (!url) setPrevious(null);
-      shownRef.current = url;
-      setShown(url);
       return;
     }
     // Already on its way, unless it has hung (then start again).
@@ -59,24 +67,51 @@ export function ScreenDisplay({ code, initial }: { code: string; initial: LiveSc
     loadingRef.current = { url, since: Date.now() };
     const img = new Image();
     img.onload = () => {
-      // A newer change arrived while this was loading: leave the screen to that one.
+      // Something newer was asked for while this loaded: leave the screen to that.
       if (loadingRef.current?.url !== url) return;
       loadingRef.current = null;
-      versionRef.current = next.version;
-      setState(next);
-      setPrevious(shownRef.current);
+      setPrevious(instant ? null : shownRef.current);
       shownRef.current = url;
       setShown(url);
     };
-    // Leave the version alone so the next check tries again.
+    // Keep showing what's there; the next turn tries again.
     img.onerror = () => {
       if (loadingRef.current?.url === url) loadingRef.current = null;
     };
     img.src = url;
-  }, []);
+  });
+
+  // Step through the slides on the clock. Restarts whenever the slides or timing change.
+  useEffect(() => {
+    const slides = live?.slides ?? [];
+    if (!slides.length) {
+      loadingRef.current = null;
+      shownRef.current = null;
+      setShown(null);
+      setPrevious(null);
+      return;
+    }
+    const ms = (live?.slideSeconds ?? 10) * 1000;
+    let timer: number | undefined;
+    const turn = () => {
+      const now = Date.now();
+      const index = slideIndexAt(now, slides.length, ms);
+      goToRef.current(slides[index], freshRef.current);
+      freshRef.current = false;
+      if (slides.length > 1) {
+        // Fetch the next slide now so it's ready (pictures are cached for good) when its turn comes.
+        new Image().src = slides[(index + 1) % slides.length];
+        timer = window.setTimeout(turn, ms - (now % ms) + 30);
+      } else {
+        timer = window.setTimeout(turn, RETRY_MS);
+      }
+    };
+    turn();
+    return () => window.clearTimeout(timer);
+  }, [live]);
 
   // The old picture only sits under the new one while it fades in. Not left to the animation alone:
-  // browsers skip animations in some states, and a see-through PNG would show the old sign through it.
+  // browsers skip animations in some states, and a see-through PNG would show the old slide through it.
   useEffect(() => {
     if (!previous) return;
     const timer = window.setTimeout(() => setPrevious(null), FADE_MS + 400);
@@ -88,6 +123,7 @@ export function ScreenDisplay({ code, initial }: { code: string; initial: LiveSc
     let timer: number | undefined;
     let lastBeat = 0;
     const started = Date.now();
+    const build = initial?.build;
     const liveUrl = `/api/live/${encodeURIComponent(code)}`;
     async function poll() {
       const beat = Date.now() - lastBeat >= SCREEN_HEARTBEAT_MS;
@@ -96,15 +132,19 @@ export function ScreenDisplay({ code, initial }: { code: string; initial: LiveSc
         const res = await fetchWithTimeout(`${liveUrl}${beat ? "?beat=1" : ""}`);
         if (res.status === 404) {
           setGone(true);
-          versionRef.current = "";
+          liveRef.current = null;
+          setLive(null);
         } else if (res.ok) {
           if (beat) lastBeat = Date.now();
           setGone(false);
-          apply((await res.json()) as LiveScreenState);
-          // Reload only when the page itself answers, so a TV never ends up on a browser error page.
-          if (Date.now() - started > RELOAD_AFTER_MS && (await fetchWithTimeout(window.location.href)).ok) {
-            window.location.reload();
-            return;
+          const next = (await res.json()) as LiveScreenState;
+          if (next.version !== liveRef.current?.version) {
+            liveRef.current = next;
+            setLive(next);
+          }
+          // A new version of the app was deployed, or the page has been up for half a day: start afresh.
+          if ((build && next.build !== build) || Date.now() - started > RELOAD_AFTER_MS) {
+            await reloadIfReachable();
           }
         }
       } catch {
@@ -117,7 +157,7 @@ export function ScreenDisplay({ code, initial }: { code: string; initial: LiveSc
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [code, apply]);
+  }, [code, initial?.build]);
 
   // Ask the device not to dim or sleep while the page is showing (where browsers allow it).
   useEffect(() => {
@@ -156,7 +196,7 @@ export function ScreenDisplay({ code, initial }: { code: string; initial: LiveSc
     };
   }, []);
 
-  const rotation: ScreenRotation = state?.rotation ?? 0;
+  const rotation: ScreenRotation = live?.rotation ?? 0;
 
   let body: ReactNode;
   if (gone) {
@@ -181,7 +221,7 @@ export function ScreenDisplay({ code, initial }: { code: string; initial: LiveSc
   } else {
     body = (
       <div className="screen-message">
-        <strong>{state?.name ?? "Screen"}</strong>
+        <strong>{live?.name ?? "Screen"}</strong>
         <span>Waiting for a sign</span>
       </div>
     );

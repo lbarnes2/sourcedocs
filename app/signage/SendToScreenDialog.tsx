@@ -3,44 +3,56 @@
 import Link from "next/link";
 import { MonitorPlay } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Callout, Modal } from "@/app/components/ui";
+import { Callout, Field, Modal, Segmented } from "@/app/components/ui";
 import { renderPdfPageToPng } from "@/lib/pdf/pdfToPngExport";
 import {
+  type SendMode,
   fetchScreens,
   pdfPageToScreenPicture,
   screenIsPortrait,
   screenStatus,
   screenStatusBadgeClass,
-  sendPictureToScreens
+  sendPictureToScreens,
+  slidesSummary
 } from "@/lib/screens/client";
-import type { PaperOrientation, SignageScreenWithStatus } from "@/types";
+import type { PaperOrientation, SignageScreen, SignageScreenWithStatus } from "@/types";
 
 /** One sign in the PDF that can be sent. */
 export type SendablePage = { pageNumber: number; label: string; orientation: PaperOrientation };
 
 const LAST_SCREENS_KEY = "digitalSignage.lastScreens";
+const LAST_MODE_KEY = "digitalSignage.lastMode";
 
-function rememberedScreens(): string[] {
+const MODE_OPTIONS: Array<{ value: SendMode; label: string; title: string }> = [
+  { value: "add", label: "Add as a slide", title: "Goes on the end of each screen's slide show" },
+  { value: "replace", label: "Replace all slides", title: "Each screen shows only this from now on" }
+];
+
+function readStored<T>(key: string, fallback: T, valid: (v: unknown) => v is T): T {
   try {
-    const raw = window.localStorage.getItem(LAST_SCREENS_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+    const raw = window.localStorage.getItem(key);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    return valid(parsed) ? parsed : fallback;
   } catch {
-    return [];
+    return fallback;
   }
 }
 
-function rememberScreens(ids: string[]) {
+function writeStored(key: string, value: unknown) {
   try {
-    window.localStorage.setItem(LAST_SCREENS_KEY, JSON.stringify(ids));
+    window.localStorage.setItem(key, JSON.stringify(value));
   } catch {
     // Private window or storage blocked: only the convenience is lost.
   }
 }
 
+const isStringList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+const isMode = (v: unknown): v is SendMode => v === "add" || v === "replace";
+
 /**
- * Send a 16:9 sign to one or more digital signage screens. The PDF is drawn as a 4K picture in the
- * browser (as PNG export does) and uploaded once; every chosen TV picks it up at its next check.
+ * Put a 16:9 sign on one or more digital signage screens, as an extra slide or instead of what's
+ * there. Each sign is drawn as a 4K picture in the browser (as PNG export does) and uploaded once;
+ * every chosen TV picks it up at its next check. From a sign pack, several signs can go at once.
  */
 export function SendToScreenDialog({
   title,
@@ -60,11 +72,12 @@ export function SendToScreenDialog({
   const [screens, setScreens] = useState<SignageScreenWithStatus[] | null>(null);
   const [pdf, setPdf] = useState<Blob | null>(null);
   const [thumbs, setThumbs] = useState<Record<number, string>>({});
-  const [pageNumber, setPageNumber] = useState(pages[0]?.pageNumber ?? 1);
+  const [pageNumbers, setPageNumbers] = useState<number[]>(pages[0] ? [pages[0].pageNumber] : []);
   const [selected, setSelected] = useState<string[]>([]);
+  const [mode, setMode] = useState<SendMode>(() => readStored(LAST_MODE_KEY, "add", isMode));
   const [error, setError] = useState("");
-  const [sending, setSending] = useState(false);
-  const [sentTo, setSentTo] = useState<string[] | null>(null);
+  const [progress, setProgress] = useState<string | null>(null);
+  const [done, setDone] = useState<SignageScreen[] | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -73,7 +86,7 @@ export function SendToScreenDialog({
         if (cancelled) return;
         setScreens(list);
         const ids = new Set(list.map((s) => s.id));
-        const last = rememberedScreens().filter((id) => ids.has(id));
+        const last = readStored(LAST_SCREENS_KEY, [], isStringList).filter((id) => ids.has(id));
         setSelected(last.length ? last : list.length === 1 ? [list[0].id] : []);
       })
       .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : "Could not load screens."));
@@ -111,38 +124,48 @@ export function SendToScreenDialog({
     };
   }, [pdf, pages]);
 
-  const page = pages.find((p) => p.pageNumber === pageNumber) ?? pages[0];
+  // In pack order, whatever order they were picked in.
+  const chosen = useMemo(() => pages.filter((p) => pageNumbers.includes(p.pageNumber)), [pages, pageNumbers]);
+
   const mismatched = useMemo(() => {
-    if (!screens || !page) return [];
-    const portraitSign = page.orientation === "portrait";
+    if (!screens) return [];
+    const orientations = new Set(chosen.map((p) => p.orientation));
+    if (orientations.size !== 1) return [];
+    const portraitSign = chosen[0].orientation === "portrait";
     return screens.filter((s) => selected.includes(s.id) && screenIsPortrait(s.rotation) !== portraitSign);
-  }, [screens, selected, page]);
+  }, [screens, selected, chosen]);
 
   async function send() {
-    if (!pdf || !page || !selected.length) return;
-    setSending(true);
+    if (!pdf || !chosen.length || !selected.length) return;
     setError("");
     try {
-      const picture = await pdfPageToScreenPicture(pdf, page.pageNumber);
-      const label = pages.length > 1 ? `${title} · ${page.label}` : title;
-      const updated = await sendPictureToScreens(picture, selected, label);
-      rememberScreens(selected);
-      setSentTo(updated.map((s) => s.name));
+      let updated: SignageScreen[] = [];
+      for (const [i, page] of chosen.entries()) {
+        setProgress(chosen.length > 1 ? `Sending ${i + 1} of ${chosen.length}…` : "Sending…");
+        const picture = await pdfPageToScreenPicture(pdf, page.pageNumber);
+        const label = pages.length > 1 ? `${title} · ${page.label}` : title;
+        // Replacing with several signs: the first replaces, the rest join it.
+        updated = await sendPictureToScreens(picture, selected, label, mode === "replace" && i > 0 ? "add" : mode);
+      }
+      writeStored(LAST_SCREENS_KEY, selected);
+      writeStored(LAST_MODE_KEY, mode);
+      setDone(updated);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not send to the screen.");
     } finally {
-      setSending(false);
+      setProgress(null);
     }
   }
 
-  function toggle(id: string, on: boolean) {
-    setSelected((list) => (on ? [...list, id] : list.filter((x) => x !== id)));
+  function toggle(list: string[], id: string, on: boolean): string[] {
+    return on ? [...list, id] : list.filter((x) => x !== id);
   }
 
-  if (sentTo) {
+  if (done) {
+    const signs = chosen.length === 1 ? "The sign" : `The ${chosen.length} signs`;
     return (
       <Modal
-        title="Sent to screens"
+        title={mode === "add" ? "Added to screens" : "Sent to screens"}
         onClose={onClose}
         size="sm"
         footer={
@@ -151,20 +174,39 @@ export function SendToScreenDialog({
           </button>
         }
       >
-        <p>
-          {sentTo.join(", ")} will show the sign within about 30 seconds. See what every screen is showing in{" "}
-          <Link className="text-link" href="/signage/digital">
-            Digital signage
-          </Link>
-          .
-        </p>
+        <div className="stack stack--sm">
+          <p>
+            {signs} will show on {done.map((s) => s.name).join(", ")} within about 30 seconds
+            {mode === "add" ? ", in turn with the other slides" : ""}.
+          </p>
+          {mode === "add" ? (
+            <ul className="screen-help">
+              {done.map((s) => (
+                <li key={s.id}>
+                  {s.name}: {slidesSummary(s)}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <p>
+            Change the order or remove slides in{" "}
+            <Link className="text-link" href="/signage/digital">
+              Digital signage
+            </Link>
+            .
+          </p>
+        </div>
       </Modal>
     );
   }
 
+  const count = chosen.length;
+  const verb = mode === "add" ? "Add" : "Replace with";
+  const sendLabel = progress ?? (!pdf && !error ? "Making the sign…" : `${verb} ${count > 1 ? `${count} signs` : "this sign"}`);
+
   return (
     <Modal
-      title="Send to screen"
+      title="Add to screen"
       onClose={onClose}
       size={pages.length > 1 ? "lg" : "md"}
       footer={
@@ -175,11 +217,11 @@ export function SendToScreenDialog({
           <button
             type="button"
             className="btn-primary"
-            disabled={sending || !pdf || !selected.length}
+            disabled={progress !== null || !pdf || !selected.length || !count}
             onClick={() => void send()}
           >
             <MonitorPlay size={16} aria-hidden />
-            {sending ? "Sending…" : !pdf && !error ? "Making the sign…" : selected.length > 1 ? `Send to ${selected.length} screens` : "Send"}
+            {sendLabel}
           </button>
         </>
       }
@@ -187,20 +229,25 @@ export function SendToScreenDialog({
       <div className="stack">
         {pages.length > 1 ? (
           <div className="stack stack--sm">
-            <strong>Which sign</strong>
+            <strong>Which signs</strong>
             <div className="send-screen-pages">
-              {pages.map((p) => (
-                <button
-                  key={p.pageNumber}
-                  type="button"
-                  className="send-screen-page"
-                  aria-pressed={p.pageNumber === pageNumber}
-                  onClick={() => setPageNumber(p.pageNumber)}
-                >
-                  {thumbs[p.pageNumber] ? <img src={thumbs[p.pageNumber]} alt="" /> : <span className="send-screen-page-blank" />}
-                  <span>{p.label}</span>
-                </button>
-              ))}
+              {pages.map((p) => {
+                const on = pageNumbers.includes(p.pageNumber);
+                return (
+                  <button
+                    key={p.pageNumber}
+                    type="button"
+                    className="send-screen-page"
+                    aria-pressed={on}
+                    onClick={() =>
+                      setPageNumbers((list) => (on ? list.filter((n) => n !== p.pageNumber) : [...list, p.pageNumber]))
+                    }
+                  >
+                    {thumbs[p.pageNumber] ? <img src={thumbs[p.pageNumber]} alt="" /> : <span className="send-screen-page-blank" />}
+                    <span>{p.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         ) : null}
@@ -216,35 +263,53 @@ export function SendToScreenDialog({
             , then come back to send this sign.
           </Callout>
         ) : (
-          <div className="stack stack--sm">
-            <strong>Show it on</strong>
-            <ul className="send-screen-list">
-              {screens.map((s) => {
-                const status = screenStatus(s.lastSeenAt);
-                return (
-                  <li key={s.id}>
-                    <label className="send-screen-row">
-                      <input type="checkbox" checked={selected.includes(s.id)} onChange={(e) => toggle(s.id, e.target.checked)} />
-                      <span className="send-screen-row-text">
-                        <span>{s.name}</span>
-                        <span className="field-hint">{s.content ? `Now: ${s.content.title}` : "Nothing showing"}</span>
-                      </span>
-                      <span className={screenStatusBadgeClass(status)}>
-                        {status.kind === "online" ? "Online" : status.kind === "never" ? "Not connected" : "Offline"}
-                      </span>
-                    </label>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
+          <>
+            <div className="stack stack--sm">
+              <strong>Show on</strong>
+              <ul className="send-screen-list">
+                {screens.map((s) => {
+                  const status = screenStatus(s.lastSeenAt);
+                  return (
+                    <li key={s.id}>
+                      <label className="send-screen-row">
+                        <input
+                          type="checkbox"
+                          checked={selected.includes(s.id)}
+                          onChange={(e) => setSelected((list) => toggle(list, s.id, e.target.checked))}
+                        />
+                        <span className="send-screen-row-text">
+                          <span>{s.name}</span>
+                          <span className="field-hint">{s.slides.length ? `Now: ${slidesSummary(s)}` : "Nothing showing"}</span>
+                        </span>
+                        <span className={screenStatusBadgeClass(status)}>
+                          {status.kind === "online" ? "Online" : status.kind === "never" ? "Not connected" : "Offline"}
+                        </span>
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+            <Field
+              as="div"
+              label="What to do with the slides already there"
+              hint={
+                mode === "add"
+                  ? "Shown in turn with what's there already. A screen with nothing on it just shows this."
+                  : "Everything else comes off the chosen screens."
+              }
+            >
+              <Segmented value={mode} options={MODE_OPTIONS} onChange={setMode} aria-label="Add or replace" />
+            </Field>
+          </>
         )}
 
         {mismatched.length ? (
           <Callout tone="warning">
-            This is a {page?.orientation} sign, but {mismatched.map((s) => s.name).join(", ")}{" "}
-            {mismatched.length === 1 ? "hangs" : "hang"} {page?.orientation === "portrait" ? "landscape" : "portrait"}, so it will be shrunk to fit with black
-            bars around it.
+            {count > 1 ? "These are" : "This is a"} {chosen[0]?.orientation} sign{count > 1 ? "s" : ""}, but{" "}
+            {mismatched.map((s) => s.name).join(", ")} {mismatched.length === 1 ? "hangs" : "hang"}{" "}
+            {chosen[0]?.orientation === "portrait" ? "landscape" : "portrait"}, so {count > 1 ? "they" : "it"} will be shrunk
+            to fit with black bars around {count > 1 ? "them" : "it"}.
           </Callout>
         ) : null}
         {error ? <Callout tone="error">{error}</Callout> : null}

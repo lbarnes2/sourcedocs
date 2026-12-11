@@ -1,6 +1,6 @@
 "use client";
 
-import { Copy, ExternalLink, ImageUp, KeyRound, MonitorPlay, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Copy, ExternalLink, GalleryHorizontal, ImageUp, KeyRound, MonitorPlay, Pencil, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Callout, Disclosure, Field, Modal, PageHeader, Section, Segmented, Toasts } from "@/app/components/ui";
 import {
@@ -13,12 +13,14 @@ import {
   screenStatusBadgeClass,
   screenUrl,
   sendPictureToScreens,
+  slidesSummary,
   timeAgo,
   updateScreen
 } from "@/lib/screens/client";
 import { SCREEN_POLL_MS, screenPath } from "@/lib/screens/code";
 import { fetchVenues } from "@/lib/venues/client";
 import type { ScreenRotation, SignageScreenWithStatus, Venue } from "@/types";
+import { SlidesEditor } from "./SlidesEditor";
 
 const ROTATION_OPTIONS: Array<{ value: "0" | "90" | "270"; label: string; title: string }> = [
   { value: "0", label: "Landscape", title: "The TV hangs the usual way" },
@@ -28,19 +30,22 @@ const ROTATION_OPTIONS: Array<{ value: "0" | "90" | "270"; label: string; title:
 
 type FormState = { id: string | null; name: string; venueId: string; rotation: ScreenRotation };
 
+/** The screen's first slide, as the TV shows it, with how many more follow. */
 function ScreenThumb({ screen }: { screen: SignageScreenWithStatus }) {
-  const key = screen.content?.imageKey;
+  const first = screen.slides[0];
+  const key = first?.imageKey;
   const portrait = screenIsPortrait(screen.rotation);
   return (
     <div className={`screen-thumb${portrait ? " screen-thumb--portrait" : ""}`}>
       {/* The TV's own shape (on its side for portrait), with the picture fitted as the TV shows it. */}
       <div className="screen-thumb-tv">
         {key ? (
-          <img src={`/api/screens/image?key=${encodeURIComponent(key)}`} alt={screen.content?.title ?? ""} />
+          <img src={`/api/screens/image?key=${encodeURIComponent(key)}`} alt={first?.title ?? ""} />
         ) : (
           <span className="screen-thumb-empty">Nothing showing</span>
         )}
       </div>
+      {screen.slides.length > 1 ? <span className="badge screen-thumb-count">{screen.slides.length} slides</span> : null}
     </div>
   );
 }
@@ -56,6 +61,7 @@ export default function DigitalSignagePage() {
   const [formBusy, setFormBusy] = useState(false);
   const [confirm, setConfirm] = useState<{ kind: "delete" | "newCode"; screen: SignageScreenWithStatus } | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [editingId, setEditingId] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const uploadFor = useRef<string | null>(null);
 
@@ -145,7 +151,7 @@ export default function DigitalSignagePage() {
     if (!file || !id) return;
     await run(id, async () => {
       const picture = await imageFileToScreenPicture(file);
-      await sendPictureToScreens(picture, [id], `Image: ${file.name}`);
+      await sendPictureToScreens(picture, [id], `Image: ${file.name}`, "add");
     });
   }
 
@@ -185,7 +191,8 @@ export default function DigitalSignagePage() {
           <ul className="screen-help">
             <li>Open the screen&apos;s link in the TV&apos;s web browser, or on a streaming stick or small PC plugged into it. Press OK or click to go full screen.</li>
             <li>Turn off the TV&apos;s screensaver and sleep timer. A streaming stick running a kiosk browser is usually more reliable than a TV&apos;s own browser.</li>
-            <li>The TV checks for changes every 30 seconds, so a sign you send shows up within about half a minute. You never need to touch the TV again.</li>
+            <li>The TV checks for changes every 30 seconds, so a sign you add shows up within about half a minute. You never need to touch the TV again.</li>
+            <li>A screen with several slides shows each in turn. Use <strong>Slides</strong> to change the order, take slides off or set how long each stays up.</li>
             <li>Anyone with a screen&apos;s link can see what it shows. Use <strong>New link</strong> to turn an old link off.</li>
           </ul>
         </Disclosure>
@@ -200,7 +207,7 @@ export default function DigitalSignagePage() {
               </span>
               <div>
                 <strong>No screens yet</strong>
-                <div>Add a screen for each TV, then send it any 16:9 sign from the Signage page.</div>
+                <div>Add a screen for each TV, then use Add to screen on any sign in Signage.</div>
               </div>
               {newScreenButton}
             </div>
@@ -222,9 +229,11 @@ export default function DigitalSignagePage() {
                           <span className={screenStatusBadgeClass(status)}>{status.label}</span>
                         </div>
                         <span className="field-hint">
-                          {screen.content
-                            ? `${screen.content.title} · sent ${timeAgo(now - Date.parse(screen.content.publishedAt))}`
-                            : "Showing its name while it waits for a sign"}
+                          {screen.slides.length === 0
+                            ? "Showing its name while it waits for a sign"
+                            : screen.slides.length === 1
+                              ? `${screen.slides[0].title} · added ${timeAgo(now - Date.parse(screen.slides[0].publishedAt))}`
+                              : slidesSummary(screen)}
                           {screenIsPortrait(screen.rotation) ? " · portrait" : ""}
                         </span>
                         <div className="screen-link">
@@ -246,23 +255,18 @@ export default function DigitalSignagePage() {
                           </a>
                         </div>
                         <div className="screen-card-actions">
-                          <button type="button" className="btn-sm" disabled={busy} onClick={() => chooseImage(screen)}>
-                            <ImageUp size={14} aria-hidden /> Show an image
+                          <button type="button" className="btn-sm" disabled={busy} onClick={() => setEditingId(screen.id)}>
+                            <GalleryHorizontal size={14} aria-hidden /> Slides{screen.slides.length ? ` (${screen.slides.length})` : ""}
                           </button>
-                          {screen.content ? (
-                            <button
-                              type="button"
-                              className="btn-sm btn-ghost"
-                              disabled={busy}
-                              onClick={() =>
-                                void run(screen.id, async () => {
-                                  await updateScreen(screen.id, { content: null });
-                                })
-                              }
-                            >
-                              <X size={14} aria-hidden /> Clear
-                            </button>
-                          ) : null}
+                          <button
+                            type="button"
+                            className="btn-sm btn-ghost"
+                            disabled={busy}
+                            title="Add a PNG or JPEG as the last slide"
+                            onClick={() => chooseImage(screen)}
+                          >
+                            <ImageUp size={14} aria-hidden /> Add image
+                          </button>
                           <span className="screen-card-spacer" />
                           <button
                             type="button"
@@ -325,6 +329,19 @@ export default function DigitalSignagePage() {
         }}
       />
 
+      {editingId && screens?.some((s) => s.id === editingId) ? (
+        <SlidesEditor
+          screen={screens.find((s) => s.id === editingId)!}
+          onAddImage={() => {
+            uploadFor.current = editingId;
+            fileInput.current?.click();
+          }}
+          onSaved={() => reload(true)}
+          onError={setError}
+          onClose={() => setEditingId(null)}
+        />
+      ) : null}
+
       {form ? (
         <Modal
           title={form.id ? "Edit screen" : "New screen"}
@@ -348,7 +365,7 @@ export default function DigitalSignagePage() {
               void saveForm();
             }}
           >
-            <Field label="Name" hint="What you'll call it when sending signs, e.g. Foyer TV or Bar screen.">
+            <Field label="Name" hint="What you'll call it when adding signs, e.g. Foyer TV or Bar screen.">
               <input
                 type="text"
                 value={form.name}
@@ -401,7 +418,7 @@ export default function DigitalSignagePage() {
         >
           <p>
             {confirm.kind === "delete"
-              ? "Its link stops working straight away, and the TV shows a message instead of the sign."
+              ? "Its link stops working straight away, and the TV shows a message instead of its slides."
               : "The current link stops working straight away. You'll need to open the new link on the TV."}
           </p>
         </Modal>

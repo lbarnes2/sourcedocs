@@ -8,7 +8,7 @@ Hosted Next.js tools for the print jobs every event needs.
 | **Buffet menus** (`/buffet-menu`) | Display menu, allergen matrix and A6 / A7 buffet labels from one menu with allergens. |
 | **Bar menus** (`/bar-menu`) | One-page A4 bar menus from a shared product bank, with price tiers (e.g. student or corporate) and portions per category. |
 | **Event signage** (`/signage`) | A venue's full directional sign pack, one-off signs (one or two events), and general signs with symbols and Wi-Fi QR codes. |
-| **Digital signage** (`/signage/digital`) | Show any sign on a TV: each screen has a permanent link, and you change what it shows from the app. |
+| **Digital signage** (`/signage/digital`) | Show signs on TVs, one or several in turn: each screen has a permanent link, and you change its slides from the app. |
 | **Floorplans** (`/floorplans`) | Drag-and-drop table layouts with seat counts, guest-list checks and scaled printing. |
 | **Logo library** (`/logo-library`) | Venue and client logos shared by every tool. |
 | **Settings** (`/settings`) | Menu card contact lines, allergen statement and display menu backgrounds. |
@@ -37,9 +37,14 @@ backs on rows 1/3/5. The menu card is two A4 landscape sheets for duplex printin
 - Add a screen for each TV in Signage › Digital signage. Each one gets a permanent link such as
   `/screen/k7m2-x9pq-4trw` (short enough to type with a remote; case and dashes don't matter).
 - Open the link once in the TV's browser (or on a streaming stick). Click or press OK for full screen.
-- **Send to screen** on the sign pack, single sign and general sign tabs draws the sign as a 16:9 picture
-  (up to 4K) and puts it on the chosen screens. Screens can also show an uploaded PNG or JPEG.
-- The TV checks for changes every 30 seconds and fades the new picture in: no refresh needed. If the
+- **Add to screen** on the sign pack, single sign and general sign tabs draws the sign as a 16:9 picture
+  (up to 4K) and adds it to the chosen screens as a slide, or replaces their slides. Several signs from a
+  pack can go at once. Screens can also show an uploaded PNG or JPEG.
+- A screen with several slides shows each in turn (10 seconds each by default). **Slides** on a screen
+  lets you drag them into order, take any off and change the timing. Slides change on the clock, so TVs
+  showing the same slides change together.
+- The TV checks for changes every 30 seconds and fades each new picture in: no refresh needed. It
+  reloads itself when a new version of the app is deployed. If the
   Wi-Fi drops it keeps showing the last picture. It reports in every 2 minutes, which the management
   page shows as online or offline.
 - A screen can be set to turn its picture 90° for a TV hung on its side.

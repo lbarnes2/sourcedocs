@@ -24,7 +24,16 @@ export async function createScreen(input: { name: string; venueId: string | null
 
 export async function updateScreen(
   id: string,
-  update: { name?: string; venueId?: string | null; rotation?: ScreenRotation; content?: null; newCode?: true }
+  update: {
+    name?: string;
+    venueId?: string | null;
+    rotation?: ScreenRotation;
+    slideSeconds?: number;
+    clearSlides?: true;
+    removeSlideIds?: string[];
+    slideOrder?: string[];
+    newCode?: true;
+  }
 ): Promise<SignageScreen> {
   const res = await fetch(`/api/screens/${encodeURIComponent(id)}`, {
     method: "PATCH",
@@ -42,11 +51,19 @@ export async function deleteScreen(id: string): Promise<void> {
 
 export type ScreenPicture = { blob: Blob; width: number; height: number };
 
-/** Put a picture on the given screens. Returns the screens that now show it. */
-export async function sendPictureToScreens(picture: ScreenPicture, screenIds: string[], title: string): Promise<SignageScreen[]> {
+export type SendMode = "add" | "replace";
+
+/** Put a picture on the given screens, as a new last slide or as the only one. Returns the screens that now show it. */
+export async function sendPictureToScreens(
+  picture: ScreenPicture,
+  screenIds: string[],
+  title: string,
+  mode: SendMode
+): Promise<SignageScreen[]> {
   const form = new FormData();
   form.append("file", picture.blob, picture.blob.type === "image/jpeg" ? "screen.jpg" : "screen.png");
   form.append("screenIds", JSON.stringify(screenIds));
+  form.append("mode", mode);
   form.append("title", title);
   form.append("width", String(picture.width));
   form.append("height", String(picture.height));
@@ -76,6 +93,14 @@ export function timeAgo(ms: number): string {
   const hours = Math.round(minutes / 60);
   if (hours < 48) return `${hours} h ago`;
   return `${Math.round(hours / 24)} days ago`;
+}
+
+/** What a screen is showing, in a few words. */
+export function slidesSummary(screen: SignageScreen): string {
+  const { slides } = screen;
+  if (!slides.length) return "Nothing showing";
+  if (slides.length === 1) return slides[0].title;
+  return `${slides.length} slides, ${screen.slideSeconds} s each`;
 }
 
 /** Badge colour for a status, the same wherever screens are listed. */

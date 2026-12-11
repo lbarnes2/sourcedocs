@@ -326,7 +326,7 @@ export function GeneralSignTab({
     }
   }
 
-  /** Send this sign to a TV: always drawn 16:9, whatever paper is chosen for printing. */
+  /** Put this sign on a TV: always drawn 16:9, whatever paper is chosen for printing. */
   function sendToScreen() {
     if (wifiIncomplete) {
       setError("Enter the Wi-Fi network name, or switch off Wi-Fi details.");
@@ -479,11 +479,11 @@ export function GeneralSignTab({
             <button
               type="button"
               disabled={busy}
-              title={paper === "16:9" ? "Show this sign on a TV" : "Show this sign on a TV (drawn as a 16:9 display sign)"}
+              title={paper === "16:9" ? "Add this sign to a TV's slides" : "Add this sign to a TV's slides (drawn as a 16:9 display sign)"}
               onClick={sendToScreen}
             >
               <MonitorPlay size={16} aria-hidden />
-              Send to screen
+              Add to screen
             </button>
             <button type="button" className="btn-primary" disabled={busy} onClick={() => void download()}>
               <Download size={16} aria-hidden />

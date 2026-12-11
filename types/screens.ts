@@ -1,16 +1,18 @@
 /**
- * Digital signage: a screen is one TV (or any browser) that shows a sign full screen at its own
+ * Digital signage: a screen is one TV (or any browser) that shows signs full screen at its own
  * permanent link, `/screen/<code>`. The TV is set up once; what it shows is changed from the app.
+ * A screen shows one slide, or several in turn as a slide show.
  */
 
 /** Degrees the picture is turned on the TV: 0, or 90 / 270 for a TV hung on its side. */
 export type ScreenRotation = 0 | 90 | 270;
 
-/** What a screen is showing: one image, published from a sign or uploaded. */
-export interface ScreenContent {
+/** One picture on a screen, published from a sign or uploaded. */
+export interface ScreenSlide {
+  id: string;
   /** Storage key under `screen-images/`; a new key each time something is published. */
   imageKey: string;
-  /** What it is, for people managing screens (e.g. "One-off sign: Gala Dinner"). */
+  /** What it is, for people managing screens (e.g. "Single sign: Gala Dinner"). */
   title: string;
   width: number;
   height: number;
@@ -24,7 +26,9 @@ export interface SignageScreen {
   code: string;
   venueId?: string;
   rotation: ScreenRotation;
-  content: ScreenContent | null;
+  /** Shown in this order, each for `slideSeconds`; one slide just stays up. Empty: the screen waits. */
+  slides: ScreenSlide[];
+  slideSeconds: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -34,12 +38,20 @@ export interface SignageScreenWithStatus extends SignageScreen {
   lastSeenAt: string | null;
 }
 
-/** What the TV's page polls for: enough to tell whether to swap the picture. */
+/** What the TV's page polls for: enough to tell whether anything changed. */
 export interface LiveScreenState {
   name: string;
-  /** Changes whenever the picture or rotation changes. */
+  /** Changes whenever the slides, timing, rotation or name change. */
   version: string;
   rotation: ScreenRotation;
-  /** Path of the current picture, or null when nothing is showing. */
+  /** Paths of the slides' pictures, in order. */
+  slides: string[];
+  slideSeconds: number;
+  /**
+   * The first slide, for TV pages loaded before slide shows existed (they only know this field).
+   * They keep working, showing the first slide, until they reload themselves.
+   */
   imageUrl: string | null;
+  /** Which deployment answered; a TV reloads when it changes, to pick up new versions of its page. */
+  build: string;
 }
