@@ -23,8 +23,13 @@ import {
   r2PutObjectBytes,
   r2PutObjectUtf8
 } from "@/lib/storage/r2";
-import { MAX_SCREENS, signageScreenListSchema } from "@/lib/validation/screenSchemas";
-import type { ScreenContent, SignageScreen, SignageScreenWithStatus } from "@/types";
+import {
+  DEFAULT_SLIDE_SECONDS,
+  MAX_SCREENS,
+  MAX_SLIDES_PER_SCREEN,
+  signageScreenListSchema
+} from "@/lib/validation/screenSchemas";
+import type { ScreenSlide, SignageScreen, SignageScreenWithStatus } from "@/types";
 
 const LIST_KEY = "signage/screens.json";
 const LIST_PATH = path.join(process.cwd(), "data", "signage-screens.json");
@@ -62,8 +67,9 @@ async function changeScreens<T>(change: (screens: SignageScreen[]) => { screens:
     const before = await listScreens();
     const { screens, result } = change(structuredClone(before));
     await writeScreens(screens);
-    const inUse = new Set(screens.map((s) => s.content?.imageKey).filter(Boolean));
-    const dropped = new Set(before.map((s) => s.content?.imageKey).filter((k): k is string => Boolean(k) && !inUse.has(k)));
+    const keysOf = (list: SignageScreen[]) => list.flatMap((s) => s.slides.map((slide) => slide.imageKey));
+    const inUse = new Set(keysOf(screens));
+    const dropped = new Set(keysOf(before).filter((k) => !inUse.has(k)));
     for (const key of dropped) {
       await deleteScreenImage(key).catch((error) => console.warn("Screens: couldn't delete a picture", error));
     }
@@ -96,7 +102,8 @@ export async function createScreen(input: Pick<SignageScreen, "name" | "rotation
       code: uniqueCode(screens),
       ...(input.venueId ? { venueId: input.venueId } : {}),
       rotation: input.rotation,
-      content: null,
+      slides: [],
+      slideSeconds: DEFAULT_SLIDE_SECONDS,
       createdAt: stamp,
       updatedAt: stamp
     };
@@ -108,9 +115,25 @@ export type ScreenUpdate = {
   name?: string;
   venueId?: string | null;
   rotation?: SignageScreen["rotation"];
-  content?: null;
+  slideSeconds?: number;
+  clearSlides?: true;
+  removeSlideIds?: string[];
+  slideOrder?: string[];
   newCode?: true;
 };
+
+/** The slides after an update: cleared, thinned out, then put in the order asked for. */
+function updatedSlides(slides: ScreenSlide[], update: ScreenUpdate): ScreenSlide[] {
+  if (update.clearSlides) return [];
+  const removed = new Set(update.removeSlideIds ?? []);
+  let next = slides.filter((slide) => !removed.has(slide.id));
+  if (update.slideOrder) {
+    const rank = new Map(update.slideOrder.map((id, i) => [id, i]));
+    // Unlisted slides go after the listed ones, in their current order (stable sort).
+    next = [...next].sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
+  }
+  return next;
+}
 
 /** Change a screen's details; null when there's no such screen. */
 export async function updateScreen(id: string, update: ScreenUpdate): Promise<SignageScreen | null> {
@@ -122,7 +145,8 @@ export async function updateScreen(id: string, update: ScreenUpdate): Promise<Si
       ...old,
       ...(update.name !== undefined ? { name: update.name } : {}),
       ...(update.rotation !== undefined ? { rotation: update.rotation } : {}),
-      ...(update.content === null ? { content: null } : {}),
+      ...(update.slideSeconds !== undefined ? { slideSeconds: update.slideSeconds } : {}),
+      slides: updatedSlides(old.slides, update),
       ...(update.newCode ? { code: uniqueCode(screens) } : {}),
       updatedAt: now()
     };
@@ -145,23 +169,33 @@ export async function deleteScreen(id: string): Promise<boolean> {
 }
 
 /**
- * Show one picture on several screens. The picture is stored once; if none of the screens exist any
- * more it's deleted again. Returns the screens that now show it.
+ * Put one picture on several screens: as an extra slide at the end (`add`), or as the only slide
+ * (`replace`). The picture is stored once and shared; if none of the screens exist any more it's
+ * deleted again. Returns the screens that now show it.
  */
 export async function publishToScreens(
   screenIds: string[],
   bytes: Buffer,
-  details: Pick<ScreenContent, "title" | "width" | "height">
+  details: Pick<ScreenSlide, "title" | "width" | "height">,
+  mode: "add" | "replace"
 ): Promise<SignageScreen[]> {
   const imageKey = await saveScreenImage(bytes);
   try {
     const updated = await changeScreens((screens) => {
       const wanted = new Set(screenIds);
-      const content: ScreenContent = { imageKey, ...details, publishedAt: now() };
+      const publishedAt = now();
+      const full = screens.filter((s) => wanted.has(s.id) && mode === "add" && s.slides.length >= MAX_SLIDES_PER_SCREEN);
+      if (full.length) {
+        throw new Error(
+          `${full.map((s) => s.name).join(", ")} already ${full.length === 1 ? "has" : "have"} ${MAX_SLIDES_PER_SCREEN} slides. Remove some first.`
+        );
+      }
       const changed: SignageScreen[] = [];
       const next = screens.map((s) => {
         if (!wanted.has(s.id)) return s;
-        const screen = { ...s, content, updatedAt: content.publishedAt };
+        // Each screen gets its own slide id, so removing it from one screen leaves the others alone.
+        const slide: ScreenSlide = { id: crypto.randomUUID(), imageKey, ...details, publishedAt };
+        const screen = { ...s, slides: mode === "add" ? [...s.slides, slide] : [slide], updatedAt: publishedAt };
         changed.push(screen);
         return screen;
       });
@@ -170,7 +204,9 @@ export async function publishToScreens(
     if (!updated.length) throw new Error("Those screens no longer exist.");
     return updated;
   } catch (error) {
-    await deleteScreenImage(imageKey).catch(() => undefined);
+    // Only if nothing kept it: a failed check runs before anything is saved.
+    const stillUsed = (await listScreens().catch(() => [])).some((s) => s.slides.some((slide) => slide.imageKey === imageKey));
+    if (!stillUsed) await deleteScreenImage(imageKey).catch(() => undefined);
     throw error;
   }
 }

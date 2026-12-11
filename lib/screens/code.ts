@@ -50,6 +50,15 @@ export function screenImageFile(key: string): string {
   return key.slice(SCREEN_IMAGE_PREFIX.length);
 }
 
+/**
+ * Which slide is up at a moment in time. Slides change on the clock rather than from when a page
+ * loaded, so every TV showing the same slides changes at the same moment.
+ */
+export function slideIndexAt(now: number, count: number, slideMs: number): number {
+  if (count <= 1) return 0;
+  return Math.floor(now / slideMs) % count;
+}
+
 /** How often the TV page checks for a new picture. */
 export const SCREEN_POLL_MS = 30_000;
 /** How often the TV page reports that it's on (the management page shows it as online). */

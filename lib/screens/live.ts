@@ -1,14 +1,23 @@
 import { screenImageFile } from "@/lib/screens/code";
 import type { LiveScreenState, SignageScreen } from "@/types";
 
+/**
+ * Which deployment is answering. On Vercel it changes with every deploy, so TVs reload and pick up
+ * the new version of their page; elsewhere it stays put (a TV then picks it up at its twice-daily reload).
+ */
+export const LIVE_BUILD = process.env.VERCEL_DEPLOYMENT_ID ?? process.env.VERCEL_GIT_COMMIT_SHA ?? "local";
+
 /** What a screen's TV needs to know (no ids, venues or other screens). */
 export function liveStateOf(screen: SignageScreen): LiveScreenState {
-  const key = screen.content?.imageKey ?? null;
+  const slides = screen.slides.map((slide) => `/api/live/${screen.code}/image/${screenImageFile(slide.imageKey)}`);
   return {
     name: screen.name,
-    version: [key ?? "none", screen.rotation, screen.name].join("|"),
+    version: [screen.slides.map((s) => s.imageKey).join(","), screen.slideSeconds, screen.rotation, screen.name].join("|"),
     rotation: screen.rotation,
-    imageUrl: key ? `/api/live/${screen.code}/image/${screenImageFile(key)}` : null
+    slides,
+    slideSeconds: screen.slideSeconds,
+    imageUrl: slides[0] ?? null,
+    build: LIVE_BUILD
   };
 }
 

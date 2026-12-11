@@ -5958,3 +5958,113 @@ input.venue-photo-caption {
   background: var(--surface-3);
   border-radius: 4px;
 }
+
+/* Slide shows: the count on a screen card, and the slides editor */
+.screen-thumb-count {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  background: rgba(16, 24, 40, 0.75);
+  color: #fff;
+}
+
+.slides-toolbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.slides-toolbar .field {
+  max-width: 420px;
+}
+
+input.slides-seconds {
+  width: 96px;
+}
+
+.slide-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+.slide-grid[aria-busy="true"] {
+  opacity: 0.75;
+}
+
+.slide-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.slide-card--dragging {
+  box-shadow: var(--shadow-md, 0 8px 24px rgba(16, 24, 40, 0.18));
+}
+
+.slide-card-thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+
+.slide-card-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.slide-card-number {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(16, 24, 40, 0.75);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
+.slide-card-now {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
+.slide-card-body {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 6px 6px 2px;
+}
+
+.slide-card-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.slide-card-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.84rem;
+  color: var(--ink);
+}
