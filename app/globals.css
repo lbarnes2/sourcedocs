@@ -1601,6 +1601,35 @@ button.arrow-cell--selected:hover:not(:disabled) {
   font-weight: 500;
 }
 
+.general-sign-preview-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 16px;
+  text-align: center;
+}
+
+.sign-preview-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sign-preview-pager > span {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+}
+
+.sign-preview-error {
+  margin: 0;
+  color: var(--danger);
+}
+
 .preset-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
