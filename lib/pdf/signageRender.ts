@@ -221,10 +221,10 @@ export async function createDocWithFonts(): Promise<SignagePdfFonts> {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   const bytes = await loadSignageFontBytes();
-  // Open Sans carries only the letters used (as in the banqueting documents): a one-page sign drops from
-  // about 186 KB to 40 KB. Sora stays whole, as everywhere else.
+  // Fonts carry only the letters used, which keeps a one-page sign small.
+  // Keep `subset: true`: embedded whole, pdf-lib writes no width for Sora's ff/ffi/ffl ligatures and leaves a gap after them.
   const [title, body, bodyBold] = await Promise.all([
-    doc.embedFont(bytes.title, { subset: false }),
+    doc.embedFont(bytes.title, { subset: true }),
     doc.embedFont(bytes.body, { subset: true }),
     doc.embedFont(bytes.bodyBold, { subset: true })
   ]);

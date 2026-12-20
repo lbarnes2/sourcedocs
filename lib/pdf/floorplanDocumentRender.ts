@@ -383,7 +383,8 @@ export async function renderFloorplanDocumentPdf(
   const fontBytes = await loadFontBytes();
   const bodyFont = await pdf.embedFont(fontBytes.body, { subset: true });
   const bodyBold = await pdf.embedFont(fontBytes.bodyBold, { subset: true });
-  const soraTitleFont = await pdf.embedFont(fontBytes.title, { subset: false });
+  // Keep `subset: true`: embedded whole, pdf-lib writes no width for Sora's ff/ffi/ffl ligatures and leaves a gap after them.
+  const soraTitleFont = await pdf.embedFont(fontBytes.title, { subset: true });
 
   const print = resolvePrintOptions(fullDoc.print);
   const guests = renderOptions.tableGuests ?? null;

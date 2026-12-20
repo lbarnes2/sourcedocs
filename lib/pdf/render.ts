@@ -101,7 +101,8 @@ async function createDocWithFonts(): Promise<{ doc: PDFDocument } & EmbeddedPdfF
     doc.embedFont(bytes.body, { subset: true }),
     doc.embedFont(bytes.bodyBold, { subset: true })
   ]);
-  const title = await doc.embedFont(bytes.title, { subset: false });
+  // Keep `subset: true`: embedded whole, pdf-lib writes no width for Sora's ff/ffi/ffl ligatures and leaves a gap after them.
+  const title = await doc.embedFont(bytes.title, { subset: true });
   return { doc, body, bodyBold, title, titleBold: title };
 }
 
