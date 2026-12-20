@@ -9,6 +9,7 @@ import {
   bodyMetricsAtSize,
   breakMultilineText,
   breakSignageTitleIntoLines,
+  hasLineBreak,
   computeLogoPlacement,
   createDocWithFonts,
   drawSignageBorder,
@@ -331,7 +332,12 @@ type ColumnContent = {
 const MIN_LABEL_SIZE = 9;
 
 /** What one fitting attempt tolerates: split words, and how many lines the heading may wrap to. */
-type FitRules = { allowSplit: boolean; maxHeadingLines: number };
+type FitRules = {
+  allowSplit: boolean;
+  maxHeadingLines: number;
+  /** Shrink the heading (down to half size) so the author's own lines don't wrap any further. */
+  keepTypedLines?: boolean;
+};
 
 /**
  * Builds one column at scale `s` (1 = preferred size) for width `colW`, or null when the result breaks `rules`.
@@ -370,9 +376,16 @@ function buildColumn(
   }
 
   if (include.heading && spec.heading.trim()) {
-    const size = Math.min(130, unit * 0.16) * s;
+    const fullSize = Math.min(130, unit * 0.16) * s;
     const text = fitTextToFont(spec.heading.trim(), fonts.title);
-    const lines = breakSignageTitleIntoLines(text, (t) => textWidth(fonts.title, t, size), colW, onSplit);
+    let size = fullSize;
+    if (rules.keepTypedLines) {
+      const widest = Math.max(...text.split("\n").map((line) => textWidth(fonts.title, line.trim(), 1)));
+      // A hair under the exact fit, so rounding can't wrap the widest line.
+      size = Math.min(fullSize, (colW / widest) * 0.999);
+      if (size < fullSize / 2) return null;
+    }
+    const lines = breakMultilineText(text, (t) => textWidth(fonts.title, t, size), colW, onSplit);
     if (lines.length > rules.maxHeadingLines) return null;
     blocks.push(textBlock(page, lines, { font: fonts.title, size, color: palette.heading, metrics: titleMetricsAtSize }));
   }
@@ -441,8 +454,9 @@ function buildColumn(
  * Largest scale (≤ 1) at which the column fits `maxH`. Prefers a heading of at most three lines with no split
  * words — a short heading in a tall column would otherwise stay huge and stack one word per line.
  */
-function fitColumn(build: (s: number, rules: FitRules) => Block | null, maxH: number): Block {
+function fitColumn(build: (s: number, rules: FitRules) => Block | null, maxH: number, typedLines: boolean): Block {
   const passes: (FitRules & { minScale: number })[] = [
+    ...(typedLines ? [{ allowSplit: false, maxHeadingLines: Infinity, keepTypedLines: true, minScale: 0.6 }] : []),
     // Keeping a long heading to three lines isn't worth shrinking everything else on the sign with it.
     { allowSplit: false, maxHeadingLines: 3, minScale: 0.6 },
     { allowSplit: false, maxHeadingLines: Infinity, minScale: 0.2 },
@@ -547,6 +561,7 @@ export async function renderGeneralSignPdf(
     const contentW = innerW - 2 * pad;
     const availH = contentTop - contentBottom;
 
+    const typedLines = hasLineBreak(spec.heading);
     const hasVisual = spec.symbols.length > 0 || Boolean(spec.wifi?.showQr);
     const hasText = Boolean(spec.heading.trim() || spec.body?.trim() || spec.wifi || spec.arrow !== "none");
     const all: ColumnContent = { symbols: true, qr: true, heading: true, body: true, wifi: true, arrow: true };
@@ -561,14 +576,14 @@ export async function renderGeneralSignPdf(
       const gutter = contentW * 0.06;
       const leftInclude: ColumnContent = { symbols: true, qr: true, heading: false, body: false, wifi: false, arrow: false };
       const rightInclude: ColumnContent = { symbols: false, qr: false, heading: true, body: true, wifi: true, arrow: true };
-      const left = fitColumn((s, r) => buildColumn(page, spec, leftInclude, fonts, palette, unit, contentW * 0.4, s, r), availH);
+      const left = fitColumn((s, r) => buildColumn(page, spec, leftInclude, fonts, palette, unit, contentW * 0.4, s, r), availH, typedLines);
       const rightW = contentW - left.width - gutter;
-      const right = fitColumn((s, r) => buildColumn(page, spec, rightInclude, fonts, palette, unit, rightW, s, r), availH);
+      const right = fitColumn((s, r) => buildColumn(page, spec, rightInclude, fonts, palette, unit, rightW, s, r), availH, typedLines);
       const startX = contentLeft + (contentW - (left.width + gutter + right.width)) / 2;
       placeColumn(left, startX + left.width / 2);
       placeColumn(right, startX + left.width + gutter + right.width / 2);
     } else {
-      const col = fitColumn((s, r) => buildColumn(page, spec, all, fonts, palette, unit, contentW, s, r), availH);
+      const col = fitColumn((s, r) => buildColumn(page, spec, all, fonts, palette, unit, contentW, s, r), availH, typedLines);
       placeColumn(col, contentLeft + contentW / 2);
     }
   }

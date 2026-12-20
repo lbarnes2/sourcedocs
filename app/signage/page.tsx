@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Download, MonitorPlay, Plus, Signpost, X } from "lucide-react";
 import { ArrowSymbolPicker } from "./ArrowSymbolPicker";
+import { TITLE_BREAK_HINT, TitleInput } from "./TitleInput";
+import { titleOnOneLine } from "@/lib/signage/titleText";
 import { GeneralSignTab } from "./GeneralSignTab";
 import { SendToScreenDialog, type SendablePage } from "./SendToScreenDialog";
 import { PackSummary } from "./SignPackEditor";
@@ -120,12 +122,12 @@ function SecondEventBlock({
         </button>
       </div>
       <div className="form-grid form-grid--3">
-        <Field label="Event name" className="span-2">
-          <input
+        <Field label="Event name" hint={TITLE_BREAK_HINT} className="span-2">
+          <TitleInput
             value={value.eventName}
             maxLength={limits.MAX_EVENT_NAME_CHARS}
             placeholder={namePlaceholder}
-            onChange={(e) => onChange({ eventName: e.target.value })}
+            onChange={(eventName) => onChange({ eventName })}
           />
         </Field>
         <Field label="Arrow" as="div">
@@ -417,7 +419,7 @@ export default function SignagePage() {
           }
         }
       } else {
-        const fallbackName = `signage-${packEventName.trim()}`;
+        const fallbackName = `signage-${titleOnOneLine(packEventName)}`;
         if (packOutputFormat === "png") {
           await downloadPdfBlobAsPngs(await r.blob(), fallbackName);
         } else {
@@ -483,7 +485,7 @@ export default function SignagePage() {
       if (!r.ok) {
         throw new Error(await readResponseError(r, "Generation failed."));
       }
-      const fallbackName = `signage-${adhocEventName.trim()}`;
+      const fallbackName = `signage-${titleOnOneLine(adhocEventName)}`;
       if (adhocOutputFormat === "png") {
         await downloadPdfBlobAsPngs(await r.blob(), fallbackName);
       } else {
@@ -514,7 +516,7 @@ export default function SignagePage() {
       return;
     }
     const body = adhocRequestBody("16:9");
-    const names = [adhocEventName.trim(), ...(adhocDual ? [adhocEventName2.trim()] : [])].join(" / ");
+    const names = [adhocEventName, ...(adhocDual ? [adhocEventName2] : [])].map(titleOnOneLine).join(" / ");
     setError("");
     setSendDialog({
       title: `Single sign: ${names}`,
@@ -532,7 +534,7 @@ export default function SignagePage() {
     const body = packRequestBody();
     setError("");
     setSendDialog({
-      title: `${savedProfile?.name ?? "Sign pack"}: ${packEventName.trim()}`,
+      title: `${savedProfile?.name ?? "Sign pack"}: ${titleOnOneLine(packEventName)}`,
       pages: packScreenPages,
       loadPdf: async () => {
         const data = (await (await fetchSignPdf(body)).json()) as { pdfs?: Array<{ fileSuffix: string; base64: string }> };
@@ -630,8 +632,8 @@ export default function SignagePage() {
               ) : null}
             </div>
           </Field>
-          <Field label="Event name">
-            <input value={packEventName} maxLength={limits.MAX_EVENT_NAME_CHARS} onChange={(e) => setPackEventName(e.target.value)} placeholder="e.g. Smith Wedding" />
+          <Field label="Event name" hint={TITLE_BREAK_HINT}>
+            <TitleInput value={packEventName} maxLength={limits.MAX_EVENT_NAME_CHARS} onChange={setPackEventName} placeholder="e.g. Smith Wedding" />
           </Field>
           <Field label={<>Event date <span className="optional">(optional)</span></>}>
             <input
@@ -740,8 +742,8 @@ export default function SignagePage() {
       <Section title="What the sign says">
         <div className="stack">
           <div className="form-grid form-grid--3">
-            <Field label="Event name" className="span-2">
-              <input value={adhocEventName} maxLength={limits.MAX_EVENT_NAME_CHARS} onChange={(e) => setAdhocEventName(e.target.value)} placeholder="e.g. Smith Wedding" />
+            <Field label="Event name" hint={TITLE_BREAK_HINT} className="span-2">
+              <TitleInput value={adhocEventName} maxLength={limits.MAX_EVENT_NAME_CHARS} onChange={setAdhocEventName} placeholder="e.g. Smith Wedding" />
             </Field>
             <Field label="Arrow" as="div">
               <ArrowSymbolPicker value={adhocArrow} onChange={setAdhocArrow} disabled={busy} aria-label="Arrow" />

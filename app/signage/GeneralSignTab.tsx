@@ -6,12 +6,14 @@ import { ArrowSymbolPicker } from "./ArrowSymbolPicker";
 import { GeneralSignTemplates } from "./GeneralSignTemplates";
 import { SendToScreenDialog } from "./SendToScreenDialog";
 import { SymbolPicker } from "./SymbolPicker";
+import { TITLE_BREAK_HINT, TitleInput } from "./TitleInput";
 import { LogoPicker } from "@/app/components/LogoPicker";
 import { Callout, ColorField, Field, Modal, Section, Segmented, Switch } from "@/app/components/ui";
 import { defaultSignageTheme } from "@/lib/defaults";
 import { readResponseError } from "@/lib/http/readError";
 import { PAPER_SIZE_OPTIONS, pdfPageDimensions } from "@/lib/paperSizes";
 import { downloadBlob, downloadPdfBlobAsPngs, pdfBlobToPngPages } from "@/lib/pdf/pdfToPngExport";
+import { titleOnOneLine } from "@/lib/signage/titleText";
 import type { SignSymbolId } from "@/lib/signage/symbols";
 import * as limits from "@/lib/validation/limits";
 import type {
@@ -218,7 +220,7 @@ export function GeneralSignTab({
   }
 
   function openSaveAs() {
-    const fromHeading = heading.trim().slice(0, limits.MAX_GENERAL_SIGN_TEMPLATE_LABEL_CHARS);
+    const fromHeading = titleOnOneLine(heading).slice(0, limits.MAX_GENERAL_SIGN_TEMPLATE_LABEL_CHARS);
     setSaveAsName(
       fromHeading && fromHeading !== selectedTemplate?.label ? fromHeading : selectedTemplate ? `${selectedTemplate.label} (copy)` : ""
     );
@@ -372,11 +374,11 @@ export function GeneralSignTab({
               <SymbolPicker value={symbols} onChange={setSymbols} disabled={busy} />
             </Field>
             <div className="form-grid form-grid--3">
-              <Field label="Heading" className="span-2">
-                <input
+              <Field label="Heading" hint={TITLE_BREAK_HINT} className="span-2">
+                <TitleInput
                   value={heading}
                   maxLength={limits.MAX_GENERAL_SIGN_HEADING_CHARS}
-                  onChange={(e) => setHeading(e.target.value)}
+                  onChange={setHeading}
                   placeholder="e.g. Toilets"
                 />
               </Field>
@@ -578,8 +580,8 @@ export function GeneralSignTab({
       ) : null}
       {sendJson ? (
         <SendToScreenDialog
-          title={`General sign: ${heading.trim() || "Untitled"}`}
-          pages={[{ pageNumber: 1, label: heading.trim() || "Sign", orientation }]}
+          title={`General sign: ${titleOnOneLine(heading) || "Untitled"}`}
+          pages={[{ pageNumber: 1, label: titleOnOneLine(heading) || "Sign", orientation }]}
           loadPdf={async () => (await fetchPdf(sendJson)).blob()}
           onClose={() => setSendJson(null)}
         />

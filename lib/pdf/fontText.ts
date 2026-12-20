@@ -68,7 +68,8 @@ export function dropUndrawableEmoji(text: string, fonts: PDFFont[]): string {
 /** True when `font` can draw every character of `text` once {@link fitTextToFont} fallbacks are applied. */
 export function fontCanDraw(text: string, font: PDFFont): boolean {
   const has = characterSetOf(font);
-  return Array.from(fitTextToFont(text, font)).every((c) => has.has(c.codePointAt(0)!));
+  // Line breaks are laid out, not drawn, so a font needn't have them.
+  return Array.from(fitTextToFont(text.replace(/[\r\n]/g, ""), font)).every((c) => has.has(c.codePointAt(0)!));
 }
 
 /**

@@ -574,6 +574,15 @@ textarea {
   line-height: 1.45;
 }
 
+/* Matches a one-line input until a line break (or a long title) makes it grow. */
+.title-input {
+  display: block;
+  min-height: var(--control-h);
+  padding-block: 6px;
+  resize: none;
+  field-sizing: content;
+}
+
 input::placeholder,
 textarea::placeholder {
   color: var(--ink-faint);
