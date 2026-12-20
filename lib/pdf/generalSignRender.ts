@@ -2,7 +2,7 @@ import QRCode from "qrcode";
 import { type PDFFont, type PDFImage, type PDFPage, rgb } from "pdf-lib";
 import { embedRasterBytes } from "@/lib/pdf/imageFormat";
 import { hexToRgb } from "@/lib/pdf/color";
-import { fitTextToFont, titleFontFor } from "@/lib/pdf/fontText";
+import { dropUndrawableEmoji, fitTextToFont, textWidth, titleFontFor } from "@/lib/pdf/fontText";
 import { drawLucideIconStroke } from "@/lib/pdf/lucidePdfDraw";
 import {
   INNER_BORDER_INSET,
@@ -287,13 +287,13 @@ type TextStyle = { font: PDFFont; size: number; color: Rgb; metrics: (s: number)
 
 function textBlock(page: PDFPage, lines: string[], style: TextStyle): Block {
   const { capH, desc, lineHeight } = style.metrics(style.size);
-  const width = Math.max(0, ...lines.map((l) => style.font.widthOfTextAtSize(l, style.size)));
+  const width = Math.max(0, ...lines.map((l) => textWidth(style.font, l, style.size)));
   return {
     height: capH + (lines.length - 1) * lineHeight + desc,
     width,
     draw: (cx, topY) => {
       lines.forEach((line, i) => {
-        const lw = style.font.widthOfTextAtSize(line, style.size);
+        const lw = textWidth(style.font, line, style.size);
         page.drawText(line, { x: cx - lw / 2, y: topY - capH - i * lineHeight, font: style.font, size: style.size, color: style.color });
       });
     }
@@ -326,6 +326,9 @@ type ColumnContent = {
   wifi: boolean;
   arrow: boolean;
 };
+
+/** Smallest size for the Wi-Fi labels and QR caption, which would otherwise shrink past reading on a busy sign. */
+const MIN_LABEL_SIZE = 9;
 
 /** What one fitting attempt tolerates: split words, and how many lines the heading may wrap to. */
 type FitRules = { allowSplit: boolean; maxHeadingLines: number };
@@ -369,27 +372,29 @@ function buildColumn(
   if (include.heading && spec.heading.trim()) {
     const size = Math.min(130, unit * 0.16) * s;
     const text = fitTextToFont(spec.heading.trim(), fonts.title);
-    const lines = breakSignageTitleIntoLines(text, (t) => fonts.title.widthOfTextAtSize(t, size), colW, onSplit);
+    const lines = breakSignageTitleIntoLines(text, (t) => textWidth(fonts.title, t, size), colW, onSplit);
     if (lines.length > rules.maxHeadingLines) return null;
     blocks.push(textBlock(page, lines, { font: fonts.title, size, color: palette.heading, metrics: titleMetricsAtSize }));
   }
 
   if (include.body && spec.body?.trim()) {
     const size = unit * 0.058 * s;
-    const lines = breakMultilineText(spec.body, (t) => fonts.body.widthOfTextAtSize(t, size), colW, onSplit);
+    const lines = breakMultilineText(spec.body, (t) => textWidth(fonts.body, t, size), colW, onSplit);
     // Messages can be a full paragraph (e.g. a photography disclaimer), so give them paragraph leading.
     const paragraphMetrics = (sz: number) => ({ ...bodyMetricsAtSize(sz), lineHeight: sz * 1.3 });
     blocks.push(textBlock(page, lines, { font: fonts.body, size, color: palette.body, metrics: paragraphMetrics }));
   }
 
   if (include.wifi && spec.wifi) {
-    const labelSize = unit * 0.034 * s;
     const valueSize = unit * 0.072 * s;
+    const labelSize = Math.max(unit * 0.034 * s, Math.min(MIN_LABEL_SIZE, valueSize));
     const fields: [string, string][] = [["Network", spec.wifi.network]];
     if (spec.wifi.security !== "nopass" && spec.wifi.password) fields.push(["Password", spec.wifi.password]);
     const rows = fields.map(([label, value]) => {
       // Network names and passwords print exactly; one too long for the column is split by character as a last resort.
-      const valueLines = breakSignageTitleIntoLines(value, (t) => fonts.bodyBold.widthOfTextAtSize(t, valueSize), colW, onSplit);
+      // (Wrapping also runs double spaces together, so it's only used when the value doesn't fit on one line.)
+      const measure = (t: string) => textWidth(fonts.bodyBold, t, valueSize);
+      const valueLines = measure(value) <= colW ? [value] : breakSignageTitleIntoLines(value, measure, colW, onSplit);
       return stack(
         [
           textBlock(page, [label], { font: fonts.body, size: labelSize, color: palette.emphasis, metrics: bodyMetricsAtSize }),
@@ -405,7 +410,7 @@ function buildColumn(
 
   if (include.qr && spec.wifi?.showQr) {
     const q = Math.min(unit * 0.3 * s, colW);
-    const captionSize = unit * 0.03 * s;
+    const captionSize = Math.max(unit * 0.03 * s, Math.min(MIN_LABEL_SIZE, unit * 0.072 * s));
     const payload = wifiQrPayload(spec.wifi);
     const caption = textBlock(page, ["Scan to join"], {
       font: fonts.body,
@@ -437,18 +442,19 @@ function buildColumn(
  * words — a short heading in a tall column would otherwise stay huge and stack one word per line.
  */
 function fitColumn(build: (s: number, rules: FitRules) => Block | null, maxH: number): Block {
-  const passes: FitRules[] = [
-    { allowSplit: false, maxHeadingLines: 3 },
-    { allowSplit: false, maxHeadingLines: Infinity },
-    { allowSplit: true, maxHeadingLines: Infinity }
+  const passes: (FitRules & { minScale: number })[] = [
+    // Keeping a long heading to three lines isn't worth shrinking everything else on the sign with it.
+    { allowSplit: false, maxHeadingLines: 3, minScale: 0.6 },
+    { allowSplit: false, maxHeadingLines: Infinity, minScale: 0.2 },
+    { allowSplit: true, maxHeadingLines: Infinity, minScale: 0.2 }
   ];
   for (const rules of passes) {
-    for (let s = 1; s >= 0.2; s -= 0.02) {
+    for (let s = 1; s >= rules.minScale; s -= 0.02) {
       const col = build(s, rules);
       if (col && col.height <= maxH) return col;
     }
   }
-  return build(0.2, passes[2]!)!;
+  return build(0.2, passes[passes.length - 1]!)!;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -466,7 +472,14 @@ export async function renderGeneralSignPdf(
   const venueImg: PDFImage | null = options.venueBytes ? await embedRasterBytes(doc, options.venueBytes.bytes) : null;
   const clientImg: PDFImage | null = options.clientBytes ? await embedRasterBytes(doc, options.clientBytes.bytes) : null;
 
-  for (const spec of pages) {
+  for (const rawSpec of pages) {
+    const line = (s: string | undefined) => (s ? fitTextToFont(dropUndrawableEmoji(s, [body]), body) : s);
+    const spec: GeneralSignPageInput = {
+      ...rawSpec,
+      heading: dropUndrawableEmoji(rawSpec.heading, [sora, bodyBold]),
+      body: line(rawSpec.body),
+      footer: line(rawSpec.footer)
+    };
     const [pageWidth, pageHeight] = signagePageDimensions(spec.paperSize, spec.orientation);
     const page = doc.addPage([pageWidth, pageHeight]);
     const palette = paletteFor(spec.tone, spec.theme);
@@ -520,10 +533,10 @@ export async function renderGeneralSignPdf(
     if (logoBottoms.length) contentTop = Math.min(contentTop, Math.min(...logoBottoms) - mmToPt(8));
 
     let contentBottom = innerBottom + band + pad;
-    const footerText = spec.footer?.trim() ? fitTextToFont(spec.footer.trim(), body) : "";
+    const footerText = spec.footer?.trim() ?? "";
     if (footerText) {
       const size = Math.min(22, Math.max(11, unit * 0.028));
-      const lines = breakSignageTitleIntoLines(footerText, (t) => body.widthOfTextAtSize(t, size), innerW - 2 * pad).slice(0, 2);
+      const lines = breakSignageTitleIntoLines(footerText, (t) => textWidth(body, t, size), innerW - 2 * pad).slice(0, 2);
       const footer = textBlock(page, lines, { font: body, size, color: palette.body, metrics: bodyMetricsAtSize });
       const footerBottom = innerBottom + band + pad * 0.7;
       footer.draw(pageWidth / 2, footerBottom + footer.height);

@@ -196,6 +196,7 @@ export default function SignagePage() {
   const [tab, setTab] = useState<SignageTab>("pack");
   const [profiles, setProfiles] = useState<VenueSignageProfile[]>([]);
   const [loading, setLoading] = useState(true);
+  const [packsFailed, setPacksFailed] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -263,8 +264,10 @@ export default function SignagePage() {
       if (!r.ok) throw new Error("bad status");
       const data = (await r.json()) as { profiles: VenueSignageProfile[] };
       setProfiles(data.profiles);
+      setPacksFailed(false);
       return data.profiles;
     } catch {
+      setPacksFailed(true);
       setError("Failed to load venue sign packs.");
       return undefined;
     }
@@ -315,6 +318,10 @@ export default function SignagePage() {
     setPackPrimary(p.theme.primaryColor);
     setPackAccent(p.theme.accentColor);
     setPackText(p.theme.textColor);
+    // These were typed for the pack being left: another venue or room must not print them.
+    setPackVenueOverride("");
+    setPackSubVenueOverride("");
+    setPackVenueKey("");
   }
 
   function removeAdhocSecondEvent() {
@@ -569,7 +576,22 @@ export default function SignagePage() {
   );
 
   /* ------------------------------ Sign pack tab ----------------------------- */
-  const packTab = !profiles.length ? (
+  const packTab = packsFailed && !profiles.length ? (
+    <Section>
+      <div className="empty-state">
+        <span className="empty-state-icon">
+          <Signpost size={20} aria-hidden />
+        </span>
+        <div>
+          <strong>Couldn&apos;t load sign packs</strong>
+          <div>Check your connection, then try again.</div>
+        </div>
+        <button type="button" className="btn-primary" onClick={() => void loadProfiles()}>
+          Try again
+        </button>
+      </div>
+    </Section>
+  ) : !profiles.length ? (
     <Section>
       <div className="empty-state">
         <span className="empty-state-icon">
@@ -609,7 +631,7 @@ export default function SignagePage() {
             </div>
           </Field>
           <Field label="Event name">
-            <input value={packEventName} onChange={(e) => setPackEventName(e.target.value)} placeholder="e.g. Smith Wedding" />
+            <input value={packEventName} maxLength={limits.MAX_EVENT_NAME_CHARS} onChange={(e) => setPackEventName(e.target.value)} placeholder="e.g. Smith Wedding" />
           </Field>
           <Field label={<>Event date <span className="optional">(optional)</span></>}>
             <input
@@ -719,7 +741,7 @@ export default function SignagePage() {
         <div className="stack">
           <div className="form-grid form-grid--3">
             <Field label="Event name" className="span-2">
-              <input value={adhocEventName} onChange={(e) => setAdhocEventName(e.target.value)} placeholder="e.g. Smith Wedding" />
+              <input value={adhocEventName} maxLength={limits.MAX_EVENT_NAME_CHARS} onChange={(e) => setAdhocEventName(e.target.value)} placeholder="e.g. Smith Wedding" />
             </Field>
             <Field label="Arrow" as="div">
               <ArrowSymbolPicker value={adhocArrow} onChange={setAdhocArrow} disabled={busy} aria-label="Arrow" />

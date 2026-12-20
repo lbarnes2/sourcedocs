@@ -29,9 +29,12 @@ export function GeneralSignTemplates({ templates, selectedId, onSelect, onSaveLi
     void onSaveList(next);
   }
 
-  function rename(index: number, label: string) {
-    const trimmed = label.trim();
-    if (!trimmed || trimmed === templates[index]!.label) return;
+  function rename(index: number, input: HTMLInputElement) {
+    const current = templates[index]!.label;
+    const trimmed = input.value.trim();
+    // A name can't be blank: put the old one back rather than leave an empty box.
+    input.value = trimmed || current;
+    if (!trimmed || trimmed === current) return;
     void onSaveList(templates.map((t, i) => (i === index ? { ...t, label: trimmed } : t)));
   }
 
@@ -50,7 +53,7 @@ export function GeneralSignTemplates({ templates, selectedId, onSelect, onSaveLi
           : "Pick a template, then change anything you like."
       }
       actions={
-        <button type="button" className="btn-ghost" onClick={() => setEditing((e) => !e)} disabled={busy}>
+        <button type="button" className="btn-ghost" onClick={() => setEditing((e) => !e)} disabled={busy && !editing}>
           {editing ? "Done" : (
             <>
               <Pencil size={14} aria-hidden /> Edit templates
@@ -73,7 +76,7 @@ export function GeneralSignTemplates({ templates, selectedId, onSelect, onSaveLi
                   defaultValue={t.label}
                   maxLength={limits.MAX_GENERAL_SIGN_TEMPLATE_LABEL_CHARS}
                   aria-label={`Name of ${t.label}`}
-                  onBlur={(e) => rename(i, e.target.value)}
+                  onBlur={(e) => rename(i, e.target)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") e.currentTarget.blur();
                   }}

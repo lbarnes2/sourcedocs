@@ -54,6 +54,17 @@ export function fitTextToFont(text: string, font: PDFFont): string {
     .join("");
 }
 
+const EMOJI_PARTS = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u200d\ufe0f\u20e3]/gu;
+
+/**
+ * Takes out emoji that none of `fonts` can draw. They'd print as a blank that pushes centred text to one
+ * side, and one in a title would switch the whole title to the fallback font for nothing.
+ */
+export function dropUndrawableEmoji(text: string, fonts: PDFFont[]): string {
+  const kept = text.replace(EMOJI_PARTS, (c) => (fonts.some((f) => characterSetOf(f).has(c.codePointAt(0)!)) ? c : ""));
+  return kept === text ? text : kept.replace(/ {2,}/g, " ").trim();
+}
+
 /** True when `font` can draw every character of `text` once {@link fitTextToFont} fallbacks are applied. */
 export function fontCanDraw(text: string, font: PDFFont): boolean {
   const has = characterSetOf(font);
@@ -66,4 +77,18 @@ export function fontCanDraw(text: string, font: PDFFont): boolean {
  */
 export function titleFontFor(texts: string[], title: PDFFont, fallback: PDFFont): PDFFont {
   return texts.every((t) => fontCanDraw(t, title)) ? title : fallback;
+}
+
+const widthsByFont = new WeakMap<PDFFont, Map<string, number>>();
+
+/**
+ * Width of `text` at `size`, measuring each piece of text only once per font. Fitting a sign tries many sizes
+ * over the same words, and shaping the text is by far the slowest part; widths simply scale with the size.
+ */
+export function textWidth(font: PDFFont, text: string, size: number): number {
+  let widths = widthsByFont.get(font);
+  if (!widths) widthsByFont.set(font, (widths = new Map()));
+  let per1000 = widths.get(text);
+  if (per1000 === undefined) widths.set(text, (per1000 = font.widthOfTextAtSize(text, 1000)));
+  return per1000 * (size / 1000);
 }

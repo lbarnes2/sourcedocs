@@ -138,6 +138,7 @@ export function SendToScreenDialog({
   async function send() {
     if (!pdf || !chosen.length || !selected.length) return;
     setError("");
+    let sent = 0;
     try {
       let updated: SignageScreen[] = [];
       for (const [i, page] of chosen.entries()) {
@@ -146,12 +147,21 @@ export function SendToScreenDialog({
         const label = pages.length > 1 ? `${title} · ${page.label}` : title;
         // Replacing with several signs: the first replaces, the rest join it.
         updated = await sendPictureToScreens(picture, selected, label, mode === "replace" && i > 0 ? "add" : mode);
+        sent += 1;
       }
       writeStored(LAST_SCREENS_KEY, selected);
       writeStored(LAST_MODE_KEY, mode);
       setDone(updated);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not send to the screen.");
+      const reason = e instanceof Error ? e.message : "Could not send to the screen.";
+      if (sent > 0) {
+        // Leave only the signs that didn't go, so trying again doesn't put the others up twice (or take them off).
+        setPageNumbers(chosen.slice(sent).map((p) => p.pageNumber));
+        setMode("add");
+        setError(`${sent} of ${chosen.length} signs went up, then: ${reason} The rest are still chosen, so you can try again.`);
+      } else {
+        setError(reason);
+      }
     } finally {
       setProgress(null);
     }
@@ -177,7 +187,7 @@ export function SendToScreenDialog({
         <div className="stack stack--sm">
           <p>
             {signs} will show on {done.map((s) => s.name).join(", ")} within about 30 seconds
-            {mode === "add" ? ", in turn with the other slides" : ""}.
+            {done.some((s) => s.slides.length > chosen.length) ? ", in turn with the other slides" : ""}.
           </p>
           {mode === "add" ? (
             <ul className="screen-help">

@@ -198,7 +198,8 @@ export function SlidesEditor({
               onChange={(e) => setSeconds(e.target.value)}
               onBlur={commitSeconds}
               onKeyDown={(e) => {
-                if (e.key === "Enter") commitSeconds();
+                // Leaving the box saves it; saving here as well would do it twice.
+                if (e.key === "Enter") e.currentTarget.blur();
               }}
             />
           </Field>
