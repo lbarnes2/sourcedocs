@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ImagePlus, MapPinned, Star, Trash2 } from "lucide-react";
+import { ImagePlus, MapPinned, SquareDashed, Star, Trash2 } from "lucide-react";
 import { Callout, Disclosure, Field, PageHeader, Section, Switch, Toasts } from "@/app/components/ui";
 import { ChairSettings } from "@/app/settings/ChairSettings";
 import { FurnitureSettings } from "@/app/settings/FurnitureSettings";
 import { VenueDetailSettings } from "@/app/settings/VenueDetailSettings";
+import { PosterMarginsEditor, clearAreaStyle } from "@/app/settings/PosterMarginsEditor";
+import { type PosterMargins, isDefaultPosterMargins, posterMarginsFor } from "@/lib/displayBackgrounds/margins";
 import { readResponseError } from "@/lib/http/readError";
 import { LOGO_UPLOAD_ACCEPT } from "@/lib/logos/logoUpload";
 import { MAX_BUFFET_ALLERGEN_STATEMENT_CHARS } from "@/lib/validation/limits";
@@ -48,6 +50,7 @@ export default function SettingsPage() {
   const [busy, setBusy] = useState<"contact" | "statement" | "upload" | "mazemap" | null>(null);
   const [mazemapLink, setMazemapLink] = useState("");
   const [workingKey, setWorkingKey] = useState<string | null>(null);
+  const [editingMarginsKey, setEditingMarginsKey] = useState<string | null>(null);
   const [uploadWarning, setUploadWarning] = useState("");
   const [error, setError] = useState("");
 
@@ -126,6 +129,36 @@ export default function SettingsPage() {
     }
   }
 
+  async function setSignDefault(key: string | null) {
+    if (!savedApp) return;
+    setError("");
+    try {
+      const saved = await putAppSettings({ ...savedApp, defaultSignBackgroundKey: key });
+      setSavedApp(saved);
+      setApp((a) => (a ? { ...a, defaultSignBackgroundKey: saved.defaultSignBackgroundKey } : a));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not change what signs print on.");
+    }
+  }
+
+  /** Throws so the editor stays open when saving fails. */
+  async function saveMargins(key: string, margins: PosterMargins) {
+    if (!savedApp) return;
+    setError("");
+    const posterMargins = { ...savedApp.posterMargins };
+    /* A poster on the default band keeps no entry, so a later change to the default reaches it. */
+    if (isDefaultPosterMargins(margins)) delete posterMargins[key];
+    else posterMargins[key] = margins;
+    try {
+      const saved = await putAppSettings({ ...savedApp, posterMargins });
+      setSavedApp(saved);
+      setApp((a) => (a ? { ...a, posterMargins: saved.posterMargins } : a));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save the clear area.");
+      throw e;
+    }
+  }
+
   async function uploadBackground(file: File) {
     setBusy("upload");
     setError("");
@@ -147,9 +180,15 @@ export default function SettingsPage() {
 
   async function deleteBackground(item: BackgroundItem) {
     const isDefault = savedApp?.defaultDisplayBackgroundKey === item.key;
-    const message = isDefault
-      ? `Delete “${item.label}”? It's the default, so the built-in water background becomes the default again. Saved menus that chose it will use the default.`
-      : `Delete “${item.label}”? Saved menus that chose it will use the default instead.`;
+    const signDefault = savedApp?.defaultSignBackgroundKey === item.key;
+    const message = [
+      `Delete “${item.label}”?`,
+      isDefault ? "It's the menu default, so the built-in water poster becomes the default again." : "",
+      signDefault ? "It's what signs print on by default, so signs go back to the coloured border." : "",
+      "Saved menus that chose it will use the default instead."
+    ]
+      .filter(Boolean)
+      .join(" ");
     if (!window.confirm(message)) return;
     setWorkingKey(item.key);
     setError("");
@@ -160,7 +199,16 @@ export default function SettingsPage() {
       if (appRes.ok) {
         const fresh = (await appRes.json()) as AppSettings;
         setSavedApp(fresh);
-        setApp((a) => (a ? { ...a, defaultDisplayBackgroundKey: fresh.defaultDisplayBackgroundKey } : fresh));
+        setApp((a) =>
+          a
+            ? {
+                ...a,
+                defaultDisplayBackgroundKey: fresh.defaultDisplayBackgroundKey,
+                defaultSignBackgroundKey: fresh.defaultSignBackgroundKey,
+                posterMargins: fresh.posterMargins
+              }
+            : fresh
+        );
       }
       await loadBackgrounds();
     } catch (e) {
@@ -266,6 +314,7 @@ export default function SettingsPage() {
   }
 
   const builtin = backgrounds.find((b) => b.builtin);
+  const editingMargins = backgrounds.find((b) => b.key === editingMarginsKey) ?? null;
 
   return (
     <main className="page">
@@ -309,10 +358,10 @@ export default function SettingsPage() {
       <Section
         title={
           <>
-            Display menu backgrounds <span className="badge">{backgrounds.length}</span>
+            Empty Belly posters <span className="badge">{backgrounds.length}</span>
           </>
         }
-        description="Full-page “Empty Belly” posters printed behind the A4 buffet display menu. Menus use the default unless they pick another on the Buffet menus page."
+        description="Full-page posters printed behind A4 buffet and bar display menus, and behind portrait A4 and A3 signs that use one. Menus use the default unless they pick another on their own page."
         actions={
           <label className={`upload-button${busy === "upload" ? " upload-button--disabled" : ""}`}>
             <input
@@ -336,14 +385,32 @@ export default function SettingsPage() {
               {uploadWarning}
             </Callout>
           ) : null}
+          <Field
+            label="Signs print on"
+            hint="The default for event signs, sign packs and general signs; each sign can choose another. Posters only suit portrait A4 and A3 signs: landscape and 16:9 display signs always have the coloured border."
+          >
+            <select
+              value={savedApp?.defaultSignBackgroundKey ?? ""}
+              disabled={!savedApp}
+              onChange={(e) => void setSignDefault(e.target.value || null)}
+            >
+              <option value="">Coloured border</option>
+              {backgrounds.map((item) => (
+                <option key={item.key} value={item.key}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </Field>
           <div className="bg-grid">
             {backgrounds.map((item) => {
               const isDefault = savedApp?.defaultDisplayBackgroundKey === item.key;
+              const margins = posterMarginsFor(savedApp?.posterMargins, item.key);
               return (
                 <div key={item.key} className="library-tile">
                   <span className="bg-tile-img">
                     <img src={item.assetUrl} alt="" />
-                    <span className="bg-tile-band" aria-hidden />
+                    <span className="bg-tile-band" style={clearAreaStyle(margins)} aria-hidden />
                   </span>
                   <span className="bg-tile-label" title={item.label}>
                     {item.label}
@@ -359,10 +426,22 @@ export default function SettingsPage() {
                         className="btn-sm"
                         disabled={workingKey !== null || !savedApp}
                         onClick={() => void makeDefault(item.key)}
+                        title="Make this the default for display menus"
                       >
                         Make default
                       </button>
                     )}
+                    <span style={{ flex: 1 }} />
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn--sm"
+                      disabled={workingKey !== null || !savedApp}
+                      onClick={() => setEditingMarginsKey(item.key)}
+                      aria-label={`Adjust the clear area of ${item.label}`}
+                      title={isDefaultPosterMargins(margins) ? "Adjust the clear area" : "Adjust the clear area (changed from the default)"}
+                    >
+                      <SquareDashed size={14} />
+                    </button>
                     {item.builtin ? null : (
                       <button
                         type="button"
@@ -381,7 +460,9 @@ export default function SettingsPage() {
             })}
           </div>
           <p className="text-muted text-sm" style={{ margin: 0 }}>
-            The dashed box on each preview shows where the menu text is printed.
+            The dashed box on each preview is the poster&apos;s clear area, where menus and signs are printed. Use{" "}
+            <SquareDashed size={12} aria-label="the clear area button" /> to move its edges for a poster with more or less
+            room in the middle.
           </p>
           <Disclosure label="Making a new Empty Belly poster">
             <ul className="spec-list">
@@ -392,7 +473,8 @@ export default function SettingsPage() {
               <li>
                 <strong>Clear area for the menu:</strong> keep a plain white or very pale band across the middle of the
                 page, from 18% to 82% of the height (about 54 mm in from the top and from the bottom). The menu is
-                printed there in black, with a 12 mm margin each side.
+                printed there in black, with a 12 mm margin each side. A poster with a bigger or smaller clear area
+                can have its box moved after uploading.
               </li>
               <li>
                 <strong>Artwork:</strong> put the decoration above and below that band. Run it right to the edges, with
@@ -525,6 +607,16 @@ export default function SettingsPage() {
       <FurnitureSettings saved={savedApp ? savedApp.furniture : undefined} onSave={saveFurniture} />
 
       <ChairSettings saved={savedApp ? savedApp.chairs : undefined} onSave={saveChairs} />
+
+      {editingMargins && savedApp ? (
+        <PosterMarginsEditor
+          label={editingMargins.label}
+          assetUrl={editingMargins.assetUrl}
+          initial={posterMarginsFor(savedApp.posterMargins, editingMargins.key)}
+          onSave={(m) => saveMargins(editingMargins.key, m)}
+          onClose={() => setEditingMarginsKey(null)}
+        />
+      ) : null}
 
       <Toasts>
         {error ? (

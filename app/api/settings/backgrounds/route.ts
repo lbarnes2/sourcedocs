@@ -37,11 +37,18 @@ export async function DELETE(request: Request) {
   }
   try {
     await deleteDisplayBackground(key);
-    /* Menus that chose this background fall back to the default when printed; the default itself goes back to the built-in. */
+    /* Menus and signs that chose this poster fall back to their defaults; a default that was this poster is reset. */
     const settings = await getAppSettings();
-    if (settings.defaultDisplayBackgroundKey === key) {
-      await saveAppSettings({ ...settings, defaultDisplayBackgroundKey: BUILTIN_DISPLAY_BACKGROUND_KEY });
-    }
+    const posterMargins = { ...settings.posterMargins };
+    delete posterMargins[key];
+    await saveAppSettings({
+      ...settings,
+      defaultDisplayBackgroundKey:
+        settings.defaultDisplayBackgroundKey === key ? BUILTIN_DISPLAY_BACKGROUND_KEY : settings.defaultDisplayBackgroundKey,
+      /* Signs go back to the coloured border. */
+      defaultSignBackgroundKey: settings.defaultSignBackgroundKey === key ? null : settings.defaultSignBackgroundKey,
+      posterMargins
+    });
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Delete failed.") }, { status: 400 });

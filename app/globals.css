@@ -3938,9 +3938,143 @@ button.list-item-title {
 /* The band the menu text is printed in (18%–82% of the height). */
 .bg-tile-band {
   position: absolute;
-  inset: 18% 6% 18% 6%;
+  inset: 18% 5.7% 18% 5.7%;
   border: 1px dashed rgb(220 38 38 / 0.7);
   pointer-events: none;
+}
+
+/* Clear-area editor for an Empty Belly poster */
+.poster-margins {
+  display: grid;
+  grid-template-columns: minmax(0, 340px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 700px) {
+  .poster-margins {
+    grid-template-columns: 1fr;
+  }
+}
+
+.poster-margins-stage {
+  position: relative;
+  aspect-ratio: 210 / 297;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--border);
+  user-select: none;
+  touch-action: none;
+}
+
+.poster-margins-stage img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+}
+
+.poster-margins-box {
+  position: absolute;
+  border: 1.5px dashed rgb(220 38 38 / 0.85);
+  /* Dims the artwork outside the clear area. */
+  box-shadow: 0 0 0 9999px rgb(16 24 40 / 0.18);
+}
+
+.poster-margins-handle {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.poster-margins-handle span {
+  display: block;
+  background: #fff;
+  border: 1.5px solid rgb(220 38 38);
+  border-radius: 999px;
+  box-shadow: var(--shadow-sm);
+}
+
+.poster-margins-handle:focus-visible span,
+.poster-margins-handle:hover span {
+  background: rgb(254 226 226);
+}
+
+.poster-margins-handle--top,
+.poster-margins-handle--bottom {
+  left: 0;
+  right: 0;
+  width: auto;
+  height: 18px;
+  cursor: ns-resize;
+}
+
+.poster-margins-handle--top {
+  top: -9px;
+}
+
+.poster-margins-handle--bottom {
+  bottom: -9px;
+}
+
+.poster-margins-handle--top span,
+.poster-margins-handle--bottom span {
+  width: 36px;
+  height: 8px;
+}
+
+.poster-margins-handle--left,
+.poster-margins-handle--right {
+  top: 0;
+  bottom: 0;
+  width: 18px;
+  height: auto;
+  cursor: ew-resize;
+}
+
+.poster-margins-handle--left {
+  left: -9px;
+}
+
+.poster-margins-handle--right {
+  right: -9px;
+}
+
+.poster-margins-handle--left span,
+.poster-margins-handle--right span {
+  width: 8px;
+  height: 36px;
+}
+
+.poster-margins-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.input-suffix {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.input-suffix input {
+  min-width: 0;
+  flex: 1;
+}
+
+.input-suffix span {
+  color: var(--ink-muted);
+  font-size: 0.85rem;
 }
 
 .bg-tile-foot {

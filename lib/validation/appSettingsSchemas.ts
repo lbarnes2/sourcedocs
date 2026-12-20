@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MAX_FURNITURE_ITEMS, MAX_FURNITURE_SEATS, MAX_FURNITURE_SIZE_M } from "@/lib/floorplans/furniture";
 import { MAX_CHAIR_TYPES } from "@/lib/floorplans/seating";
+import { MAX_POSTER_MARGIN, clampPosterMargins } from "@/lib/displayBackgrounds/margins";
 import { MAX_FIELD_LABEL_CHARS, MAX_FIELD_LABELS, cleanFieldLabels } from "@/lib/venues/fieldLabels";
 
 /** A list of suggested detail labels: tidied (no blanks or repeats) as it's saved. */
@@ -29,10 +30,19 @@ export const chairTypeSchema = z.object({
   depthM: z.number().finite().min(0.1).max(2)
 });
 
+const posterMargin = z.number().finite().min(0).max(MAX_POSTER_MARGIN);
+export const posterMarginsSchema = z
+  .object({ top: posterMargin, right: posterMargin, bottom: posterMargin, left: posterMargin })
+  .transform(clampPosterMargins);
+
 export const appSettingsSchema = z.object({
   contactPhone: z.string().max(100).transform((s) => s.trim()),
   contactWebsites: z.string().max(300).transform((s) => s.trim()),
   defaultDisplayBackgroundKey: z.string().min(1).max(512),
+  defaultSignBackgroundKey: z.string().min(1).max(512).nullable(),
+  posterMargins: z
+    .record(z.string().min(1).max(512), posterMarginsSchema)
+    .refine((m) => Object.keys(m).length <= 500, "Too many posters."),
   mazemap: z
     .object({
       link: z.string().trim().min(1).max(1_000),

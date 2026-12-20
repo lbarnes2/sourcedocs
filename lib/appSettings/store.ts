@@ -12,6 +12,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   contactPhone: "0117 428 4000",
   contactWebsites: "bristol.ac.uk/venues | bristol.ac.uk/catering",
   defaultDisplayBackgroundKey: BUILTIN_DISPLAY_BACKGROUND_KEY,
+  defaultSignBackgroundKey: null,
+  posterMargins: {},
   mazemap: null,
   furniture: null,
   chairs: null,

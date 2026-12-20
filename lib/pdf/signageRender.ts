@@ -26,9 +26,13 @@ import {
   type PDFFont,
   type PDFImage,
   type PDFPage,
+  concatTransformationMatrix,
+  popGraphicsState,
+  pushGraphicsState,
   radians,
   rgb
 } from "pdf-lib";
+import { type PosterMargins, posterClearBox, posterFitsSign } from "@/lib/displayBackgrounds/margins";
 import fontkit from "@pdf-lib/fontkit";
 import { dropUndrawableEmoji, fitTextToFont, textWidth, titleFontFor } from "@/lib/pdf/fontText";
 import { pdfPageDimensions } from "@/lib/paperSizes";
@@ -285,6 +289,58 @@ export async function createDocWithFonts(): Promise<SignagePdfFonts> {
 
 export function signagePageDimensions(paperSize: PaperSize, orientation: PaperOrientation): [number, number] {
   return pdfPageDimensions(paperSize, orientation);
+}
+
+/** An Empty Belly poster for signs, as given to the renderers. */
+export type SignPosterInput = { bytes: Uint8Array; margins: PosterMargins };
+
+/** A sign's drawing area: the whole page inside a coloured border, or a poster's clear area. */
+export type SignArea = {
+  /** Size of the area; everything drawn until `finish` is placed relative to its bottom-left corner. */
+  width: number;
+  height: number;
+  /** Margin to the area's edge, where the coloured border goes when there's no poster. */
+  margin: number;
+  onPoster: boolean;
+  finish: () => void;
+};
+
+/**
+ * Starts a sign page. Without a poster (or on paper a poster doesn't suit) the page is white and the sign is laid
+ * out across it as before; with one, the poster fills the page and the sign is laid out in its clear area, as
+ * if that were the page.
+ */
+export function beginSignPage(
+  page: PDFPage,
+  paperSize: PaperSize,
+  orientation: PaperOrientation,
+  poster: { image: PDFImage; margins: PosterMargins } | null
+): SignArea {
+  const { width, height } = page.getSize();
+  if (!poster || !posterFitsSign(paperSize, orientation)) {
+    page.drawRectangle({ x: 0, y: 0, width, height, color: rgb(1, 1, 1) });
+    return { width, height, margin: mmToPt(14), onPoster: false, finish: () => {} };
+  }
+  page.drawImage(poster.image, { x: 0, y: 0, width, height });
+  const clear = posterClearBox(poster.margins, width, height);
+  page.pushOperators(pushGraphicsState(), concatTransformationMatrix(1, 0, 0, 1, clear.x, clear.y));
+  return {
+    width: clear.width,
+    height: clear.height,
+    margin: 0,
+    onPoster: true,
+    finish: () => page.pushOperators(popGraphicsState())
+  };
+}
+
+/** Embeds a poster once for a whole document; null when there's none or it can't be read. */
+export async function embedSignPoster(
+  doc: PDFDocument,
+  poster: SignPosterInput | null | undefined
+): Promise<{ image: PDFImage; margins: PosterMargins } | null> {
+  if (!poster) return null;
+  const image = await embedRasterBytes(doc, poster.bytes);
+  return image ? { image, margins: poster.margins } : null;
 }
 
 export function drawSignageBorder(
@@ -1782,9 +1838,12 @@ export async function renderSignagePdf(
   options: {
     venueBytes?: { bytes: Uint8Array; contentType?: string } | null;
     clientBytes?: { bytes: Uint8Array; contentType?: string } | null;
+    /** Empty Belly poster to print portrait A4 and A3 signs on in place of the coloured border. */
+    poster?: SignPosterInput | null;
   }
 ): Promise<Uint8Array> {
   const { doc, title: soraTitle, body, bodyBold } = await createDocWithFonts();
+  const poster = await embedSignPoster(doc, options.poster);
   let venueImg: PDFImage | null = null;
   let clientImg: PDFImage | null = null;
   if (options.venueBytes) {
@@ -1797,8 +1856,9 @@ export async function renderSignagePdf(
 
   for (const rawSpec of pages) {
     const spec = printableSpec(rawSpec, { title: soraTitle, body, bodyBold });
-    const [pageWidth, pageHeight] = signagePageDimensions(spec.paperSize, spec.orientation);
-    const page = doc.addPage([pageWidth, pageHeight]);
+    const page = doc.addPage(signagePageDimensions(spec.paperSize, spec.orientation));
+    const area = beginSignPage(page, spec.paperSize, spec.orientation, poster);
+    const { width: pageWidth, height: pageHeight, margin } = area;
     const theme = spec.theme;
     const primary = hexToRgb(theme.primaryColor, "#012f43");
     const accent = hexToRgb(theme.accentColor, "#acc1cb");
@@ -1810,12 +1870,9 @@ export async function renderSignagePdf(
       bodyBold
     );
 
-    page.drawRectangle({ x: 0, y: 0, width: pageWidth, height: pageHeight, color: rgb(1, 1, 1) });
-
-    const margin = mmToPt(14);
     const borderW = pageWidth - 2 * margin;
     const borderH = pageHeight - 2 * margin;
-    drawSignageBorder(page, { x: margin, y: margin, width: borderW, height: borderH, primary, accent });
+    if (!area.onPoster) drawSignageBorder(page, { x: margin, y: margin, width: borderW, height: borderH, primary, accent });
 
     const logoBox = Math.min(mmToPt(42), borderW * 0.22);
     const logoPad = mmToPt(8);
@@ -2206,6 +2263,7 @@ export async function renderSignagePdf(
       const cx = pageWidth / 2;
       drawSignageLucideArrow(page, cx, layout.cy, layout.arrowSize, layout.arrow, primary);
     }
+    area.finish();
   }
 
   return new Uint8Array(await doc.save());

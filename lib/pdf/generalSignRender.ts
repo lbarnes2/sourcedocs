@@ -6,6 +6,8 @@ import { dropUndrawableEmoji, fitTextToFont, textWidth, titleFontFor } from "@/l
 import { drawLucideIconStroke } from "@/lib/pdf/lucidePdfDraw";
 import {
   INNER_BORDER_INSET,
+  type SignPosterInput,
+  beginSignPage,
   bodyMetricsAtSize,
   breakMultilineText,
   breakSignageTitleIntoLines,
@@ -14,6 +16,7 @@ import {
   createDocWithFonts,
   drawSignageBorder,
   drawSignageLucideArrow,
+  embedSignPoster,
   mmToPt,
   signagePageDimensions,
   titleMetricsAtSize
@@ -480,9 +483,12 @@ export async function renderGeneralSignPdf(
   options: {
     venueBytes?: { bytes: Uint8Array; contentType?: string } | null;
     clientBytes?: { bytes: Uint8Array; contentType?: string } | null;
+    /** Empty Belly poster to print portrait A4 and A3 signs on in place of the coloured border. */
+    poster?: SignPosterInput | null;
   }
 ): Promise<Uint8Array> {
   const { doc, title: sora, body, bodyBold } = await createDocWithFonts();
+  const poster = await embedSignPoster(doc, options.poster);
   const venueImg: PDFImage | null = options.venueBytes ? await embedRasterBytes(doc, options.venueBytes.bytes) : null;
   const clientImg: PDFImage | null = options.clientBytes ? await embedRasterBytes(doc, options.clientBytes.bytes) : null;
 
@@ -494,25 +500,25 @@ export async function renderGeneralSignPdf(
       body: line(rawSpec.body),
       footer: line(rawSpec.footer)
     };
-    const [pageWidth, pageHeight] = signagePageDimensions(spec.paperSize, spec.orientation);
-    const page = doc.addPage([pageWidth, pageHeight]);
+    const page = doc.addPage(signagePageDimensions(spec.paperSize, spec.orientation));
+    const area = beginSignPage(page, spec.paperSize, spec.orientation, poster);
+    const { width: pageWidth, height: pageHeight, margin } = area;
     const palette = paletteFor(spec.tone, spec.theme);
     const fonts: Fonts = { title: titleFontFor([spec.heading], sora, bodyBold), body, bodyBold };
     const unit = Math.min(pageWidth, pageHeight);
 
-    page.drawRectangle({ x: 0, y: 0, width: pageWidth, height: pageHeight, color: WHITE });
-
-    const margin = mmToPt(14);
     const borderW = pageWidth - 2 * margin;
     const borderH = pageHeight - 2 * margin;
-    drawSignageBorder(page, {
-      x: margin,
-      y: margin,
-      width: borderW,
-      height: borderH,
-      primary: palette.border,
-      accent: palette.borderAccent
-    });
+    if (!area.onPoster) {
+      drawSignageBorder(page, {
+        x: margin,
+        y: margin,
+        width: borderW,
+        height: borderH,
+        primary: palette.border,
+        accent: palette.borderAccent
+      });
+    }
 
     const innerLeft = margin + INNER_BORDER_INSET;
     const innerBottom = margin + INNER_BORDER_INSET;
@@ -586,6 +592,7 @@ export async function renderGeneralSignPdf(
       const col = fitColumn((s, r) => buildColumn(page, spec, all, fonts, palette, unit, contentW, s, r), availH, typedLines);
       placeColumn(col, contentLeft + contentW / 2);
     }
+    area.finish();
   }
 
   return new Uint8Array(await doc.save());

@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { type PosterMargins, posterClearBox } from "@/lib/displayBackgrounds/margins";
 import { embedRasterBytes } from "@/lib/pdf/imageFormat";
 import path from "node:path";
 import { PDFDocument, type PDFFont, type PDFImage, radians, rgb } from "pdf-lib";
@@ -208,13 +209,16 @@ function packDisplayColumns(blocks: DisplayBlock[], maxColumns: number, columnH:
  * A4 portrait display menu: full-bleed background (an "Empty Belly poster", stretched to the page), Open Sans Light
  * (or Regular if Light is missing), centred in the poster's clear band.
  */
-export async function renderBuffetDisplayMenuPdf(menu: BuffetMenuState, backgroundBytes: Uint8Array): Promise<Uint8Array> {
+export async function renderBuffetDisplayMenuPdf(
+  menu: BuffetMenuState,
+  background: { bytes: Uint8Array; margins: PosterMargins }
+): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   const { body, bodyBold } = await loadEmbeddedFonts(doc);
   const displayFont = await loadLightForDisplayMenu(doc, body);
   const fonts: DisplayFonts = { item: displayFont, category: bodyBold };
-  const bgImage = await embedRasterBytes(doc, backgroundBytes);
+  const bgImage = await embedRasterBytes(doc, background.bytes);
   if (!bgImage) throw new Error("The display menu background is not a PNG or JPEG image.");
 
   const page = doc.addPage([A4_PORTRAIT_W, A4_PORTRAIT_H]);
@@ -222,14 +226,15 @@ export async function renderBuffetDisplayMenuPdf(menu: BuffetMenuState, backgrou
   const pw = A4_PORTRAIT_W;
   page.drawImage(bgImage, { x: 0, y: 0, width: pw, height: ph });
 
-  /* Posters keep a clear band from 18% to 82% of the height (see the guide on the Settings page); keep text clear of its edges. */
+  /* Text fills the poster's clear area (set on the Settings page), kept clear of its top and bottom edges. */
+  const clear = posterClearBox(background.margins, pw, ph);
   const bandInset = mmToPt(6);
-  const contentBottom = 0.18 * ph + bandInset;
-  const contentTop = 0.82 * ph - bandInset;
+  const contentBottom = clear.y + bandInset;
+  const contentTop = clear.y + clear.height - bandInset;
   const contentH = contentTop - contentBottom;
   const yVC = (contentTop + contentBottom) / 2;
-  const marginX = mmToPt(12);
-  const contentWidth = pw - marginX * 2;
+  const marginX = clear.x;
+  const contentWidth = clear.width;
   const categoryRatio = 0.72;
 
   const displayLines = flattenForDisplayMenu(menu);
@@ -237,7 +242,7 @@ export async function renderBuffetDisplayMenuPdf(menu: BuffetMenuState, backgrou
     const emptyMsg = "Add menu items to generate this page.";
     const w = displayFont.widthOfTextAtSize(emptyMsg, 12);
     page.drawText(emptyMsg, {
-      x: (pw - w) / 2,
+      x: marginX + (contentWidth - w) / 2,
       y: yVC,
       size: 12,
       font: displayFont,
@@ -846,7 +851,7 @@ export type BuffetPdfKind = "display" | "matrix" | "labelsA6" | "labelsA7";
 export async function renderAllBuffetPdfs(
   menu: BuffetMenuState,
   logo: { bytes: Uint8Array; contentType?: string } | null,
-  options: { allergenStatement?: string; displayBackground: Uint8Array; only?: BuffetPdfKind[] }
+  options: { allergenStatement?: string; displayBackground: { bytes: Uint8Array; margins: PosterMargins }; only?: BuffetPdfKind[] }
 ): Promise<Partial<Record<BuffetPdfKind, Uint8Array>>> {
   const wanted = options.only ?? (["display", "matrix", "labelsA6", "labelsA7"] as BuffetPdfKind[]);
   const render: Record<BuffetPdfKind, () => Promise<Uint8Array>> = {
