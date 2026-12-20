@@ -142,22 +142,38 @@ export function breakMultilineText(
  * How much word splitting one layout attempt may use. Size searches try "none" first, so a sign only ever
  * breaks a word when no size fits it whole: venue/date lines have minimum sizes, so a long word there may
  * still need "meta"; "any" is the last resort for a title word too long for the sign at any size.
+ * A title with the author's own line breaks first tries "typed": no split words, and no other line breaks.
  */
-type WordSplitAllowance = "none" | "meta" | "any";
+type WordSplitAllowance = "typed" | "none" | "meta" | "any";
+
+/** Below this a title isn't worth shrinking further just to keep the author's lines whole; they wrap instead. */
+const MIN_TYPED_LINES_TITLE_SIZE = 24;
+
+export function hasLineBreak(title: string): boolean {
+  return title.trim().includes("\n");
+}
 
 /** Wrappers for one layout attempt that note whether any title or venue/date/message word had to be split. */
 function signageWrapper() {
   let titleSplit = false;
   let metaSplit = false;
+  let typedLineWrapped = false;
   return {
-    title: (text: string, measure: (t: string) => number, maxWidth: number) =>
-      breakSignageTitleIntoLines(text, measure, maxWidth, () => (titleSplit = true)),
+    title: (text: string, measure: (t: string) => number, maxWidth: number) => {
+      const lines = breakMultilineText(text, measure, maxWidth, () => (titleSplit = true));
+      const typed = text.split("\n").filter((line) => line.trim()).length;
+      if (typed > 1 && lines.length > typed) typedLineWrapped = true;
+      return lines;
+    },
     meta: (text: string, measure: (t: string) => number, maxWidth: number) =>
       breakSignageTitleIntoLines(text, measure, maxWidth, () => (metaSplit = true)),
     metaMultiline: (text: string, measure: (t: string) => number, maxWidth: number) =>
       breakMultilineText(text, measure, maxWidth, () => (metaSplit = true)),
     /** True when the lines wrapped so far split more words than `allow` permits. */
-    exceeds: (allow: WordSplitAllowance) => (titleSplit && allow !== "any") || (metaSplit && allow === "none")
+    exceeds: (allow: WordSplitAllowance) =>
+      (titleSplit && allow !== "any") ||
+      (metaSplit && (allow === "none" || allow === "typed")) ||
+      (typedLineWrapped && allow === "typed")
   };
 }
 
@@ -200,14 +216,17 @@ function metaSizesForTitle(titleSize: number, step: CompactStep): { venueSize: n
 function fitSignageCompacting(
   preferred: number,
   hasMeta: boolean,
+  hasTypedBreaks: boolean,
   tryAt: (titleSize: number, allow: WordSplitAllowance, step: CompactStep) => SignageLayout | null
 ): SignageLayout | null {
   const minTitleToVenueRatio = 1.3;
   const sizes = titleSizeCandidates(preferred);
   const lastStep = COMPACT_STEPS[COMPACT_STEPS.length - 1];
-  for (const allow of ["none", "meta", "any"] as const) {
+  for (const allow of ["typed", "none", "meta", "any"] as const) {
+    if (allow === "typed" && !hasTypedBreaks) continue;
     for (const step of COMPACT_STEPS) {
       for (const s of sizes) {
+        if (allow === "typed" && s < MIN_TYPED_LINES_TITLE_SIZE) break;
         if (hasMeta && step !== lastStep && s < metaSizesForTitle(s, step).venueSize * minTitleToVenueRatio) break;
         const layout = tryAt(s, allow, step);
         if (layout) return layout;
@@ -908,7 +927,7 @@ function layoutSignageContent(
     return null;
   };
 
-  const layout = fitSignageCompacting(preferredTitleSize, Boolean(vRaw || sRaw || dRaw), tryFitAtSize);
+  const layout = fitSignageCompacting(preferredTitleSize, Boolean(vRaw || sRaw || dRaw), hasLineBreak(name), tryFitAtSize);
   if (!layout) {
     throw new Error("Signage: event title cannot be laid out on this page (logos + title + arrow).");
   }
@@ -1191,7 +1210,7 @@ function layoutDualSideBySide(
     return buildDualSideLayout(firstLineY, metaL, metaR, arrowSize, arrowCyLeft, arrowCyRight);
   };
 
-  const layout = fitSignageCompacting(preferredTitleSize, Boolean(vRawL || sRawL || dRawL || vRawR || sRawR || dRawR), tryLayoutAtSize);
+  const layout = fitSignageCompacting(preferredTitleSize, Boolean(vRawL || sRawL || dRawL || vRawR || sRawR || dRawR), hasLineBreak(nameL) || hasLineBreak(nameR), tryLayoutAtSize);
   if (!layout) {
     throw new Error("Signage: dual event titles cannot be laid out on this page (logos + titles + arrows).");
   }
@@ -1403,7 +1422,7 @@ function layoutDualStackedPortrait(
     };
   };
 
-  const layout = fitSignageCompacting(preferredTitleSize, Boolean(vRawL || sRawL || dRawL || vRawR || sRawR || dRawR), tryLayoutAtSize);
+  const layout = fitSignageCompacting(preferredTitleSize, Boolean(vRawL || sRawL || dRawL || vRawR || sRawR || dRawR), hasLineBreak(nameL) || hasLineBreak(nameR), tryLayoutAtSize);
   if (!layout) {
     throw new Error("Signage: stacked portrait dual titles cannot be laid out on this page.");
   }
@@ -1635,7 +1654,7 @@ function layoutDualStackedLandscape(
     };
   };
 
-  const layout = fitSignageCompacting(preferredTitleSize, Boolean(vRawL || sRawL || dRawL || vRawR || sRawR || dRawR), tryLayoutAtSize);
+  const layout = fitSignageCompacting(preferredTitleSize, Boolean(vRawL || sRawL || dRawL || vRawR || sRawR || dRawR), hasLineBreak(nameL) || hasLineBreak(nameR), tryLayoutAtSize);
   if (!layout) {
     throw new Error("Signage: stacked landscape dual titles cannot be laid out on this page.");
   }
