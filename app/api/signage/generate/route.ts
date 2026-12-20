@@ -211,7 +211,7 @@ export async function POST(request: Request) {
 }
 
 function sanitizeFilename(name: string): string {
-  const slug = name.replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-");
+  const slug = name.normalize("NFKD").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-");
   if (slug.length <= 80) return slug || "event";
   // Cut at the last word break so long names don't end mid-word.
   const cut = slug.slice(0, 80);

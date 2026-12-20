@@ -276,8 +276,15 @@ export function GeneralSignTab({
 
   // Live preview: re-render the first page as a PNG shortly after the last edit.
   const previewUrlRef = useRef<string | null>(null);
+  const templatesLoaded = templates !== null;
   useEffect(() => {
-    if (wifiIncomplete) return;
+    // Wait for the first template, so a blank form doesn't flash up as an error.
+    if (!templatesLoaded) return;
+    if (wifiIncomplete) {
+      // The preview under way was just cancelled, and nothing replaces it yet.
+      setPreviewLoading(false);
+      return;
+    }
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setPreviewLoading(true);
@@ -300,7 +307,7 @@ export function GeneralSignTab({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [requestJson, wifiIncomplete]);
+  }, [requestJson, wifiIncomplete, templatesLoaded]);
 
   useEffect(() => () => {
     if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);

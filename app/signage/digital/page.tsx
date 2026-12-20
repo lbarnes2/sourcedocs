@@ -54,6 +54,7 @@ function ScreenThumb({ screen }: { screen: SignageScreenWithStatus }) {
 export default function DigitalSignagePage() {
   const [screens, setScreens] = useState<SignageScreenWithStatus[] | null>(null);
   const [venues, setVenues] = useState<Venue[]>([]);
+  const [venuesLoaded, setVenuesLoaded] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -77,7 +78,10 @@ export default function DigitalSignagePage() {
   useEffect(() => {
     void reload();
     fetchVenues()
-      .then(setVenues)
+      .then((list) => {
+        setVenues(list);
+        setVenuesLoaded(true);
+      })
       .catch(() => setVenues([]));
     // Keep online/offline current while the page is open.
     const timer = window.setInterval(() => void reload(true), SCREEN_POLL_MS);
@@ -115,13 +119,15 @@ export default function DigitalSignagePage() {
   }
 
   async function saveForm() {
-    if (!form || !form.name.trim()) return;
+    if (!form || !form.name.trim() || formBusy) return;
     setFormBusy(true);
     setError("");
     try {
-      const fields = { name: form.name.trim(), venueId: form.venueId || null, rotation: form.rotation };
-      if (form.id) await updateScreen(form.id, fields);
-      else await createScreen(fields);
+      const fields = { name: form.name.trim(), rotation: form.rotation };
+      const venueId = form.venueId || null;
+      // Without the venue list there was no venue to choose, so leave the screen's own alone.
+      if (form.id) await updateScreen(form.id, venuesLoaded ? { ...fields, venueId } : fields);
+      else await createScreen({ ...fields, venueId });
       setForm(null);
       await reload(true);
     } catch (e) {
@@ -374,9 +380,12 @@ export default function DigitalSignagePage() {
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
               />
             </Field>
-            <Field label="Venue" hint="Optional: groups screens by where they are.">
-              <select value={form.venueId} onChange={(e) => setForm({ ...form, venueId: e.target.value })}>
-                <option value="">No venue</option>
+            <Field
+              label="Venue"
+              hint={venuesLoaded ? "Optional: groups screens by where they are." : "The venue list hasn't loaded, so this can't be changed right now."}
+            >
+              <select value={form.venueId} disabled={!venuesLoaded} onChange={(e) => setForm({ ...form, venueId: e.target.value })}>
+                <option value="">{venuesLoaded ? "No venue" : "Venues not loaded"}</option>
                 {venues.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.name}

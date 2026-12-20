@@ -84,5 +84,5 @@ export async function POST(request: Request) {
 }
 
 function sanitizeFilename(name: string): string {
-  return name.replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "general";
+  return name.normalize("NFKD").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "general";
 }

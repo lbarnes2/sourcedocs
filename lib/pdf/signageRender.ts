@@ -30,7 +30,7 @@ import {
   rgb
 } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
-import { titleFontFor, fitTextToFont } from "@/lib/pdf/fontText";
+import { dropUndrawableEmoji, fitTextToFont, textWidth, titleFontFor } from "@/lib/pdf/fontText";
 import { pdfPageDimensions } from "@/lib/paperSizes";
 import { hexToRgb } from "@/lib/pdf/color";
 import { lucideIconPathDs, type LucideIconNode } from "@/lib/pdf/lucideIconPath";
@@ -169,16 +169,49 @@ function titleSizeCandidates(preferred: number): number[] {
   return sizes;
 }
 
-/** Largest title size that lays out, preferring any size without split words over a bigger one with them. */
-function fitSignageTitle(
+/**
+ * A tall logo, venue/date lines and an arrow can overflow a page (a short landscape one above all) however
+ * small the title gets, because the arrow and venue/date sizes have fixed floors. Each step shrinks the arrow,
+ * the venue/date sizes and the vertical gaps a little more. After the first ("compact"), venue/date stay at
+ * that step's size instead of growing with the title, so a bigger title costs less extra height.
+ */
+const COMPACT_STEPS = [
+  { arrow: 1, venueMin: 20, dateMin: 16, gap: 1, compact: false },
+  { arrow: 0.85, venueMin: 18, dateMin: 15, gap: 0.8, compact: true },
+  { arrow: 0.72, venueMin: 16, dateMin: 13, gap: 0.65, compact: true },
+  { arrow: 0.6, venueMin: 14, dateMin: 12, gap: 0.5, compact: true }
+];
+type CompactStep = (typeof COMPACT_STEPS)[number];
+
+/** Venue and date sizes that go with a title size at one compacting step. */
+function metaSizesForTitle(titleSize: number, step: CompactStep): { venueSize: number; dateSize: number } {
+  if (step.compact) return { venueSize: step.venueMin, dateSize: step.dateMin };
+  return {
+    venueSize: Math.min(40, Math.max(step.venueMin, Math.round(titleSize * 0.52))),
+    dateSize: Math.min(28, Math.max(step.dateMin, Math.round(titleSize * 0.38)))
+  };
+}
+
+/**
+ * Largest title that lays out, compacting the rest of the sign a step at a time when it has to. With venue or
+ * date lines, every step but the last keeps the title clearly larger than them, so a sign compacts before its
+ * title turns tiny; and it compacts as far as it can before any word is split.
+ */
+function fitSignageCompacting(
   preferred: number,
-  tryAt: (titleSize: number, allow: WordSplitAllowance) => SignageLayout | null
+  hasMeta: boolean,
+  tryAt: (titleSize: number, allow: WordSplitAllowance, step: CompactStep) => SignageLayout | null
 ): SignageLayout | null {
+  const minTitleToVenueRatio = 1.3;
   const sizes = titleSizeCandidates(preferred);
+  const lastStep = COMPACT_STEPS[COMPACT_STEPS.length - 1];
   for (const allow of ["none", "meta", "any"] as const) {
-    for (const s of sizes) {
-      const layout = tryAt(s, allow);
-      if (layout) return layout;
+    for (const step of COMPACT_STEPS) {
+      for (const s of sizes) {
+        if (hasMeta && step !== lastStep && s < metaSizesForTitle(s, step).venueSize * minTitleToVenueRatio) break;
+        const layout = tryAt(s, allow, step);
+        if (layout) return layout;
+      }
     }
   }
   return null;
@@ -221,10 +254,10 @@ export async function createDocWithFonts(): Promise<SignagePdfFonts> {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   const bytes = await loadSignageFontBytes();
-  // Open Sans carries only the letters used (as in the banqueting documents): a one-page sign drops from
-  // about 186 KB to 40 KB. Sora stays whole, as everywhere else.
+  // Fonts carry only the letters used, which keeps a one-page sign small.
+  // Keep `subset: true`: embedded whole, pdf-lib writes no width for Sora's ff/ffi/ffl ligatures and leaves a gap after them.
   const [title, body, bodyBold] = await Promise.all([
-    doc.embedFont(bytes.title, { subset: false }),
+    doc.embedFont(bytes.title, { subset: true }),
     doc.embedFont(bytes.body, { subset: true }),
     doc.embedFont(bytes.bodyBold, { subset: true })
   ]);
@@ -566,7 +599,7 @@ function drawSignageMetaCentered(
   if (layout.venueLines.length > 0) {
     for (let i = 0; i < layout.venueLines.length; i++) {
       const line = layout.venueLines[i]!;
-      const lw = bodyBold.widthOfTextAtSize(line, layout.venueSize);
+      const lw = textWidth(bodyBold, line, layout.venueSize);
       page.drawText(line, {
         x: cx - lw / 2,
         y: layout.venueFirstBaselineY - i * layout.venueLineHeight,
@@ -579,7 +612,7 @@ function drawSignageMetaCentered(
   if (layout.subVenueLines.length > 0) {
     for (let i = 0; i < layout.subVenueLines.length; i++) {
       const line = layout.subVenueLines[i]!;
-      const lw = body.widthOfTextAtSize(line, layout.venueSize);
+      const lw = textWidth(body, line, layout.venueSize);
       page.drawText(line, {
         x: cx - lw / 2,
         y: layout.subVenueFirstBaselineY - i * layout.venueLineHeight,
@@ -592,7 +625,7 @@ function drawSignageMetaCentered(
   if (layout.dateLines.length > 0) {
     for (let i = 0; i < layout.dateLines.length; i++) {
       const line = layout.dateLines[i]!;
-      const lw = body.widthOfTextAtSize(line, layout.dateSize);
+      const lw = textWidth(body, line, layout.dateSize);
       page.drawText(line, {
         x: cx - lw / 2,
         y: layout.dateFirstBaselineY - i * layout.dateLineHeight,
@@ -633,15 +666,8 @@ function layoutSignageContent(
   /** A3 only: nudge the title block down from the logo band — extra vertical room on large sheets. */
   const titleDropFromCeiling = paperSize === "A3" ? mmToPt(12) : 0;
   const gapBelowLogo = mmToPt(10);
-  const gapTitleArrow = mmToPt(14);
   const arrowEdgePad = mmToPt(6);
   const textBottomPad = mmToPt(8);
-  const gapAfterTitle = mmToPt(10);
-  /** Between main venue block and sub-venue line. */
-  const gapVenueSub = mmToPt(4);
-  const gapVenueDate = mmToPt(5);
-  /** Between the title / venue / date block and the profile message (set apart so it reads with the arrow). */
-  const gapBeforeMessage = mmToPt(10);
 
   const innerBottom = margin + INNER_BORDER_INSET;
   const innerTop = margin + borderH - INNER_BORDER_INSET;
@@ -658,12 +684,6 @@ function layoutSignageContent(
   const dRaw = dateLine.trim();
   const mRaw = messageLine.trim();
 
-  /** Signage-scale body lines: ~2× previous sizing so venue/date read from a distance. */
-  const bodySizesForTitle = (titleSize: number) => ({
-    venueSize: Math.min(40, Math.max(20, Math.round(titleSize * 0.52))),
-    dateSize: Math.min(28, Math.max(16, Math.round(titleSize * 0.38)))
-  });
-
   /**
    * Fallbacks used only to make room for a message:
    * - `messageSize`: message font size (default: venue size).
@@ -674,39 +694,47 @@ function layoutSignageContent(
   const tryLayoutAtSize = (
     titleSize: number,
     allow: WordSplitAllowance,
+    step: CompactStep,
     fit: { messageSize?: number; arrowScale?: number; tightArrowBox?: boolean } = {}
   ): SignageLayout | null => {
-    const { messageSize: messageSizeOverride, arrowScale = 1, tightArrowBox = false } = fit;
+    const { messageSize: messageSizeOverride, arrowScale = 1, tightArrowBox = step.compact } = fit;
+    const gapTitleArrow = mmToPt(14) * step.gap;
+    const gapAfterTitle = mmToPt(10) * step.gap;
+    /** Between main venue block and sub-venue line. */
+    const gapVenueSub = mmToPt(4) * step.gap;
+    const gapVenueDate = mmToPt(5) * step.gap;
+    /** Between the title / venue / date block and the profile message (set apart so it reads with the arrow). */
+    const gapBeforeMessage = mmToPt(10) * step.gap;
     const wrap = signageWrapper();
-    const measure = (t: string) => titleFont.widthOfTextAtSize(t, titleSize);
+    const measure = (t: string) => textWidth(titleFont, t, titleSize);
     const titleLines = wrap.title(name, measure, titleMaxW);
     const n = titleLines.length;
     const { capH, desc, lineHeight } = titleMetricsAtSize(titleSize);
 
-    const arrowSize = hasArrow ? minDim * 0.28 * arrowScale : 0;
+    const arrowSize = hasArrow ? minDim * 0.28 * step.arrow * arrowScale : 0;
     /** Lucide move-left / move-right span y 8–16 of 24 (+ stroke), so ~0.21 of the size each side of centre. */
     const horizontalArrow = arrow === "left" || arrow === "right";
     const arrowHalf = arrowSize * (tightArrowBox && horizontalArrow ? 0.25 : 0.52);
     const cyMin = hasArrow ? innerBottom + arrowHalf + arrowEdgePad : 0;
     const cyMax = hasArrow ? innerTop - arrowHalf - arrowEdgePad : 0;
 
-    const { venueSize, dateSize } = bodySizesForTitle(titleSize);
+    const { venueSize, dateSize } = metaSizesForTitle(titleSize, step);
     const messageSize = messageSizeOverride ?? venueSize;
     const { capH: vCap, desc: vDesc, lineHeight: vLh } = bodyMetricsAtSize(venueSize);
     const { capH: mCap, desc: mDesc, lineHeight: mLh } = bodyMetricsAtSize(messageSize);
     const { capH: dCap, desc: dDesc, lineHeight: dLh } = bodyMetricsAtSize(dateSize);
     const metaMaxW = borderW - mmToPt(28);
     const venueLines = vRaw
-      ? wrap.meta(vRaw, (t) => bodyBoldFont.widthOfTextAtSize(t, venueSize), metaMaxW)
+      ? wrap.meta(vRaw, (t) => textWidth(bodyBoldFont, t, venueSize), metaMaxW)
       : [];
     const subVenueLines = sRaw
-      ? wrap.meta(sRaw, (t) => bodyFont.widthOfTextAtSize(t, venueSize), metaMaxW)
+      ? wrap.meta(sRaw, (t) => textWidth(bodyFont, t, venueSize), metaMaxW)
       : [];
     const dateLines = dRaw
-      ? wrap.meta(dRaw, (t) => bodyFont.widthOfTextAtSize(t, dateSize), metaMaxW)
+      ? wrap.meta(dRaw, (t) => textWidth(bodyFont, t, dateSize), metaMaxW)
       : [];
     const messageLines = mRaw
-      ? wrap.metaMultiline(mRaw, (t) => bodyBoldFont.widthOfTextAtSize(t, messageSize), metaMaxW)
+      ? wrap.metaMultiline(mRaw, (t) => textWidth(bodyBoldFont, t, messageSize), metaMaxW)
       : [];
     if (wrap.exceeds(allow)) return null;
 
@@ -865,22 +893,22 @@ function layoutSignageContent(
    * little, before giving up on that title size.
    * Signs without a message keep the original title-only shrink.
    */
-  const tryFitAtSize = (titleSize: number, allow: WordSplitAllowance): SignageLayout | null => {
-    const fitted = tryLayoutAtSize(titleSize, allow);
+  const tryFitAtSize = (titleSize: number, allow: WordSplitAllowance, step: CompactStep): SignageLayout | null => {
+    const fitted = tryLayoutAtSize(titleSize, allow, step);
     if (fitted || !mRaw) return fitted;
-    const { venueSize, dateSize } = bodySizesForTitle(titleSize);
+    const { venueSize, dateSize } = metaSizesForTitle(titleSize, step);
     for (let messageSize = venueSize; messageSize > dateSize; messageSize -= 2) {
-      const l = tryLayoutAtSize(titleSize, allow, { messageSize, tightArrowBox: true });
+      const l = tryLayoutAtSize(titleSize, allow, step, { messageSize, tightArrowBox: true });
       if (l) return l;
     }
     for (const arrowScale of hasArrow ? [1, 0.9, 0.8, 0.7] : [1]) {
-      const l = tryLayoutAtSize(titleSize, allow, { messageSize: dateSize, arrowScale, tightArrowBox: true });
+      const l = tryLayoutAtSize(titleSize, allow, step, { messageSize: dateSize, arrowScale, tightArrowBox: true });
       if (l) return l;
     }
     return null;
   };
 
-  const layout = fitSignageTitle(preferredTitleSize, tryFitAtSize);
+  const layout = fitSignageCompacting(preferredTitleSize, Boolean(vRaw || sRaw || dRaw), tryFitAtSize);
   if (!layout) {
     throw new Error("Signage: event title cannot be laid out on this page (logos + title + arrow).");
   }
@@ -923,19 +951,13 @@ function layoutDualSideBySide(
   );
   const titleDropFromCeiling = paperSize === "A3" ? mmToPt(12) : 0;
   const gapBelowLogo = mmToPt(10);
-  const gapTitleArrow = mmToPt(14);
   const arrowEdgePad = mmToPt(6);
   const textBottomPad = mmToPt(8);
-  const gapAfterTitle = mmToPt(10);
-  const gapVenueSub = mmToPt(4);
-  const gapVenueDate = mmToPt(5);
 
   const innerBottom = margin + INNER_BORDER_INSET;
 
   const hasArrow = leftArrow !== "none" || rightArrow !== "none";
   const minDim = Math.min(pageWidth, pageHeight);
-  const arrowSize = hasArrow ? minDim * 0.22 : 0;
-  const arrowHalf = arrowSize * 0.52;
 
   const nameL = fitTextToFont(eventNameLeft.trim() || "Event", titleFont);
   const nameR = fitTextToFont(eventNameRight.trim() || "Event", titleFont);
@@ -946,36 +968,44 @@ function layoutDualSideBySide(
   const sRawR = subVenueLineR.trim();
   const dRawR = dateLineR.trim();
 
-  const tryLayoutAtSize = (titleSize: number, allow: WordSplitAllowance): SignageLayout | null => {
+  const tryLayoutAtSize = (titleSize: number, allow: WordSplitAllowance, step: CompactStep): SignageLayout | null => {
+    const arrowSize = hasArrow ? minDim * 0.22 * step.arrow : 0;
+    /** Compacted left/right arrows reserve their real height (much shorter than wide) instead of a square. */
+    const flatArrows = [leftArrow, rightArrow].every((a) => a === "none" || a === "left" || a === "right");
+    const arrowHalf = arrowSize * (step.compact && flatArrows ? 0.25 : 0.52);
+    const gapTitleArrow = mmToPt(14) * step.gap;
+    const gapAfterTitle = mmToPt(10) * step.gap;
+    const gapVenueSub = mmToPt(4) * step.gap;
+    const gapVenueDate = mmToPt(5) * step.gap;
+
     const wrap = signageWrapper();
-    const measure = (t: string) => titleFont.widthOfTextAtSize(t, titleSize);
+    const measure = (t: string) => textWidth(titleFont, t, titleSize);
     const leftTitleLines = wrap.title(nameL, measure, titleMaxWCol);
     const rightTitleLines = wrap.title(nameR, measure, titleMaxWCol);
     const nL = leftTitleLines.length;
     const nR = rightTitleLines.length;
     const { capH, desc, lineHeight } = titleMetricsAtSize(titleSize);
 
-    const venueSize = Math.min(40, Math.max(20, Math.round(titleSize * 0.52)));
-    const dateSize = Math.min(28, Math.max(16, Math.round(titleSize * 0.38)));
+    const { venueSize, dateSize } = metaSizesForTitle(titleSize, step);
     const { capH: vCap, desc: vDesc, lineHeight: vLh } = bodyMetricsAtSize(venueSize);
     const { capH: dCap, desc: dDesc, lineHeight: dLh } = bodyMetricsAtSize(dateSize);
     const venueLinesL = vRawL
-      ? wrap.meta(vRawL, (t) => bodyBoldFont.widthOfTextAtSize(t, venueSize), metaMaxWColVenue)
+      ? wrap.meta(vRawL, (t) => textWidth(bodyBoldFont, t, venueSize), metaMaxWColVenue)
       : [];
     const subVenueLinesL = sRawL
-      ? wrap.meta(sRawL, (t) => bodyFont.widthOfTextAtSize(t, venueSize), metaMaxWColVenue)
+      ? wrap.meta(sRawL, (t) => textWidth(bodyFont, t, venueSize), metaMaxWColVenue)
       : [];
     const dateLinesL = dRawL
-      ? wrap.meta(dRawL, (t) => bodyFont.widthOfTextAtSize(t, dateSize), metaMaxWColVenue)
+      ? wrap.meta(dRawL, (t) => textWidth(bodyFont, t, dateSize), metaMaxWColVenue)
       : [];
     const venueLinesR = vRawR
-      ? wrap.meta(vRawR, (t) => bodyBoldFont.widthOfTextAtSize(t, venueSize), metaMaxWColVenue)
+      ? wrap.meta(vRawR, (t) => textWidth(bodyBoldFont, t, venueSize), metaMaxWColVenue)
       : [];
     const subVenueLinesR = sRawR
-      ? wrap.meta(sRawR, (t) => bodyFont.widthOfTextAtSize(t, venueSize), metaMaxWColVenue)
+      ? wrap.meta(sRawR, (t) => textWidth(bodyFont, t, venueSize), metaMaxWColVenue)
       : [];
     const dateLinesR = dRawR
-      ? wrap.meta(dRawR, (t) => bodyFont.widthOfTextAtSize(t, dateSize), metaMaxWColVenue)
+      ? wrap.meta(dRawR, (t) => textWidth(bodyFont, t, dateSize), metaMaxWColVenue)
       : [];
     if (wrap.exceeds(allow)) return null;
 
@@ -1161,7 +1191,7 @@ function layoutDualSideBySide(
     return buildDualSideLayout(firstLineY, metaL, metaR, arrowSize, arrowCyLeft, arrowCyRight);
   };
 
-  const layout = fitSignageTitle(preferredTitleSize, tryLayoutAtSize);
+  const layout = fitSignageCompacting(preferredTitleSize, Boolean(vRawL || sRawL || dRawL || vRawR || sRawR || dRawR), tryLayoutAtSize);
   if (!layout) {
     throw new Error("Signage: dual event titles cannot be laid out on this page (logos + titles + arrows).");
   }
@@ -1204,20 +1234,13 @@ function layoutDualStackedPortrait(
   );
   const titleDropFromCeiling = paperSize === "A3" ? mmToPt(12) : 0;
   const gapBelowLogo = mmToPt(10);
-  const gapTitleArrow = mmToPt(14);
   const arrowEdgePad = mmToPt(6);
   const textBottomPad = mmToPt(8);
-  const gapAfterTitle = mmToPt(10);
-  const gapVenueSub = mmToPt(4);
-  const gapVenueDate = mmToPt(5);
-  const gapAroundRule = mmToPt(10);
 
   const innerBottom = margin + INNER_BORDER_INSET;
 
   const hasArrow = leftArrow !== "none" || rightArrow !== "none";
   const minDim = Math.min(_pageWidth, pageHeight);
-  const arrowSize = hasArrow ? minDim * 0.2 : 0;
-  const arrowHalf = arrowSize * 0.52;
 
   const nameL = fitTextToFont(eventNameLeft.trim() || "Event", titleFont);
   const nameR = fitTextToFont(eventNameRight.trim() || "Event", titleFont);
@@ -1228,37 +1251,45 @@ function layoutDualStackedPortrait(
   const sRawR = subVenueLineR.trim();
   const dRawR = dateLineR.trim();
 
-  const tryLayoutAtSize = (titleSize: number, allow: WordSplitAllowance): SignageLayout | null => {
+  const tryLayoutAtSize = (titleSize: number, allow: WordSplitAllowance, step: CompactStep): SignageLayout | null => {
+    const arrowSize = hasArrow ? minDim * 0.2 * step.arrow : 0;
+    const arrowHalf = arrowSize * 0.52;
+    const gapTitleArrow = mmToPt(14) * step.gap;
+    const gapAfterTitle = mmToPt(10) * step.gap;
+    const gapVenueSub = mmToPt(4) * step.gap;
+    const gapVenueDate = mmToPt(5) * step.gap;
+    const gapAroundRule = mmToPt(10) * step.gap;
+
+    const { venueSize, dateSize } = metaSizesForTitle(titleSize, step);
+
     const wrap = signageWrapper();
-    const measure = (t: string) => titleFont.widthOfTextAtSize(t, titleSize);
+    const measure = (t: string) => textWidth(titleFont, t, titleSize);
     const leftTitleLines = wrap.title(nameL, measure, titleMaxW);
     const rightTitleLines = wrap.title(nameR, measure, titleMaxW);
     const n1 = leftTitleLines.length;
     const n2 = rightTitleLines.length;
     const { capH, desc, lineHeight } = titleMetricsAtSize(titleSize);
 
-    const venueSize = Math.min(40, Math.max(20, Math.round(titleSize * 0.52)));
-    const dateSize = Math.min(28, Math.max(16, Math.round(titleSize * 0.38)));
     const { capH: vCap, desc: vDesc, lineHeight: vLh } = bodyMetricsAtSize(venueSize);
     const { capH: dCap, desc: dDesc, lineHeight: dLh } = bodyMetricsAtSize(dateSize);
     const metaMaxW = borderW - mmToPt(28);
     const venueLinesL = vRawL
-      ? wrap.meta(vRawL, (t) => bodyBoldFont.widthOfTextAtSize(t, venueSize), metaMaxW)
+      ? wrap.meta(vRawL, (t) => textWidth(bodyBoldFont, t, venueSize), metaMaxW)
       : [];
     const subVenueLinesL = sRawL
-      ? wrap.meta(sRawL, (t) => bodyFont.widthOfTextAtSize(t, venueSize), metaMaxW)
+      ? wrap.meta(sRawL, (t) => textWidth(bodyFont, t, venueSize), metaMaxW)
       : [];
     const dateLinesL = dRawL
-      ? wrap.meta(dRawL, (t) => bodyFont.widthOfTextAtSize(t, dateSize), metaMaxW)
+      ? wrap.meta(dRawL, (t) => textWidth(bodyFont, t, dateSize), metaMaxW)
       : [];
     const venueLinesR = vRawR
-      ? wrap.meta(vRawR, (t) => bodyBoldFont.widthOfTextAtSize(t, venueSize), metaMaxW)
+      ? wrap.meta(vRawR, (t) => textWidth(bodyBoldFont, t, venueSize), metaMaxW)
       : [];
     const subVenueLinesR = sRawR
-      ? wrap.meta(sRawR, (t) => bodyFont.widthOfTextAtSize(t, venueSize), metaMaxW)
+      ? wrap.meta(sRawR, (t) => textWidth(bodyFont, t, venueSize), metaMaxW)
       : [];
     const dateLinesR = dRawR
-      ? wrap.meta(dRawR, (t) => bodyFont.widthOfTextAtSize(t, dateSize), metaMaxW)
+      ? wrap.meta(dRawR, (t) => textWidth(bodyFont, t, dateSize), metaMaxW)
       : [];
     if (wrap.exceeds(allow)) return null;
 
@@ -1372,7 +1403,7 @@ function layoutDualStackedPortrait(
     };
   };
 
-  const layout = fitSignageTitle(preferredTitleSize, tryLayoutAtSize);
+  const layout = fitSignageCompacting(preferredTitleSize, Boolean(vRawL || sRawL || dRawL || vRawR || sRawR || dRawR), tryLayoutAtSize);
   if (!layout) {
     throw new Error("Signage: stacked portrait dual titles cannot be laid out on this page.");
   }
@@ -1437,28 +1468,7 @@ function layoutDualStackedLandscape(
   const sRawR = subVenueLineR.trim();
   const dRawR = dateLineR.trim();
 
-  /**
-   * Two events, each with an arrow row plus up to three venue/date lines, can overflow a short landscape page
-   * (A4, 16:9) however small the title gets, because the arrow and venue/date sizes have fixed floors. Each
-   * step shrinks the arrow, the venue/date sizes and the vertical gaps a little more. After the first
-   * ("compact"), venue/date stay at that step's size instead of growing with the title, and the arrow lines up
-   * with the title's bottom rather than its middle, so a bigger title costs no extra height. Every step but
-   * the last keeps the title clearly larger than the venue line, so a sign compacts before its title turns tiny.
-   */
-  const compactSteps = [
-    { arrow: 1, venueMin: 20, dateMin: 16, gap: 1, compact: false },
-    { arrow: 0.85, venueMin: 18, dateMin: 15, gap: 0.8, compact: true },
-    { arrow: 0.72, venueMin: 16, dateMin: 13, gap: 0.65, compact: true },
-    { arrow: 0.6, venueMin: 14, dateMin: 12, gap: 0.5, compact: true }
-  ];
-  const minTitleToVenueRatio = 1.3;
-
-  const tryLayoutAtSize = (
-    titleSize: number,
-    allow: WordSplitAllowance,
-    step: (typeof compactSteps)[number],
-    lastStep: boolean
-  ): SignageLayout | null => {
+  const tryLayoutAtSize = (titleSize: number, allow: WordSplitAllowance, step: CompactStep): SignageLayout | null => {
     const arrowSize = hasArrow ? minDim * 0.2 * step.arrow : 0;
     const arrowHalf = arrowSize * 0.52;
     const gapAfterTitle = mmToPt(10) * step.gap;
@@ -1466,16 +1476,10 @@ function layoutDualStackedLandscape(
     const gapVenueDate = mmToPt(5) * step.gap;
     const gapAroundRule = mmToPt(10) * step.gap;
 
-    const venueSize = step.compact
-      ? step.venueMin
-      : Math.min(40, Math.max(step.venueMin, Math.round(titleSize * 0.52)));
-    const dateSize = step.compact
-      ? step.dateMin
-      : Math.min(28, Math.max(step.dateMin, Math.round(titleSize * 0.38)));
-    if (!lastStep && titleSize < venueSize * minTitleToVenueRatio) return null;
+    const { venueSize, dateSize } = metaSizesForTitle(titleSize, step);
 
     const wrap = signageWrapper();
-    const measure = (t: string) => titleFont.widthOfTextAtSize(t, titleSize);
+    const measure = (t: string) => textWidth(titleFont, t, titleSize);
     const leftTitleLines = wrap.title(nameL, measure, textMaxW);
     const rightTitleLines = wrap.title(nameR, measure, textMaxW);
     const n1 = leftTitleLines.length;
@@ -1486,22 +1490,22 @@ function layoutDualStackedLandscape(
     const { capH: dCap, desc: dDesc, lineHeight: dLh } = bodyMetricsAtSize(dateSize);
     const metaMaxW = borderW - mmToPt(28);
     const venueLinesL = vRawL
-      ? wrap.meta(vRawL, (t) => bodyBoldFont.widthOfTextAtSize(t, venueSize), metaMaxW)
+      ? wrap.meta(vRawL, (t) => textWidth(bodyBoldFont, t, venueSize), metaMaxW)
       : [];
     const subVenueLinesL = sRawL
-      ? wrap.meta(sRawL, (t) => bodyFont.widthOfTextAtSize(t, venueSize), metaMaxW)
+      ? wrap.meta(sRawL, (t) => textWidth(bodyFont, t, venueSize), metaMaxW)
       : [];
     const dateLinesL = dRawL
-      ? wrap.meta(dRawL, (t) => bodyFont.widthOfTextAtSize(t, dateSize), metaMaxW)
+      ? wrap.meta(dRawL, (t) => textWidth(bodyFont, t, dateSize), metaMaxW)
       : [];
     const venueLinesR = vRawR
-      ? wrap.meta(vRawR, (t) => bodyBoldFont.widthOfTextAtSize(t, venueSize), metaMaxW)
+      ? wrap.meta(vRawR, (t) => textWidth(bodyBoldFont, t, venueSize), metaMaxW)
       : [];
     const subVenueLinesR = sRawR
-      ? wrap.meta(sRawR, (t) => bodyFont.widthOfTextAtSize(t, venueSize), metaMaxW)
+      ? wrap.meta(sRawR, (t) => textWidth(bodyFont, t, venueSize), metaMaxW)
       : [];
     const dateLinesR = dRawR
-      ? wrap.meta(dRawR, (t) => bodyFont.widthOfTextAtSize(t, dateSize), metaMaxW)
+      ? wrap.meta(dRawR, (t) => textWidth(bodyFont, t, dateSize), metaMaxW)
       : [];
     if (wrap.exceeds(allow)) return null;
 
@@ -1631,13 +1635,11 @@ function layoutDualStackedLandscape(
     };
   };
 
-  for (let i = 0; i < compactSteps.length; i++) {
-    const step = compactSteps[i]!;
-    const lastStep = i === compactSteps.length - 1;
-    const layout = fitSignageTitle(preferredTitleSize, (s, allow) => tryLayoutAtSize(s, allow, step, lastStep));
-    if (layout) return layout;
+  const layout = fitSignageCompacting(preferredTitleSize, Boolean(vRawL || sRawL || dRawL || vRawR || sRawR || dRawR), tryLayoutAtSize);
+  if (!layout) {
+    throw new Error("Signage: stacked landscape dual titles cannot be laid out on this page.");
   }
-  throw new Error("Signage: stacked landscape dual titles cannot be laid out on this page.");
+  return layout;
 }
 
 function layoutSignageContentDual(
@@ -1738,6 +1740,24 @@ function isDualSignagePage(spec: SignagePageInput): boolean {
   return spec.secondaryArrow != null && spec.secondaryArrow !== "none";
 }
 
+/** The page with its wording limited to what the fonts can draw (titles are fitted to their font later). */
+function printableSpec(spec: SignagePageInput, fonts: Pick<SignagePdfFonts, "title" | "body" | "bodyBold">): SignagePageInput {
+  const title = (s: string) => dropUndrawableEmoji(s, [fonts.title, fonts.bodyBold]);
+  const line = (s: string | undefined, font: PDFFont) => (s ? fitTextToFont(dropUndrawableEmoji(s, [font]), font) : s);
+  return {
+    ...spec,
+    eventName: title(spec.eventName),
+    secondaryEventName: spec.secondaryEventName && title(spec.secondaryEventName),
+    venueLine: line(spec.venueLine, fonts.bodyBold),
+    subVenueLine: line(spec.subVenueLine, fonts.body),
+    dateLine: line(spec.dateLine, fonts.body),
+    secondaryVenueLine: line(spec.secondaryVenueLine, fonts.bodyBold),
+    secondarySubVenueLine: line(spec.secondarySubVenueLine, fonts.body),
+    secondaryDateLine: line(spec.secondaryDateLine, fonts.body),
+    messageLine: line(spec.messageLine, fonts.bodyBold)
+  };
+}
+
 export async function renderSignagePdf(
   pages: SignagePageInput[],
   options: {
@@ -1756,7 +1776,8 @@ export async function renderSignagePdf(
   }
   const logos = { venue: venueImg, client: clientImg };
 
-  for (const spec of pages) {
+  for (const rawSpec of pages) {
+    const spec = printableSpec(rawSpec, { title: soraTitle, body, bodyBold });
     const [pageWidth, pageHeight] = signagePageDimensions(spec.paperSize, spec.orientation);
     const page = doc.addPage([pageWidth, pageHeight]);
     const theme = spec.theme;
@@ -1876,7 +1897,7 @@ export async function renderSignagePdf(
           const y = fl - i * d.lineHeight;
           if (i < layout.leftTitleLines.length) {
             const line = layout.leftTitleLines[i]!;
-            const lw = title.widthOfTextAtSize(line, layout.titleSize);
+            const lw = textWidth(title, line, layout.titleSize);
             page.drawText(line, {
               x: layout.cxLeft - lw / 2,
               y,
@@ -1887,7 +1908,7 @@ export async function renderSignagePdf(
           }
           if (i < layout.rightTitleLines.length) {
             const line = layout.rightTitleLines[i]!;
-            const lw = title.widthOfTextAtSize(line, layout.titleSize);
+            const lw = textWidth(title, line, layout.titleSize);
             page.drawText(line, {
               x: layout.cxRight - lw / 2,
               y,
@@ -1944,7 +1965,7 @@ export async function renderSignagePdf(
         const lh = d.lineHeight;
         for (let i = 0; i < layout.leftTitleLines.length; i++) {
           const line = layout.leftTitleLines[i]!;
-          const lw = title.widthOfTextAtSize(line, layout.titleSize);
+          const lw = textWidth(title, line, layout.titleSize);
           page.drawText(line, {
             x: cx - lw / 2,
             y: d.event1FirstLineY - i * lh,
@@ -1982,7 +2003,7 @@ export async function renderSignagePdf(
         });
         for (let i = 0; i < layout.rightTitleLines.length; i++) {
           const line = layout.rightTitleLines[i]!;
-          const lw = title.widthOfTextAtSize(line, layout.titleSize);
+          const lw = textWidth(title, line, layout.titleSize);
           page.drawText(line, {
             x: cx - lw / 2,
             y: d.event2FirstLineY - i * lh,
@@ -2087,7 +2108,7 @@ export async function renderSignagePdf(
     } else if (!layout.dualColumn) {
       for (let i = 0; i < layout.titleLines.length; i++) {
         const line = layout.titleLines[i]!;
-        const lw = title.widthOfTextAtSize(line, layout.titleSize);
+        const lw = textWidth(title, line, layout.titleSize);
         const titleX = margin + (borderW - lw) / 2;
         page.drawText(line, {
           x: titleX,
@@ -2102,7 +2123,7 @@ export async function renderSignagePdf(
     if (!layout.dualColumn && layout.venueLines.length > 0) {
       for (let i = 0; i < layout.venueLines.length; i++) {
         const line = layout.venueLines[i]!;
-        const lw = bodyBold.widthOfTextAtSize(line, layout.venueSize);
+        const lw = textWidth(bodyBold, line, layout.venueSize);
         const x = margin + (borderW - lw) / 2;
         page.drawText(line, {
           x,
@@ -2117,7 +2138,7 @@ export async function renderSignagePdf(
     if (!layout.dualColumn && layout.subVenueLines.length > 0) {
       for (let i = 0; i < layout.subVenueLines.length; i++) {
         const line = layout.subVenueLines[i]!;
-        const lw = body.widthOfTextAtSize(line, layout.venueSize);
+        const lw = textWidth(body, line, layout.venueSize);
         const x = margin + (borderW - lw) / 2;
         page.drawText(line, {
           x,
@@ -2132,7 +2153,7 @@ export async function renderSignagePdf(
     if (!layout.dualColumn && layout.dateLines.length > 0) {
       for (let i = 0; i < layout.dateLines.length; i++) {
         const line = layout.dateLines[i]!;
-        const lw = body.widthOfTextAtSize(line, layout.dateSize);
+        const lw = textWidth(body, line, layout.dateSize);
         const x = margin + (borderW - lw) / 2;
         page.drawText(line, {
           x,
@@ -2150,7 +2171,7 @@ export async function renderSignagePdf(
       const step = layout.messageLineHeight ?? layout.venueLineHeight;
       for (let i = 0; i < layout.messageLines.length; i++) {
         const line = layout.messageLines[i]!;
-        const lw = bodyBold.widthOfTextAtSize(line, size);
+        const lw = textWidth(bodyBold, line, size);
         const x = margin + (borderW - lw) / 2;
         page.drawText(line, {
           x,
