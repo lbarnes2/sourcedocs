@@ -10,6 +10,7 @@ import { GeneralSignTab } from "./GeneralSignTab";
 import { SendToScreenDialog, type SendablePage } from "./SendToScreenDialog";
 import { PackSummary } from "./SignPackEditor";
 import { SignBackgroundPicker, loadSignPosters, type SignPosters } from "./SignBackgroundPicker";
+import { SignPreview, type PreviewSign } from "./SignPreview";
 import { posterFitsSign } from "@/lib/displayBackgrounds/margins";
 import { LogoPicker } from "@/app/components/LogoPicker";
 import {
@@ -25,7 +26,7 @@ import {
   Toasts
 } from "@/app/components/ui";
 import { defaultSignageTheme } from "@/lib/defaults";
-import { PAPER_SIZE_OPTIONS } from "@/lib/paperSizes";
+import { PAPER_SIZE_OPTIONS, paperSizeFileSuffix, pdfPageDimensions } from "@/lib/paperSizes";
 import { readResponseError } from "@/lib/http/readError";
 import { downloadBlob, downloadPdfBlobAsPngs, downloadPdfBlobsAsPngZip } from "@/lib/pdf/pdfToPngExport";
 import * as limits from "@/lib/validation/limits";
@@ -584,6 +585,35 @@ export default function SignagePage() {
     </select>
   );
 
+  /* -------------------------------- Previews -------------------------------- */
+  const packPreviewProblem = packProblem();
+  const packPreviewRequest = packPreviewProblem
+    ? null
+    : { url: "/api/signage/generate", body: JSON.stringify(packRequestBody()) };
+  /** Each sign in the pack once (not its repeat copies), found in the PDF for its paper size. */
+  const packPreviewSigns = useMemo<PreviewSign[]>(() => {
+    const signs: PreviewSign[] = [];
+    const pagesSoFar = new Map<string, number>();
+    for (const slot of savedProfile?.slots ?? []) {
+      if (slot.count < 1) continue;
+      const file = paperSizeFileSuffix(slot.paperSize);
+      const before = pagesSoFar.get(file) ?? 0;
+      pagesSoFar.set(file, before + slot.count);
+      const [width, height] = pdfPageDimensions(slot.paperSize, slot.orientation);
+      const paper = PAPER_SIZE_OPTIONS.find((o) => o.value === slot.paperSize)?.label ?? slot.paperSize;
+      const copies = slot.count > 1 ? ` · ${slot.count} copies` : "";
+      signs.push({ label: `${paper} ${slot.orientation} · ${labelForArrow(slot.arrow)}${copies}`, file, pageNumber: before + 1, width, height });
+    }
+    return signs;
+  }, [savedProfile]);
+
+  const adhocPreviewProblem = adhocProblem();
+  const adhocPreviewRequest = adhocPreviewProblem
+    ? null
+    : { url: "/api/signage/generate", body: JSON.stringify(adhocRequestBody(adhocPaper)) };
+  const [adhocPageW, adhocPageH] = pdfPageDimensions(adhocPaper, adhocOrientation);
+  const adhocPreviewSigns: PreviewSign[] = [{ label: "", file: "", pageNumber: 1, width: adhocPageW, height: adhocPageH }];
+
   /* ------------------------------ Sign pack tab ----------------------------- */
   const packTab = packsFailed && !profiles.length ? (
     <Section>
@@ -616,288 +646,298 @@ export default function SignagePage() {
       </div>
     </Section>
   ) : (
-    <Section
-      title="Print a sign pack"
-      description="Every sign in the venue's or room's sign pack, branded for this event. You get one PDF per paper size, ready for tray selection."
-    >
-      <div className="stack">
-        <div className="form-grid">
-          <Field label="Sign pack" as="div" className="span-all field--half">
-            <div className="row" style={{ flexWrap: "nowrap" }}>
-              {profileSelect}
-              {selectedId ? (
-                <Link
-                  className="btn btn-ghost"
-                  href={
-                    savedProfile?.roomId
-                      ? `/venues/${encodeURIComponent(savedProfile.venueId)}#room-${encodeURIComponent(savedProfile.roomId)}`
-                      : `/venues/${encodeURIComponent(savedProfile?.venueId ?? selectedId)}#sign-pack`
-                  }
-                >
-                  Edit pack
-                </Link>
-              ) : null}
-            </div>
-          </Field>
-          <Field label="Event name" hint={TITLE_BREAK_HINT}>
-            <TitleInput value={packEventName} maxLength={limits.MAX_EVENT_NAME_CHARS} onChange={setPackEventName} placeholder="e.g. Smith Wedding" />
-          </Field>
-          <Field label={<>Event date <span className="optional">(optional)</span></>}>
-            <input
-              value={packEventDate}
-              maxLength={limits.MAX_SIGNAGE_EVENT_DATE_CHARS}
-              onChange={(e) => setPackEventDate(e.target.value)}
-              placeholder="e.g. Saturday 20 June 2026"
-            />
-          </Field>
-        </div>
-
-        {savedProfile ? <PackSummary slots={savedProfile.slots} /> : null}
-
-        <Disclosure label="Customise venue and room lines, colours and logos for this event">
-          <div className="stack">
-            <div className="form-grid">
-              <Field label="Venue line">
-                <input
-                  value={packVenueOverride}
-                  maxLength={limits.MAX_SIGNAGE_VENUE_LABEL_CHARS}
-                  onChange={(e) => setPackVenueOverride(e.target.value)}
-                  placeholder={savedProfile?.defaultVenueLabel ? `Pack: ${savedProfile.defaultVenueLabel}` : "Pack default (none)"}
-                />
-              </Field>
-              <Field label="Room line">
-                <input
-                  value={packSubVenueOverride}
-                  maxLength={limits.MAX_SIGNAGE_VENUE_LABEL_CHARS}
-                  onChange={(e) => setPackSubVenueOverride(e.target.value)}
-                  placeholder={
-                    savedProfile?.defaultSubVenueLabel ? `Pack: ${savedProfile.defaultSubVenueLabel}` : "Pack default (none)"
-                  }
-                />
-              </Field>
-            </div>
-            <div className="stack stack--sm">
-              <Switch
-                checked={packOverrideTheme}
-                onChange={(checked) => {
-                  setPackOverrideTheme(checked);
-                  if (checked && savedProfile) {
-                    setPackPrimary(savedProfile.theme.primaryColor);
-                    setPackAccent(savedProfile.theme.accentColor);
-                    setPackText(savedProfile.theme.textColor);
-                  }
-                }}
-                label="Use different colours for this event"
+    <div className="general-sign-layout">
+      <Section
+        title="Print a sign pack"
+        description="Every sign in the venue's or room's sign pack, branded for this event. You get one PDF per paper size, ready for tray selection."
+      >
+        <div className="stack">
+          <div className="form-grid">
+            <Field label="Sign pack" as="div" className="span-all field--half">
+              <div className="row" style={{ flexWrap: "nowrap" }}>
+                {profileSelect}
+                {selectedId ? (
+                  <Link
+                    className="btn btn-ghost"
+                    href={
+                      savedProfile?.roomId
+                        ? `/venues/${encodeURIComponent(savedProfile.venueId)}#room-${encodeURIComponent(savedProfile.roomId)}`
+                        : `/venues/${encodeURIComponent(savedProfile?.venueId ?? selectedId)}#sign-pack`
+                    }
+                  >
+                    Edit pack
+                  </Link>
+                ) : null}
+              </div>
+            </Field>
+            <Field label="Event name" hint={TITLE_BREAK_HINT}>
+              <TitleInput value={packEventName} maxLength={limits.MAX_EVENT_NAME_CHARS} onChange={setPackEventName} placeholder="e.g. Smith Wedding" />
+            </Field>
+            <Field label={<>Event date <span className="optional">(optional)</span></>}>
+              <input
+                value={packEventDate}
+                maxLength={limits.MAX_SIGNAGE_EVENT_DATE_CHARS}
+                onChange={(e) => setPackEventDate(e.target.value)}
+                placeholder="e.g. Saturday 20 June 2026"
               />
-              {packOverrideTheme ? (
-                <div className="color-row">
-                  <ColorField label="Primary" value={packPrimary} onChange={setPackPrimary} />
-                  <ColorField label="Accent" value={packAccent} onChange={setPackAccent} />
-                  <ColorField label="Text" value={packText} onChange={setPackText} />
-                </div>
+            </Field>
+          </div>
+
+          {savedProfile ? <PackSummary slots={savedProfile.slots} /> : null}
+
+          <Disclosure label="Customise venue and room lines, colours and logos for this event">
+            <div className="stack">
+              <div className="form-grid">
+                <Field label="Venue line">
+                  <input
+                    value={packVenueOverride}
+                    maxLength={limits.MAX_SIGNAGE_VENUE_LABEL_CHARS}
+                    onChange={(e) => setPackVenueOverride(e.target.value)}
+                    placeholder={savedProfile?.defaultVenueLabel ? `Pack: ${savedProfile.defaultVenueLabel}` : "Pack default (none)"}
+                  />
+                </Field>
+                <Field label="Room line">
+                  <input
+                    value={packSubVenueOverride}
+                    maxLength={limits.MAX_SIGNAGE_VENUE_LABEL_CHARS}
+                    onChange={(e) => setPackSubVenueOverride(e.target.value)}
+                    placeholder={
+                      savedProfile?.defaultSubVenueLabel ? `Pack: ${savedProfile.defaultSubVenueLabel}` : "Pack default (none)"
+                    }
+                  />
+                </Field>
+              </div>
+              <div className="stack stack--sm">
+                <Switch
+                  checked={packOverrideTheme}
+                  onChange={(checked) => {
+                    setPackOverrideTheme(checked);
+                    if (checked && savedProfile) {
+                      setPackPrimary(savedProfile.theme.primaryColor);
+                      setPackAccent(savedProfile.theme.accentColor);
+                      setPackText(savedProfile.theme.textColor);
+                    }
+                  }}
+                  label="Use different colours for this event"
+                />
+                {packOverrideTheme ? (
+                  <div className="color-row">
+                    <ColorField label="Primary" value={packPrimary} onChange={setPackPrimary} />
+                    <ColorField label="Accent" value={packAccent} onChange={setPackAccent} />
+                    <ColorField label="Text" value={packText} onChange={setPackText} />
+                  </div>
+                ) : null}
+              </div>
+              <div className="form-grid">
+                <LogoPicker
+                  title="Venue logo"
+                  items={venueLogos}
+                  value={packVenueKey}
+                  onChange={setPackVenueKey}
+                  emptyOption={{ label: "Venue default", value: "" }}
+                  secondaryEmptyOption={{ label: "No logo", value: SIGNAGE_LOGO_NONE_SENTINEL }}
+                  disabled={!logosConfigured || busy}
+                />
+                <LogoPicker
+                  title="Client logo"
+                  items={clientLogos}
+                  value={packClientKey}
+                  onChange={setPackClientKey}
+                  emptyOption={{ label: "Venue default", value: "" }}
+                  secondaryEmptyOption={{ label: "No logo", value: SIGNAGE_LOGO_NONE_SENTINEL }}
+                  disabled={!logosConfigured || busy}
+                />
+              </div>
+              <div className="form-grid">
+                <SignBackgroundPicker
+                  posters={posters}
+                  value={packBackground}
+                  onChange={setPackBackground}
+                  disabled={busy}
+                  posterFits={Boolean(savedProfile?.slots.some((slot) => posterFitsSign(slot.paperSize, slot.orientation)))}
+                />
+              </div>
+            </div>
+          </Disclosure>
+        </div>
+        <div className="card-foot card-foot--inset">
+          <Segmented value={packOutputFormat} options={FORMAT_OPTIONS} onChange={setPackOutputFormat} aria-label="Output format" />
+          <button
+            type="button"
+            disabled={busy || !selectedId || !packScreenPages.length}
+            title={
+              selectedId && !packScreenPages.length
+                ? "This pack has no 16:9 display signs. Add one in Venues to show it on a screen."
+                : "Add this pack's 16:9 signs to a TV's slides"
+            }
+            onClick={sendPackToScreen}
+          >
+            <MonitorPlay size={16} aria-hidden />
+            Add to screen
+          </button>
+          <button type="button" className="btn-primary" disabled={busy || !selectedId} onClick={() => void generatePack()}>
+            <Download size={16} aria-hidden />
+            {busy ? "Working…" : "Download sign pack"}
+          </button>
+        </div>
+      </Section>
+      <SignPreview
+        request={packPreviewRequest}
+        signs={packPreviewSigns}
+        waitingText={packPreviewProblem ?? ""}
+      />
+    </div>
+  );
+
+  /* ----------------------------- Single sign tab ---------------------------- */
+  const singleTab = (
+    <div className="general-sign-layout">
+      <div className="stack">
+        <Section title="What the sign says">
+          <div className="stack">
+            <div className="form-grid form-grid--3">
+              <Field label="Event name" hint={TITLE_BREAK_HINT} className="span-2">
+                <TitleInput value={adhocEventName} maxLength={limits.MAX_EVENT_NAME_CHARS} onChange={setAdhocEventName} placeholder="e.g. Smith Wedding" />
+              </Field>
+              <Field label="Arrow" as="div">
+                <ArrowSymbolPicker value={adhocArrow} onChange={setAdhocArrow} disabled={busy} aria-label="Arrow" />
+              </Field>
+              <Field label={<>Venue line <span className="optional">(optional)</span></>}>
+                <input
+                  value={adhocVenueLine}
+                  maxLength={limits.MAX_SIGNAGE_VENUE_LABEL_CHARS}
+                  onChange={(e) => setAdhocVenueLine(e.target.value)}
+                  placeholder="e.g. The Grand Hotel"
+                />
+              </Field>
+              <Field label={<>Room line <span className="optional">(optional)</span></>}>
+                <input
+                  value={adhocSubVenueLine}
+                  maxLength={limits.MAX_SIGNAGE_VENUE_LABEL_CHARS}
+                  onChange={(e) => setAdhocSubVenueLine(e.target.value)}
+                  placeholder="e.g. Oak Room"
+                />
+              </Field>
+              <Field label={<>Date line <span className="optional">(optional)</span></>}>
+                <input
+                  value={adhocEventDate}
+                  maxLength={limits.MAX_SIGNAGE_EVENT_DATE_CHARS}
+                  onChange={(e) => setAdhocEventDate(e.target.value)}
+                  placeholder="e.g. Saturday 20 June"
+                />
+              </Field>
+              {!adhocDual ? (
+                <Field
+                  label={<>Sign message <span className="optional">(optional)</span></>}
+                  hint="Printed in bold above the arrow."
+                  className="span-all"
+                >
+                  <textarea
+                    rows={2}
+                    value={adhocMessage}
+                    maxLength={limits.MAX_SIGNAGE_MESSAGE_CHARS}
+                    onChange={(e) => setAdhocMessage(e.target.value)}
+                    placeholder="e.g. Please use the left hand entrance"
+                  />
+                </Field>
               ) : null}
             </div>
+            {adhocDual ? (
+              <SecondEventBlock
+                value={{
+                  eventName: adhocEventName2,
+                  arrow: adhocSecondaryArrow,
+                  arrangement: adhocDualArrangement,
+                  venue: adhocSecondaryVenueLine,
+                  subVenue: adhocSecondarySubVenueLine,
+                  date: adhocSecondaryEventDate
+                }}
+                onChange={(patch) => {
+                  if (patch.eventName !== undefined) setAdhocEventName2(patch.eventName);
+                  if (patch.arrow !== undefined) {
+                    // Picking "No arrow" for the second event turns the two-event layout off.
+                    if (patch.arrow === "none") removeAdhocSecondEvent();
+                    else setAdhocSecondaryArrow(patch.arrow);
+                  }
+                  if (patch.arrangement !== undefined) setAdhocDualArrangement(patch.arrangement);
+                  if (patch.venue !== undefined) setAdhocSecondaryVenueLine(patch.venue);
+                  if (patch.subVenue !== undefined) setAdhocSecondarySubVenueLine(patch.subVenue);
+                  if (patch.date !== undefined) setAdhocSecondaryEventDate(patch.date);
+                }}
+                onRemove={removeAdhocSecondEvent}
+                disabled={busy}
+                namePlaceholder="e.g. Evening reception"
+                fallbackHint="Blank lines repeat the first event's venue, room and date. Sign messages aren't printed on two-event signs."
+              />
+            ) : (
+              <AddSecondEventButton onClick={() => setAdhocSecondaryArrow("right")} disabled={busy} />
+            )}
+          </div>
+        </Section>
+
+        <Section title="Page and branding">
+          <div className="stack">
+            <div className="row" style={{ gap: 24 }}>
+              <Field label="Paper" as="div">
+                <Segmented value={adhocPaper} options={PAPER_OPTIONS} onChange={setAdhocPaper} aria-label="Paper size" />
+              </Field>
+              <Field label="Orientation" as="div">
+                <Segmented value={adhocOrientation} options={ORIENTATION_OPTIONS} onChange={setAdhocOrientation} aria-label="Orientation" />
+              </Field>
+            </div>
+            <Field label="Colours" as="div">
+              <div className="color-row">
+                <ColorField label="Primary" value={adhocTheme.primaryColor} onChange={(v) => setAdhocTheme((t) => ({ ...t, primaryColor: v }))} />
+                <ColorField label="Accent" value={adhocTheme.accentColor} onChange={(v) => setAdhocTheme((t) => ({ ...t, accentColor: v }))} />
+                <ColorField label="Text" value={adhocTheme.textColor} onChange={(v) => setAdhocTheme((t) => ({ ...t, textColor: v }))} />
+              </div>
+            </Field>
             <div className="form-grid">
               <LogoPicker
                 title="Venue logo"
                 items={venueLogos}
-                value={packVenueKey}
-                onChange={setPackVenueKey}
-                emptyOption={{ label: "Venue default", value: "" }}
-                secondaryEmptyOption={{ label: "No logo", value: SIGNAGE_LOGO_NONE_SENTINEL }}
+                value={adhocVenueKey}
+                onChange={setAdhocVenueKey}
+                emptyOption={{ label: "None", value: "" }}
                 disabled={!logosConfigured || busy}
               />
               <LogoPicker
                 title="Client logo"
                 items={clientLogos}
-                value={packClientKey}
-                onChange={setPackClientKey}
-                emptyOption={{ label: "Venue default", value: "" }}
-                secondaryEmptyOption={{ label: "No logo", value: SIGNAGE_LOGO_NONE_SENTINEL }}
+                value={adhocClientKey}
+                onChange={setAdhocClientKey}
+                emptyOption={{ label: "None", value: "" }}
                 disabled={!logosConfigured || busy}
               />
-            </div>
-            <div className="form-grid">
               <SignBackgroundPicker
                 posters={posters}
-                value={packBackground}
-                onChange={setPackBackground}
+                value={adhocBackground}
+                onChange={setAdhocBackground}
                 disabled={busy}
-                posterFits={Boolean(savedProfile?.slots.some((slot) => posterFitsSign(slot.paperSize, slot.orientation)))}
+                posterFits={posterFitsSign(adhocPaper, adhocOrientation)}
               />
             </div>
           </div>
-        </Disclosure>
-      </div>
-      <div className="card-foot card-foot--inset">
-        <Segmented value={packOutputFormat} options={FORMAT_OPTIONS} onChange={setPackOutputFormat} aria-label="Output format" />
-        <button
-          type="button"
-          disabled={busy || !selectedId || !packScreenPages.length}
-          title={
-            selectedId && !packScreenPages.length
-              ? "This pack has no 16:9 display signs. Add one in Venues to show it on a screen."
-              : "Add this pack's 16:9 signs to a TV's slides"
-          }
-          onClick={sendPackToScreen}
-        >
-          <MonitorPlay size={16} aria-hidden />
-          Add to screen
-        </button>
-        <button type="button" className="btn-primary" disabled={busy || !selectedId} onClick={() => void generatePack()}>
-          <Download size={16} aria-hidden />
-          {busy ? "Working…" : "Download sign pack"}
-        </button>
-      </div>
-    </Section>
-  );
-
-  /* ----------------------------- Single sign tab ---------------------------- */
-  const singleTab = (
-    <>
-      <Section title="What the sign says">
-        <div className="stack">
-          <div className="form-grid form-grid--3">
-            <Field label="Event name" hint={TITLE_BREAK_HINT} className="span-2">
-              <TitleInput value={adhocEventName} maxLength={limits.MAX_EVENT_NAME_CHARS} onChange={setAdhocEventName} placeholder="e.g. Smith Wedding" />
-            </Field>
-            <Field label="Arrow" as="div">
-              <ArrowSymbolPicker value={adhocArrow} onChange={setAdhocArrow} disabled={busy} aria-label="Arrow" />
-            </Field>
-            <Field label={<>Venue line <span className="optional">(optional)</span></>}>
-              <input
-                value={adhocVenueLine}
-                maxLength={limits.MAX_SIGNAGE_VENUE_LABEL_CHARS}
-                onChange={(e) => setAdhocVenueLine(e.target.value)}
-                placeholder="e.g. The Grand Hotel"
-              />
-            </Field>
-            <Field label={<>Room line <span className="optional">(optional)</span></>}>
-              <input
-                value={adhocSubVenueLine}
-                maxLength={limits.MAX_SIGNAGE_VENUE_LABEL_CHARS}
-                onChange={(e) => setAdhocSubVenueLine(e.target.value)}
-                placeholder="e.g. Oak Room"
-              />
-            </Field>
-            <Field label={<>Date line <span className="optional">(optional)</span></>}>
-              <input
-                value={adhocEventDate}
-                maxLength={limits.MAX_SIGNAGE_EVENT_DATE_CHARS}
-                onChange={(e) => setAdhocEventDate(e.target.value)}
-                placeholder="e.g. Saturday 20 June"
-              />
-            </Field>
-            {!adhocDual ? (
-              <Field
-                label={<>Sign message <span className="optional">(optional)</span></>}
-                hint="Printed in bold above the arrow."
-                className="span-all"
-              >
-                <textarea
-                  rows={2}
-                  value={adhocMessage}
-                  maxLength={limits.MAX_SIGNAGE_MESSAGE_CHARS}
-                  onChange={(e) => setAdhocMessage(e.target.value)}
-                  placeholder="e.g. Please use the left hand entrance"
-                />
-              </Field>
-            ) : null}
-          </div>
-          {adhocDual ? (
-            <SecondEventBlock
-              value={{
-                eventName: adhocEventName2,
-                arrow: adhocSecondaryArrow,
-                arrangement: adhocDualArrangement,
-                venue: adhocSecondaryVenueLine,
-                subVenue: adhocSecondarySubVenueLine,
-                date: adhocSecondaryEventDate
-              }}
-              onChange={(patch) => {
-                if (patch.eventName !== undefined) setAdhocEventName2(patch.eventName);
-                if (patch.arrow !== undefined) {
-                  // Picking "No arrow" for the second event turns the two-event layout off.
-                  if (patch.arrow === "none") removeAdhocSecondEvent();
-                  else setAdhocSecondaryArrow(patch.arrow);
-                }
-                if (patch.arrangement !== undefined) setAdhocDualArrangement(patch.arrangement);
-                if (patch.venue !== undefined) setAdhocSecondaryVenueLine(patch.venue);
-                if (patch.subVenue !== undefined) setAdhocSecondarySubVenueLine(patch.subVenue);
-                if (patch.date !== undefined) setAdhocSecondaryEventDate(patch.date);
-              }}
-              onRemove={removeAdhocSecondEvent}
+          <div className="card-foot card-foot--inset">
+            <Segmented value={adhocOutputFormat} options={FORMAT_OPTIONS} onChange={setAdhocOutputFormat} aria-label="Output format" />
+            <button
+              type="button"
               disabled={busy}
-              namePlaceholder="e.g. Evening reception"
-              fallbackHint="Blank lines repeat the first event's venue, room and date. Sign messages aren't printed on two-event signs."
-            />
-          ) : (
-            <AddSecondEventButton onClick={() => setAdhocSecondaryArrow("right")} disabled={busy} />
-          )}
-        </div>
-      </Section>
-
-      <Section title="Page and branding">
-        <div className="stack">
-          <div className="row" style={{ gap: 24 }}>
-            <Field label="Paper" as="div">
-              <Segmented value={adhocPaper} options={PAPER_OPTIONS} onChange={setAdhocPaper} aria-label="Paper size" />
-            </Field>
-            <Field label="Orientation" as="div">
-              <Segmented value={adhocOrientation} options={ORIENTATION_OPTIONS} onChange={setAdhocOrientation} aria-label="Orientation" />
-            </Field>
+              title={adhocPaper === "16:9" ? "Add this sign to a TV's slides" : "Add this sign to a TV's slides (drawn as a 16:9 display sign)"}
+              onClick={sendAdhocToScreen}
+            >
+              <MonitorPlay size={16} aria-hidden />
+              Add to screen
+            </button>
+            <button type="button" className="btn-primary" disabled={busy} onClick={() => void generateAdhoc()}>
+              <Download size={16} aria-hidden />
+              {busy ? "Working…" : "Download sign"}
+            </button>
           </div>
-          <Field label="Colours" as="div">
-            <div className="color-row">
-              <ColorField label="Primary" value={adhocTheme.primaryColor} onChange={(v) => setAdhocTheme((t) => ({ ...t, primaryColor: v }))} />
-              <ColorField label="Accent" value={adhocTheme.accentColor} onChange={(v) => setAdhocTheme((t) => ({ ...t, accentColor: v }))} />
-              <ColorField label="Text" value={adhocTheme.textColor} onChange={(v) => setAdhocTheme((t) => ({ ...t, textColor: v }))} />
-            </div>
-          </Field>
-          <div className="form-grid">
-            <LogoPicker
-              title="Venue logo"
-              items={venueLogos}
-              value={adhocVenueKey}
-              onChange={setAdhocVenueKey}
-              emptyOption={{ label: "None", value: "" }}
-              disabled={!logosConfigured || busy}
-            />
-            <LogoPicker
-              title="Client logo"
-              items={clientLogos}
-              value={adhocClientKey}
-              onChange={setAdhocClientKey}
-              emptyOption={{ label: "None", value: "" }}
-              disabled={!logosConfigured || busy}
-            />
-            <SignBackgroundPicker
-              posters={posters}
-              value={adhocBackground}
-              onChange={setAdhocBackground}
-              disabled={busy}
-              posterFits={posterFitsSign(adhocPaper, adhocOrientation)}
-            />
-          </div>
-        </div>
-        <div className="card-foot card-foot--inset">
-          <Segmented value={adhocOutputFormat} options={FORMAT_OPTIONS} onChange={setAdhocOutputFormat} aria-label="Output format" />
-          <button
-            type="button"
-            disabled={busy}
-            title={adhocPaper === "16:9" ? "Add this sign to a TV's slides" : "Add this sign to a TV's slides (drawn as a 16:9 display sign)"}
-            onClick={sendAdhocToScreen}
-          >
-            <MonitorPlay size={16} aria-hidden />
-            Add to screen
-          </button>
-          <button type="button" className="btn-primary" disabled={busy} onClick={() => void generateAdhoc()}>
-            <Download size={16} aria-hidden />
-            {busy ? "Working…" : "Download sign"}
-          </button>
-        </div>
-      </Section>
-    </>
+        </Section>
+      </div>
+      <SignPreview request={adhocPreviewRequest} signs={adhocPreviewSigns} waitingText={adhocPreviewProblem ?? ""} />
+    </div>
   );
 
   return (
