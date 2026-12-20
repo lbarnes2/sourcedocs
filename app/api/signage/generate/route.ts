@@ -4,6 +4,7 @@ import { z } from "zod";
 import { PAPER_SIZE_VALUES, paperSizeFileSuffix } from "@/lib/paperSizes";
 import { renderSignagePdf, type SignagePageInput } from "@/lib/pdf/signageRender";
 import { loadLogoBytesFromKey, parseDataUrlImage } from "@/lib/signage/loadLogoBytes";
+import { resolveSignPoster } from "@/lib/signage/poster";
 import { signageProfileOf } from "@/lib/signage/venuePack";
 import { getVenue } from "@/lib/venues/store";
 import { isR2Configured } from "@/lib/storage/r2";
@@ -13,6 +14,7 @@ import {
   optionalSignageEventDateField,
   optionalSignageMessageField,
   optionalSignageVenueLabelField,
+  signBackgroundField,
   signageArrowSchema,
   signageDualEventArrangementSchema,
   signageThemeSchema
@@ -53,7 +55,8 @@ const adhocSchema = z.object({
   secondarySubVenueLabel: optionalSignageVenueLabelField,
   secondaryEventDate: optionalSignageEventDateField,
   /** Free-text message above the arrow; single-event signs only (ignored when `secondaryArrow` is active). */
-  message: optionalSignageMessageField
+  message: optionalSignageMessageField,
+  background: signBackgroundField
 });
 
 const packSchema = z.object({
@@ -69,7 +72,8 @@ const packSchema = z.object({
   clientLogoDataUrl: z.string().max(limits.MAX_DATA_URL_CHARS).optional(),
   venueLabel: optionalSignageVenueLabelField,
   subVenueLabel: optionalSignageVenueLabelField,
-  eventDate: optionalSignageEventDateField
+  eventDate: optionalSignageEventDateField,
+  background: signBackgroundField
 });
 
 const generateSchema = z.discriminatedUnion("mode", [adhocSchema, packSchema]);
@@ -96,6 +100,7 @@ export async function POST(request: Request) {
   try {
     const json = await request.json();
     const body = generateSchema.parse(json);
+    const poster = await resolveSignPoster(body.background);
 
     let pages: SignagePageInput[];
     let venueBytes: Awaited<ReturnType<typeof resolveLogo>>;
@@ -173,7 +178,7 @@ export async function POST(request: Request) {
         resolveLogo(body.clientLogoKey, body.clientLogoDataUrl, profile.defaultClientLogoKey)
       ]);
 
-      const logoOpts = { venueBytes, clientBytes };
+      const logoOpts = { venueBytes, clientBytes, poster };
       const pdfs = await Promise.all(
         PAPER_SIZE_VALUES.map(async (paperSize) => {
           const sizePages = pages.filter((p) => p.paperSize === paperSize);
@@ -195,7 +200,7 @@ export async function POST(request: Request) {
       });
     }
 
-    const pdf = await renderSignagePdf(pages, { venueBytes, clientBytes });
+    const pdf = await renderSignagePdf(pages, { venueBytes, clientBytes, poster });
     const filename = `signage-${sanitizeFilename(body.eventName)}.pdf`;
     return new NextResponse(Buffer.from(pdf), {
       status: 200,

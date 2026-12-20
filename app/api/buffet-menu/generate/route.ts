@@ -2,7 +2,7 @@ import JSZip from "jszip";
 import { NextResponse } from "next/server";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { getAppSettings } from "@/lib/appSettings/store";
-import { resolveDisplayBackgroundBytes } from "@/lib/displayBackgrounds/store";
+import { resolveDisplayBackground } from "@/lib/displayBackgrounds/store";
 import { renderAllBuffetPdfs, type BuffetPdfKind } from "@/lib/pdf/buffetMenuPdf";
 import { flattenForDisplayMenu } from "@/lib/buffetMenu/flattenMenu";
 import { loadLogoBytesFromKey, parseDataUrlImage } from "@/lib/signage/loadLogoBytes";
@@ -62,8 +62,8 @@ export async function POST(request: Request) {
   let rendered: Awaited<ReturnType<typeof renderAllBuffetPdfs>>;
   try {
     const logo = await resolveVenueLogo(venueLogoKey ?? null, venueLogoDataUrl);
-    const { defaultDisplayBackgroundKey } = await getAppSettings();
-    const displayBackground = await resolveDisplayBackgroundBytes([displayBackgroundKey, defaultDisplayBackgroundKey]);
+    const { defaultDisplayBackgroundKey, posterMargins } = await getAppSettings();
+    const displayBackground = await resolveDisplayBackground([displayBackgroundKey, defaultDisplayBackgroundKey], posterMargins);
     rendered = await renderAllBuffetPdfs(menu, logo, { allergenStatement, displayBackground, only });
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Generation failed.") }, { status: 500 });

@@ -1,5 +1,7 @@
 "use client";
 
+import { SignBackgroundPicker, type SignPosters } from "./SignBackgroundPicker";
+import { posterFitsSign } from "@/lib/displayBackgrounds/margins";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, MonitorPlay, Save } from "lucide-react";
 import { ArrowSymbolPicker } from "./ArrowSymbolPicker";
@@ -77,11 +79,13 @@ function newTemplateId(label: string): string {
 export function GeneralSignTab({
   venueLogos,
   clientLogos,
-  logosConfigured
+  logosConfigured,
+  posters
 }: {
   venueLogos: LogoItem[];
   clientLogos: LogoItem[];
   logosConfigured: boolean;
+  posters: SignPosters;
 }) {
   const [templates, setTemplates] = useState<GeneralSignTemplate[] | null>(null);
   const [templateId, setTemplateId] = useState<string | null>(null);
@@ -108,6 +112,7 @@ export function GeneralSignTab({
   const [theme, setTheme] = useState<SignageThemeColors>({ ...defaultSignageTheme });
   const [venueKey, setVenueKey] = useState("");
   const [clientKey, setClientKey] = useState("");
+  const [background, setBackground] = useState("");
   const [format, setFormat] = useState<OutputFormat>("pdf");
 
   const [busy, setBusy] = useState(false);
@@ -259,9 +264,10 @@ export function GeneralSignTab({
         : {}),
       theme,
       ...(venueKey ? { venueLogoKey: venueKey } : {}),
-      ...(clientKey ? { clientLogoKey: clientKey } : {})
+      ...(clientKey ? { clientLogoKey: clientKey } : {}),
+      ...(background ? { background } : {})
     }),
-    [paper, orientation, tone, symbols, heading, bodyText, arrow, footer, wifiOn, wifiNetwork, wifiPassword, wifiSecurity, wifiQr, theme, venueKey, clientKey]
+    [paper, orientation, tone, symbols, heading, bodyText, arrow, footer, wifiOn, wifiNetwork, wifiPassword, wifiSecurity, wifiQr, theme, venueKey, clientKey, background]
   );
   const requestJson = JSON.stringify(requestBody);
 
@@ -479,6 +485,13 @@ export function GeneralSignTab({
                 onChange={setClientKey}
                 emptyOption={{ label: "None", value: "" }}
                 disabled={!logosConfigured || busy}
+              />
+              <SignBackgroundPicker
+                posters={posters}
+                value={background}
+                onChange={setBackground}
+                disabled={busy}
+                posterFits={posterFitsSign(paper, orientation)}
               />
             </div>
           </div>

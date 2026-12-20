@@ -9,6 +9,8 @@ import { titleOnOneLine } from "@/lib/signage/titleText";
 import { GeneralSignTab } from "./GeneralSignTab";
 import { SendToScreenDialog, type SendablePage } from "./SendToScreenDialog";
 import { PackSummary } from "./SignPackEditor";
+import { SignBackgroundPicker, loadSignPosters, type SignPosters } from "./SignBackgroundPicker";
+import { posterFitsSign } from "@/lib/displayBackgrounds/margins";
 import { LogoPicker } from "@/app/components/LogoPicker";
 import {
   Callout,
@@ -212,6 +214,8 @@ export default function SignagePage() {
   const [packEventName, setPackEventName] = useState("");
   const [packVenueKey, setPackVenueKey] = useState("");
   const [packClientKey, setPackClientKey] = useState("");
+  const [packBackground, setPackBackground] = useState("");
+  const [posters, setPosters] = useState<SignPosters>({ items: [], defaultKey: null });
   const [packOverrideTheme, setPackOverrideTheme] = useState(false);
   const [packPrimary, setPackPrimary] = useState(defaultSignageTheme.primaryColor);
   const [packAccent, setPackAccent] = useState(defaultSignageTheme.accentColor);
@@ -224,6 +228,7 @@ export default function SignagePage() {
   const [adhocEventName, setAdhocEventName] = useState("");
   const [adhocEventName2, setAdhocEventName2] = useState("");
   const [adhocPaper, setAdhocPaper] = useState<PaperSize>("A4");
+  const [adhocBackground, setAdhocBackground] = useState("");
   const [adhocOrientation, setAdhocOrientation] = useState<Orientation>("portrait");
   const [adhocArrow, setAdhocArrow] = useState<SignageArrowDirection>("left");
   const [adhocSecondaryArrow, setAdhocSecondaryArrow] = useState<SignageArrowDirection>("none");
@@ -297,7 +302,7 @@ export default function SignagePage() {
   useEffect(() => {
     void (async () => {
       setLoading(true);
-      await Promise.all([loadProfiles(), loadLogos()]);
+      await Promise.all([loadProfiles(), loadLogos(), loadSignPosters().then(setPosters)]);
       setLoading(false);
     })();
   }, [loadProfiles, loadLogos]);
@@ -361,7 +366,8 @@ export default function SignagePage() {
       ...(clientLogoKey !== undefined ? { clientLogoKey } : {}),
       ...(packVenueOverride.trim() ? { venueLabel: packVenueOverride.trim() } : {}),
       ...(packSubVenueOverride.trim() ? { subVenueLabel: packSubVenueOverride.trim() } : {}),
-      ...(packEventDate.trim() ? { eventDate: packEventDate.trim() } : {})
+      ...(packEventDate.trim() ? { eventDate: packEventDate.trim() } : {}),
+      ...(packBackground ? { background: packBackground } : {})
     };
     return body;
   }
@@ -453,6 +459,7 @@ export default function SignagePage() {
       ...(adhocSubVenueLine.trim() ? { subVenueLabel: adhocSubVenueLine.trim() } : {}),
       ...(adhocEventDate.trim() ? { eventDate: adhocEventDate.trim() } : {}),
       ...(!adhocDual && adhocMessage.trim() ? { message: adhocMessage.trim() } : {}),
+      ...(adhocBackground ? { background: adhocBackground } : {}),
       ...(adhocDual
         ? {
             secondaryArrow: adhocSecondaryArrow,
@@ -710,6 +717,15 @@ export default function SignagePage() {
                 disabled={!logosConfigured || busy}
               />
             </div>
+            <div className="form-grid">
+              <SignBackgroundPicker
+                posters={posters}
+                value={packBackground}
+                onChange={setPackBackground}
+                disabled={busy}
+                posterFits={Boolean(savedProfile?.slots.some((slot) => posterFitsSign(slot.paperSize, slot.orientation)))}
+              />
+            </div>
           </div>
         </Disclosure>
       </div>
@@ -855,6 +871,13 @@ export default function SignagePage() {
               emptyOption={{ label: "None", value: "" }}
               disabled={!logosConfigured || busy}
             />
+            <SignBackgroundPicker
+              posters={posters}
+              value={adhocBackground}
+              onChange={setAdhocBackground}
+              disabled={busy}
+              posterFits={posterFitsSign(adhocPaper, adhocOrientation)}
+            />
           </div>
         </div>
         <div className="card-foot card-foot--inset">
@@ -928,7 +951,7 @@ export default function SignagePage() {
       ) : null}
       {!loading && generalVisited ? (
         <div hidden={tab !== "general"}>
-          <GeneralSignTab venueLogos={venueLogos} clientLogos={clientLogos} logosConfigured={logosConfigured} />
+          <GeneralSignTab venueLogos={venueLogos} clientLogos={clientLogos} logosConfigured={logosConfigured} posters={posters} />
         </div>
       ) : null}
       {sendDialog ? (

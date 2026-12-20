@@ -16,6 +16,13 @@ export const optionalSignageEventDateField = z
   .optional()
   .transform((s) => (s && s.trim() ? s.trim() : undefined));
 
+/** What a sign prints on: blank or omitted for the Settings default, "border", or an Empty Belly poster key. */
+export const signBackgroundField = z
+  .string()
+  .max(512)
+  .optional()
+  .transform((s) => (s && s.trim() ? s.trim() : undefined));
+
 export const optionalSignageMessageField = z
   .string()
   .max(limits.MAX_SIGNAGE_MESSAGE_CHARS)

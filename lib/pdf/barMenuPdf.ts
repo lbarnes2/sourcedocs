@@ -3,6 +3,7 @@ import path from "node:path";
 import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, type PDFFont, rgb } from "pdf-lib";
 import { fitTextToFont } from "@/lib/pdf/fontText";
+import { type PosterMargins, posterClearBox } from "@/lib/displayBackgrounds/margins";
 import { embedRasterBytes } from "@/lib/pdf/imageFormat";
 import type { PrintableBarMenu, PrintableBarSection } from "@/types/barMenu";
 
@@ -14,15 +15,27 @@ const LIB_FONTS = path.join(process.cwd(), "lib", "fonts");
 const PAGE_W = mmToPt(210);
 const PAGE_H = mmToPt(297);
 
-/* Display menu posters keep a clear band from 18% to 82% of the height (see the guide on the Settings page). */
-const BAND_BOTTOM = 0.18 * PAGE_H + mmToPt(6);
-const BAND_TOP = 0.82 * PAGE_H - mmToPt(6);
-const BAND_H = BAND_TOP - BAND_BOTTOM;
+/** Kept between the menu and the top and bottom of the poster's clear area. */
+const BAND_INSET_Y = mmToPt(6);
+/** Kept between the menu and the sides of the clear area (14 mm from the page edge on the default poster). */
+const BAND_INSET_X = mmToPt(2);
 
 /** One column is kept to a comfortable reading width rather than the full page. */
 const SINGLE_COLUMN_MAX_W = mmToPt(150);
-const PAGE_MARGIN_X = mmToPt(14);
 const COLUMN_GAP = mmToPt(10);
+
+/** Where the menu may print: the poster's clear area less a little breathing room. */
+type Band = { left: number; width: number; bottom: number; top: number };
+
+function bandFor(margins: PosterMargins): Band {
+  const clear = posterClearBox(margins, PAGE_W, PAGE_H);
+  return {
+    left: clear.x + BAND_INSET_X,
+    width: clear.width - 2 * BAND_INSET_X,
+    bottom: clear.y + BAND_INSET_Y,
+    top: clear.y + clear.height - BAND_INSET_Y
+  };
+}
 
 const MAX_PT = 14;
 /** Below this the menu goes to two columns if that reads larger. */
@@ -109,30 +122,30 @@ type Plan = {
 };
 
 /** Heading and footer take their share of the band first; what's left holds the price list. */
-function frame(menu: PrintableBarMenu, size: number, fonts: Fonts) {
+function frame(menu: PrintableBarMenu, size: number, fonts: Fonts, band: Band) {
   const headingSize = size * 1.9;
   const footSize = Math.max(BAR_MENU_MIN_PT, size * 0.85);
-  const fullW = PAGE_W - PAGE_MARGIN_X * 2;
+  const fullW = band.width;
   const headingLines = menu.heading ? wrap(menu.heading, fonts.title, headingSize, fullW) : [];
   const footLines = menu.footerNote ? wrap(menu.footerNote, fonts.italic, footSize, Math.min(fullW, SINGLE_COLUMN_MAX_W)) : [];
   const headingH = headingLines.length ? headingLines.length * headingSize * 1.2 + size * 1.6 : 0;
   const footH = footLines.length ? footLines.length * footSize * 1.35 + size * 1.4 : 0;
-  return { headingLines, headingSize, footLines, footSize, bodyTop: BAND_TOP - headingH, bodyH: BAND_H - headingH - footH };
+  return { headingLines, headingSize, footLines, footSize, bodyTop: band.top - headingH, bodyH: band.top - band.bottom - headingH - footH };
 }
 
-function planOneColumn(menu: PrintableBarMenu, size: number, fonts: Fonts): Plan | null {
-  const f = frame(menu, size, fonts);
-  const width = Math.min(SINGLE_COLUMN_MAX_W, PAGE_W - PAGE_MARGIN_X * 2);
+function planOneColumn(menu: PrintableBarMenu, size: number, fonts: Fonts, band: Band): Plan | null {
+  const f = frame(menu, size, fonts, band);
+  const width = Math.min(SINGLE_COLUMN_MAX_W, band.width);
   const layout = layoutColumn(menu.sections, size, width, fonts);
   if (!layout || layout.height > f.bodyH) return null;
-  return { size, ...f, columns: [{ x: (PAGE_W - width) / 2, width, layout }] };
+  return { size, ...f, columns: [{ x: band.left + (band.width - width) / 2, width, layout }] };
 }
 
 /** Two columns, splitting between whole sections where the taller side is shortest. */
-function planTwoColumns(menu: PrintableBarMenu, size: number, fonts: Fonts): Plan | null {
+function planTwoColumns(menu: PrintableBarMenu, size: number, fonts: Fonts, band: Band): Plan | null {
   if (menu.sections.length < 2) return null;
-  const f = frame(menu, size, fonts);
-  const width = (PAGE_W - PAGE_MARGIN_X * 2 - COLUMN_GAP) / 2;
+  const f = frame(menu, size, fonts, band);
+  const width = (band.width - COLUMN_GAP) / 2;
   let best: Plan | null = null;
   let bestTallest = Infinity;
   for (let split = 1; split < menu.sections.length; split++) {
@@ -146,8 +159,8 @@ function planTwoColumns(menu: PrintableBarMenu, size: number, fonts: Fonts): Pla
       size,
       ...f,
       columns: [
-        { x: PAGE_MARGIN_X, width, layout: left },
-        { x: PAGE_MARGIN_X + width + COLUMN_GAP, width, layout: right }
+        { x: band.left, width, layout: left },
+        { x: band.left + width + COLUMN_GAP, width, layout: right }
       ]
     };
   }
@@ -213,19 +226,20 @@ function fitMenuToFonts(menu: PrintableBarMenu, fonts: Fonts): PrintableBarMenu 
  */
 export async function renderBarMenuPdf(
   input: PrintableBarMenu,
-  backgroundBytes: Uint8Array
+  poster: { bytes: Uint8Array; margins: PosterMargins }
 ): Promise<{ bytes: Uint8Array; warnings: string[]; size: number }> {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   const fonts = await loadFonts(doc);
   const menu = fitMenuToFonts(input, fonts);
-  const background = await embedRasterBytes(doc, backgroundBytes);
+  const background = await embedRasterBytes(doc, poster.bytes);
+  const band = bandFor(poster.margins);
   if (!background) throw new Error("The menu background is not a PNG or JPEG image.");
 
-  const one = largest((size) => planOneColumn(menu, size, fonts));
+  const one = largest((size) => planOneColumn(menu, size, fonts, band));
   let plan = one;
   if (!one || one.size < COMFORTABLE_PT) {
-    const two = largest((size) => planTwoColumns(menu, size, fonts));
+    const two = largest((size) => planTwoColumns(menu, size, fonts, band));
     if (two && (!one || two.size > one.size + 0.3)) plan = two;
   }
   if (!plan) throw new BarMenuTooLongError();
@@ -237,10 +251,11 @@ export async function renderBarMenuPdf(
   const lineH = size * LINE_HEIGHT;
 
   /* Heading at the top of the band; list centred in what's left; footer note at the foot. */
-  let y = BAND_TOP;
+  let y = band.top;
+  const centreX = band.left + band.width / 2;
   for (const line of plan.headingLines) {
     const w = fonts.title.widthOfTextAtSize(line, plan.headingSize);
-    page.drawText(line, { x: (PAGE_W - w) / 2, y: y - plan.headingSize * 0.95, size: plan.headingSize, font: fonts.title, color: ink });
+    page.drawText(line, { x: centreX - w / 2, y: y - plan.headingSize * 0.95, size: plan.headingSize, font: fonts.title, color: ink });
     y -= plan.headingSize * 1.2;
   }
   const tallest = Math.max(...plan.columns.map((c) => c.layout.height));
@@ -267,10 +282,10 @@ export async function renderBarMenuPdf(
     });
   }
 
-  let footY = BAND_BOTTOM + (plan.footLines.length - 1) * plan.footSize * 1.35;
+  let footY = band.bottom + (plan.footLines.length - 1) * plan.footSize * 1.35;
   for (const line of plan.footLines) {
     const w = fonts.italic.widthOfTextAtSize(line, plan.footSize);
-    page.drawText(line, { x: (PAGE_W - w) / 2, y: footY, size: plan.footSize, font: fonts.italic, color: ink });
+    page.drawText(line, { x: centreX - w / 2, y: footY, size: plan.footSize, font: fonts.italic, color: ink });
     footY -= plan.footSize * 1.35;
   }
 

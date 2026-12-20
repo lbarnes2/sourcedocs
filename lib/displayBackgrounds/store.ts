@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { PDFDocument } from "pdf-lib";
 import { buildLogoObjectKey } from "@/lib/logos/logoObjectKey";
+import { type PosterMargins, posterMarginsFor } from "@/lib/displayBackgrounds/margins";
 import { embedRasterBytes, sniffRasterFormat } from "@/lib/pdf/imageFormat";
 import {
   isR2Configured,
@@ -101,18 +102,32 @@ export async function getDisplayBackgroundBytes(
   }
 }
 
-/** Bytes for the first of `keys` that still exists (e.g. menu choice, then house default), else the built-in. */
-export async function resolveDisplayBackgroundBytes(keys: Array<string | null | undefined>): Promise<Uint8Array> {
+/** A poster ready to print: its image and its clear area. */
+export type ResolvedPoster = { key: string; bytes: Uint8Array; margins: PosterMargins };
+
+/** The first of `keys` that still exists (e.g. menu choice, then house default), or null when none does. */
+export async function findDisplayBackground(
+  keys: Array<string | null | undefined>,
+  marginsByKey: Record<string, PosterMargins> | undefined
+): Promise<ResolvedPoster | null> {
   for (const key of keys) {
     if (!key) continue;
     try {
       const got = await getDisplayBackgroundBytes(key);
-      if (got) return got.bytes;
+      if (got) return { key, bytes: got.bytes, margins: posterMarginsFor(marginsByKey, key) };
     } catch {
       /* invalid or deleted key: fall through to the next choice */
     }
   }
-  return (await getDisplayBackgroundBytes(BUILTIN_DISPLAY_BACKGROUND_KEY))!.bytes;
+  return null;
+}
+
+/** As `findDisplayBackground`, falling back to the built-in poster. */
+export async function resolveDisplayBackground(
+  keys: Array<string | null | undefined>,
+  marginsByKey: Record<string, PosterMargins> | undefined
+): Promise<ResolvedPoster> {
+  return (await findDisplayBackground([...keys, BUILTIN_DISPLAY_BACKGROUND_KEY], marginsByKey))!;
 }
 
 export async function saveDisplayBackgroundUpload(

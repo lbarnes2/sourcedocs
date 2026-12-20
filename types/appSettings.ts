@@ -1,5 +1,6 @@
 import type { FurnitureItem } from "@/lib/floorplans/furniture";
 import type { ChairType } from "@/lib/floorplans/seating";
+import type { PosterMargins } from "@/lib/displayBackgrounds/margins";
 
 /** App-wide settings managed on the Settings page (not tied to any one event, menu or profile). */
 export type AppSettings = {
@@ -9,6 +10,10 @@ export type AppSettings = {
   contactWebsites: string;
   /** Background used for buffet display menus that don't pick their own. */
   defaultDisplayBackgroundKey: string;
+  /** Empty Belly poster signs print on when they don't pick their own. Null: the coloured border. */
+  defaultSignBackgroundKey: string | null;
+  /** Each poster's clear area, by poster key; a poster missing here uses the default band. */
+  posterMargins: Record<string, PosterMargins>;
   /** The organisation's MazeMap, for importing room outlines into the Floorplans tool. Null: not connected. */
   mazemap: MazemapSettings | null;
   /** The Floorplans furniture library. Null: never changed, so the built-in defaults are offered. */

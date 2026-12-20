@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { getAppSettings } from "@/lib/appSettings/store";
-import { resolveDisplayBackgroundBytes } from "@/lib/displayBackgrounds/store";
+import { resolveDisplayBackground } from "@/lib/displayBackgrounds/store";
 import { BarMenuTooLongError, renderBarMenuPdf } from "@/lib/pdf/barMenuPdf";
 import { barMenuGenerateBodySchema } from "@/lib/validation/barMenuSchemas";
 
@@ -21,8 +21,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Tick at least one product to print a menu." }, { status: 400 });
   }
   try {
-    const { defaultDisplayBackgroundKey } = await getAppSettings();
-    const background = await resolveDisplayBackgroundBytes([displayBackgroundKey, defaultDisplayBackgroundKey]);
+    const { defaultDisplayBackgroundKey, posterMargins } = await getAppSettings();
+    const background = await resolveDisplayBackground([displayBackgroundKey, defaultDisplayBackgroundKey], posterMargins);
     const { bytes, warnings, size } = await renderBarMenuPdf(menu, background);
     return new NextResponse(Buffer.from(bytes), {
       status: 200,
