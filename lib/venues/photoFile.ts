@@ -9,7 +9,7 @@ import type { VenuePhoto } from "@/types";
 export const PHOTO_MAX_SIDE_PX = 1280;
 const JPEG_QUALITY = 0.8;
 
-/** Most photos a venue, or one room, can hold. Kept in step with the validation schema. */
+/** Most photos you can add to a venue, or one room. Merging can leave one with more, which still saves. */
 export const MAX_VENUE_PHOTOS = 24;
 export const MAX_ROOM_PHOTOS = 12;
 

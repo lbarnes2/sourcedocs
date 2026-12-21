@@ -36,21 +36,24 @@ export const venuePhotoSchema = z.object({
   annotations: photoAnnotationsSchema
 });
 
-/** Kept in step with MAX_VENUE_PHOTOS and MAX_ROOM_PHOTOS in `lib/venues/photoFile.ts`. */
-const photosSchema = (max: number) => z.array(venuePhotoSchema).max(max, `At most ${max} photos.`).optional();
+/**
+ * Far more than the page lets you add (MAX_VENUE_PHOTOS and MAX_ROOM_PHOTOS in `lib/venues/photoFile.ts`):
+ * merging rooms or venues adds their photos together, and the result still has to save.
+ */
+const photosSchema = z.array(venuePhotoSchema).max(500, "At most 500 photos.").optional();
 
 export const venueRoomDetailsSchema = z.object({
   id: z.string().min(1).max(100),
   name: z.string().trim().min(1, "Give every room a name.").max(200),
   notes: optionalText(5_000),
   fields: venueFieldsSchema,
-  photos: photosSchema(12),
+  photos: photosSchema,
   copyOf: z.string().max(100).optional(),
   /** Added on the page since it loaded. A room the page knew but that's no longer stored was combined or merged away. */
   added: z.boolean().optional()
 });
 
-export const venueDetailsUpdateSchema = z.object({
+const venueDetailsSchema = z.object({
   name: z.string().trim().min(1, "Give the venue a name.").max(200),
   logoKey: z.string().max(500).nullable().optional(),
   address: optionalText(1_000),
@@ -58,8 +61,13 @@ export const venueDetailsUpdateSchema = z.object({
   email: optionalText(200),
   notes: optionalText(10_000),
   fields: venueFieldsSchema,
-  photos: photosSchema(24),
-  rooms: z.array(venueRoomDetailsSchema).max(200),
+  photos: photosSchema,
+  rooms: z.array(venueRoomDetailsSchema).max(200)
+});
+
+export const venueDetailsUpdateSchema = venueDetailsSchema.extend({
+  /** The details as the page loaded them: what's no different is left as stored. */
+  base: venueDetailsSchema.optional(),
   /**
    * Rooms the user removed. Only these are deleted: a stored room missing from `rooms` for any other
    * reason (say, one another tool added after the page loaded) is kept.

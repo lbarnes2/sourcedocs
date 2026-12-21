@@ -5932,6 +5932,14 @@ button.annotator-weight {
   padding: 0 16px 8px;
 }
 
+.annotator-context .field-hint {
+  margin-left: 10px;
+}
+
+.annotator-context .field-hint:first-child {
+  margin-left: 0;
+}
+
 .annotator-context input {
   width: 100%;
   max-width: 480px;
@@ -5955,6 +5963,51 @@ button.annotator-symbol {
   background: transparent;
   box-shadow: none;
   touch-action: none;
+}
+
+/* Phones, and short windows: every tool on show, and the symbols in one row that slides sideways. */
+@media (max-width: 640px), (max-height: 560px) {
+  .annotator-bar {
+    gap: 4px 12px;
+    padding: 4px 10px;
+  }
+
+  button.annotator-tool {
+    height: 42px;
+    min-width: 0;
+    padding: 0 7px;
+  }
+
+  .annotator-context {
+    height: 38px;
+    padding: 0 10px 4px;
+  }
+
+  .annotator-symbols {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 0 8px 6px;
+  }
+
+  button.annotator-symbol {
+    flex: none;
+    /* Sideways slides the row; dragging down still picks a symbol up. */
+    touch-action: pan-x;
+  }
+}
+
+@media (max-width: 640px) {
+  .annotator-group[aria-label="Tools"] {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    width: 100%;
+  }
+
+  button.annotator-swatch,
+  .annotator-swatch {
+    width: 32px;
+    height: 32px;
+  }
 }
 
 .annotator-stage {

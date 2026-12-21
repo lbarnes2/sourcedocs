@@ -3,6 +3,7 @@ import { errorMessage } from "@/lib/http/errorMessage";
 import { venueDetailsUpdateSchema } from "@/lib/validation/venueSchemas";
 import { deleteUnusedTraceImages } from "@/lib/floorplans/traceImages";
 import { deleteUnusedVenuePhotos, venuePhotoKeys } from "@/lib/venues/photos";
+import { mergeVenueEdits } from "@/lib/venues/mergeEdits";
 import { withRoomName } from "@/lib/venues/roomName";
 import { deleteVenue, getVenue, updateVenue } from "@/lib/venues/store";
 import type { VenueRoom } from "@/types";
@@ -24,7 +25,7 @@ export async function GET(_request: Request, context: Ctx) {
  * Save a venue's details and its rooms' details (name, notes, custom fields, order). Each tool's own
  * section (sign pack, floor plans) is kept as stored. Only rooms named in `removedRoomIds` are removed:
  * a stored room the page didn't know about (added by another tool since it loaded) is kept, after the
- * others. A new room with `copyOf` starts with a copy of that room's tool sections.
+ * others. With `base`, only what the page changed is saved. A new room with `copyOf` starts with a copy of that room's tool sections.
  */
 export async function PATCH(request: Request, context: Ctx) {
   const { id } = await context.params;
@@ -32,7 +33,8 @@ export async function PATCH(request: Request, context: Ctx) {
   if (!parsed.success) {
     return NextResponse.json({ error: `Invalid venue — ${errorMessage(parsed.error, "check the fields")}` }, { status: 400 });
   }
-  const { rooms, removedRoomIds, ...details } = parsed.data;
+  const { removedRoomIds, base, ...sent } = parsed.data;
+  const { rooms } = sent;
   if (new Set(rooms.map((r) => r.id)).size !== rooms.length) {
     return NextResponse.json({ error: "Two rooms share an id." }, { status: 400 });
   }
@@ -50,13 +52,14 @@ export async function PATCH(request: Request, context: Ctx) {
         );
       }
       photosBefore = venuePhotoKeys(stored);
+      const { rooms: roomEdits, ...details } = base ? mergeVenueEdits(stored, base, sent) : sent;
       removedTraces = stored.rooms.filter((r) => removed.has(r.id)).flatMap((r) => (r.floorplan?.trace ? [r.floorplan.trace.key] : []));
       return {
         ...stored,
         ...details,
         logoKey: details.logoKey ?? null,
         rooms: [
-          ...rooms.map(({ copyOf, added: _added, ...room }): VenueRoom => {
+          ...roomEdits.map(({ copyOf, added: _added, ...room }): VenueRoom => {
             const own = stored.rooms.find((r) => r.id === room.id);
             // A renamed room's floor plan and sign pack follow its new name.
             if (own) return { ...(own.name === room.name ? own : withRoomName(own, room.name)), ...room };

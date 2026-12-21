@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowLeft, ImagePlus, PenLine, Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { type DragEvent, useRef, useState } from "react";
 import { PHOTO_MAX_SIDE_PX, uploadVenuePhoto, venuePhotoUrl } from "@/lib/venues/photoFile";
 import type { VenuePhoto } from "@/types";
 import { AnnotationOverlay } from "./AnnotationLayer";
@@ -23,10 +23,11 @@ export function VenuePhotos({
   compact
 }: {
   photos: VenuePhoto[];
-  onChange: (photos: VenuePhoto[]) => void;
+  /** Given the photos as they are when it runs, so an upload finishing doesn't undo what was changed meanwhile. */
+  onChange: (change: (photos: VenuePhoto[]) => VenuePhoto[]) => void;
   /** A photo is about to fill the window: clear any message left over from before. */
   onOpen: () => void;
-  /** A photo was marked up and Done pressed: save now. The changes have already gone through `onChange`. */
+  /** Done was pressed on a photo: save whatever isn't yet. Any marks have already gone through `onChange`. */
   onAnnotated: () => Promise<void>;
   max: number;
   disabled?: boolean;
@@ -37,9 +38,6 @@ export function VenuePhotos({
   const [uploading, setUploading] = useState<{ done: number; of: number } | null>(null);
   const [over, setOver] = useState(false);
   const [annotatingId, setAnnotatingId] = useState<string | null>(null);
-  /** As of the last change, so a photo that finishes uploading doesn't undo what was changed meanwhile. */
-  const latest = useRef(photos);
-  latest.current = photos;
   const picker = useRef<HTMLInputElement | null>(null);
   const room = max - photos.length;
 
@@ -57,8 +55,7 @@ export function VenuePhotos({
     for (const [i, file] of take.entries()) {
       try {
         const photo = await uploadVenuePhoto(file);
-        latest.current = [...latest.current, photo];
-        onChange(latest.current);
+        onChange((list) => [...list, photo]);
       } catch (err) {
         failed.push(err instanceof Error ? err.message : `Couldn't add ${file.name}.`);
       }
@@ -68,11 +65,13 @@ export function VenuePhotos({
     if (failed.length) onError(failed.join(" "));
   }
 
-  const set = (id: string, patch: Partial<VenuePhoto>) => onChange(photos.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  const set = (id: string, patch: Partial<VenuePhoto>) => onChange((list) => list.map((p) => (p.id === id ? { ...p, ...patch } : p)));
   function open(id: string) {
     onOpen();
     setAnnotatingId(id);
   }
+  /** Not over the annotator, which React counts as inside this though it covers the window. */
+  const onThis = (e: DragEvent) => e.currentTarget.contains(e.target as Node);
   const busy = disabled || uploading != null;
   const annotating = photos.find((p) => p.id === annotatingId);
 
@@ -80,7 +79,7 @@ export function VenuePhotos({
     <div
       className={`venue-photos${compact ? " venue-photos--compact" : ""}${over ? " venue-photos--over" : ""}`}
       onDragOver={(e) => {
-        if (busy || !e.dataTransfer.types.includes("Files")) return;
+        if (busy || !onThis(e) || !e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
         setOver(true);
       }}
@@ -88,7 +87,7 @@ export function VenuePhotos({
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
       }}
       onDrop={(e) => {
-        if (!e.dataTransfer.types.includes("Files")) return;
+        if (!onThis(e) || !e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
         setOver(false);
         if (!busy) void add([...e.dataTransfer.files]);
@@ -134,7 +133,7 @@ export function VenuePhotos({
                     className="icon-btn icon-btn--sm"
                     title="Move earlier"
                     aria-label={`Move photo ${i + 1} earlier`}
-                    onClick={() => onChange([...photos.slice(0, i - 1), photo, photos[i - 1], ...photos.slice(i + 1)])}
+                    onClick={() => onChange((list) => (list[i]?.id === photo.id ? [...list.slice(0, i - 1), photo, list[i - 1], ...list.slice(i + 1)] : list))}
                   >
                     <ArrowLeft size={13} />
                   </button>
@@ -144,7 +143,7 @@ export function VenuePhotos({
                   className="icon-btn icon-btn--sm btn-danger"
                   title="Remove photo"
                   aria-label={`Remove photo ${i + 1}`}
-                  onClick={() => onChange(photos.filter((p) => p.id !== photo.id))}
+                  onClick={() => onChange((list) => list.filter((p) => p.id !== photo.id))}
                 >
                   <Trash2 size={13} />
                 </button>
@@ -185,11 +184,8 @@ export function VenuePhotos({
           saving={Boolean(disabled)}
           onChange={(patch) => set(annotating.id, patch)}
           onClose={() => setAnnotatingId(null)}
-          onDone={(changed) => {
-            // Closed either way: if saving fails the page says so, and still has the changes.
-            if (changed) void onAnnotated().finally(() => setAnnotatingId(null));
-            else setAnnotatingId(null);
-          }}
+          // Closed either way: if saving fails the page says so, and still has the changes.
+          onDone={() => void onAnnotated().finally(() => setAnnotatingId(null))}
         />
       ) : null}
     </div>

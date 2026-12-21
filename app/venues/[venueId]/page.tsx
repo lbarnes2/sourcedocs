@@ -13,6 +13,7 @@ import { templateOf } from "@/lib/floorplans/venueRooms";
 import { readResponseError } from "@/lib/http/readError";
 import { MAX_ROOM_PHOTOS, MAX_VENUE_PHOTOS } from "@/lib/venues/photoFile";
 import { deleteVenue, fetchVenue, fetchVenues, saveVenueDetails } from "@/lib/venues/client";
+import { mergeVenueEdits } from "@/lib/venues/mergeEdits";
 import { BUILTIN_ROOM_FIELD_LABELS, BUILTIN_VENUE_FIELD_LABELS, fieldLabelSuggestions, roomFieldLabels, venueFieldLabels } from "@/lib/venues/fieldLabels";
 import type { AppSettings } from "@/types/appSettings";
 import type { Venue, VenueDetailsUpdate, VenueField, VenueRoom, VenueRoomDetails, VenueSignagePack } from "@/types";
@@ -96,7 +97,13 @@ export default function VenueDetailPage() {
   /** `sent`: the draft that was saved. Anything changed since (a photo that finished uploading) stays, unsaved. */
   function adopt(v: Venue, sent?: Draft) {
     setVenue(v);
-    setDraft((d) => (sent && d !== sent ? d : draftOf(v)));
+    setDraft((d) => {
+      const stored = draftOf(v);
+      if (!d || !sent || d === sent) return stored;
+      const merged = mergeVenueEdits(stored, sent, d);
+      const arrived = stored.rooms.filter((r) => ![...sent.rooms, ...d.rooms].some((x) => x.id === r.id));
+      return { ...merged, rooms: [...merged.rooms, ...arrived] };
+    });
     setPack(v.signage ?? null);
     setRoomPacks(Object.fromEntries(v.rooms.map((r) => [r.id, r.signage ?? null])));
   }
@@ -205,7 +212,8 @@ export default function VenueDetailPage() {
         saved = await saveVenueDetails(venue.id, {
           ...draft,
           rooms: draft.rooms.map((r) => (known.has(r.id) ? r : { ...r, added: true })),
-          removedRoomIds
+          removedRoomIds,
+          base: draftOf(venue)
         });
       }
       if (packDirty) {
@@ -246,7 +254,7 @@ export default function VenueDetailPage() {
 
   /** Done on a photo's annotations saves the venue, so they aren't lost if the tab is closed on a site visit. */
   async function saveAnnotations() {
-    if (await save()) return;
+    if (!dirty || (await save())) return;
     setError((e) => `${e.replace(/[.\s]*$/, ".")} Your annotations are still on this page: use Save venue to try again.`);
   }
 
@@ -653,7 +661,7 @@ export default function VenueDetailPage() {
           <Section title="Photos" description="The entrance, reception, the loading bay: printed on the venue summary. Rooms have photos of their own.">
             <VenuePhotos
               photos={draft.photos ?? []}
-              onChange={(photos) => set({ photos })}
+              onChange={(change) => setDraft((d) => (d ? { ...d, photos: change(d.photos ?? []) } : d))}
               onOpen={clearMessages}
               onAnnotated={saveAnnotations}
               max={MAX_VENUE_PHOTOS}
@@ -863,7 +871,9 @@ export default function VenueDetailPage() {
                       <VenuePhotos
                         compact
                         photos={room.photos ?? []}
-                        onChange={(photos) => setRoom(room.id, { photos })}
+                        onChange={(change) =>
+                          setDraft((d) => (d ? { ...d, rooms: d.rooms.map((r) => (r.id === room.id ? { ...r, photos: change(r.photos ?? []) } : r)) } : d))
+                        }
                         onOpen={clearMessages}
                         onAnnotated={saveAnnotations}
                         max={MAX_ROOM_PHOTOS}

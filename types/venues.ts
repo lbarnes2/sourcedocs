@@ -196,4 +196,9 @@ export interface VenueDetailsUpdate extends Omit<VenueDetails, "id"> {
   >;
   /** Rooms the user removed. Stored rooms neither listed in `rooms` nor here are kept. */
   removedRoomIds?: string[];
+  /**
+   * The details as the page loaded them. Only what differs from them is saved, so a page left open
+   * doesn't undo what was saved from another device since (see `lib/venues/mergeEdits.ts`).
+   */
+  base?: Omit<VenueDetails, "id"> & { rooms: VenueRoomDetails[] };
 }

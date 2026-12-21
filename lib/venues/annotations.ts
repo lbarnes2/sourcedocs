@@ -12,7 +12,8 @@ import { annotationSymbol } from "@/lib/venues/annotationSymbols";
 import type { PhotoAnnotation } from "@/types";
 
 export const MAX_ANNOTATIONS = 100;
-export const MAX_LABEL_CHARS = 120;
+/** What can be typed; anything longer belongs in the caption. */
+export const MAX_LABEL_CHARS = 60;
 /** Per freehand stroke, after simplifying. */
 export const MAX_PEN_POINTS = 400;
 
@@ -31,7 +32,8 @@ export type MeasureText = (text: string, size: number) => number;
 
 /* ---------- sizes ---------- */
 
-const longSide = (photo: Photo) => Math.max(photo.width, photo.height);
+/** Never tiny, so sizes don't round away to nothing on a very small image. */
+const longSide = (photo: Photo) => Math.max(photo.width, photo.height, 100);
 
 /** Default and limits for each size, in photo pixels. */
 export function annotationSizes(photo: Photo) {
@@ -217,12 +219,27 @@ function shifted(a: PhotoAnnotation, dx: number, dy: number): PhotoAnnotation {
   return { ...a, x: a.x + dx, y: a.y + dy };
 }
 
-/** Moved, but never so far that its middle leaves the photo (it would be hard to get back). */
+/** Moved, but never so far that its middle leaves the photo (it would be hard to get back). One already out can only come in. */
 export function moveAnnotation(a: PhotoAnnotation, dx: number, dy: number, photo: Photo, measure: MeasureText): PhotoAnnotation {
   const b = annotationBox(a, measure);
   const [cx, cy] = [b.x + b.w / 2, b.y + b.h / 2];
-  const clamp = (v: number, max: number) => Math.min(Math.max(v, 0), max);
-  return shifted(a, clamp(cx + dx, photo.width) - cx, clamp(cy + dy, photo.height) - cy);
+  const clamp = (v: number, now: number, max: number) => Math.min(Math.max(v, Math.min(0, now)), Math.max(max, now));
+  return shifted(a, clamp(cx + dx, cx, photo.width) - cx, clamp(cy + dy, cy, photo.height) - cy);
+}
+
+type Label = Extract<PhotoAnnotation, { type: "text" }>;
+
+export function labelFits(a: Label, photo: Photo, measure: MeasureText): boolean {
+  return labelBox(a, measure).w <= photo.width;
+}
+
+/** A label being typed, kept on the photo: moved in from the edge, then made smaller if it's too long. */
+export function fitLabel(a: Label, photo: Photo, measure: MeasureText): Label {
+  const wide = labelBox(a, measure).w;
+  const size = wide > photo.width ? Math.max(Math.floor((a.size * photo.width) / wide), Math.min(a.size, annotationSizes(photo).minText)) : a.size;
+  const box = labelBox({ ...a, size }, measure);
+  const inside = (at: number, length: number, room: number) => Math.max(0, Math.min(at, room - length));
+  return { ...a, size, x: inside(a.x, box.w, photo.width), y: inside(a.y, box.h, photo.height) };
 }
 
 export type HandleId = "nw" | "ne" | "se" | "sw" | "start" | "end" | "size";

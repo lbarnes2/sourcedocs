@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_ANNOTATIONS, MAX_LABEL_CHARS, MAX_PEN_POINTS } from "@/lib/venues/annotations";
+import { MAX_ANNOTATIONS, MAX_PEN_POINTS } from "@/lib/venues/annotations";
 import { ANNOTATION_SYMBOL_IDS } from "@/lib/venues/annotationSymbols";
 
 /** Photo pixels. A mark can run off the photo (it's cut off at the edge), so negatives are fine. */
@@ -28,7 +28,7 @@ export const photoAnnotationSchema = z.discriminatedUnion("type", [
       .refine((p) => p.length % 2 === 0, "Invalid drawing."),
     thick
   }),
-  z.object({ type: z.literal("text"), ...base, x: coord, y: coord, size: length, text: z.string().trim().min(1).max(MAX_LABEL_CHARS) }),
+  z.object({ type: z.literal("text"), ...base, x: coord, y: coord, size: length, text: z.string().trim().min(1).max(200) }),
   z.object({ type: z.literal("symbol"), ...base, x: coord, y: coord, size: length, symbol: z.enum(ANNOTATION_SYMBOL_IDS) })
 ]);
 

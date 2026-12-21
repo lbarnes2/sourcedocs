@@ -18,6 +18,8 @@ import {
   boxBetween,
   constrain,
   contrastColor,
+  fitLabel,
+  labelFits,
   moveAnnotation,
   resizeAnnotation,
   roundAnnotation,
@@ -94,8 +96,7 @@ export function PhotoAnnotator({
 }: {
   photo: VenuePhoto;
   onChange: (patch: Pick<VenuePhoto, "annotations" | "caption">) => void;
-  /** Done was pressed; `changed` is false when there's nothing to save. */
-  onDone: (changed: boolean) => void;
+  onDone: () => void;
   onClose: () => void;
   saving: boolean;
 }) {
@@ -229,7 +230,8 @@ export function PhotoAnnotator({
 
   function add(annotation: PhotoAnnotation) {
     if (full) return;
-    commit([...list.filter(hasText), roundAnnotation(annotation)]);
+    // Typing the label carries on from placing it, so both undo together.
+    commit([...list.filter(hasText), roundAnnotation(annotation)], annotation.type === "text" ? `text:${annotation.id}` : null);
     if (annotation.type === "pen") return;
     setSelectedId(annotation.id);
     if (annotation.type !== "symbol") setTool("select");
@@ -264,7 +266,7 @@ export function PhotoAnnotator({
       setCustom(next);
       remembered.custom = next;
     }
-    if (selected && !hasOwnColor(selected) && selected.color !== next) replace({ ...selected, color: next }, `color:${selected.id}`);
+    if (selected && !hasOwnColor(selected) && selected.color !== next) replace({ ...selected, color: next }, isPreset(next) ? null : `color:${selected.id}`);
   }
 
   function applyThick(next: boolean) {
@@ -450,7 +452,7 @@ export function PhotoAnnotator({
     } else if (g.kind === "label") {
       const id = crypto.randomUUID();
       // Focused before this event ends: iPads only bring up the keyboard for a tap.
-      flushSync(() => add({ id, type: "text", color, text: "", size: sizes.text, x: g.from.x, y: g.from.y - sizes.text * 0.7 }));
+      flushSync(() => add(fitLabel({ id, type: "text", color, text: "", size: sizes.text, x: g.from.x, y: g.from.y - sizes.text * 0.7 }, photo, measure)));
       labelInput.current?.focus();
     } else if (g.kind === "move" && !g.moved) {
       if (g.wasSelected && g.original.type === "text") labelInput.current?.focus();
@@ -549,7 +551,7 @@ export function PhotoAnnotator({
           <button type="button" disabled={saving} onClick={cancel}>
             Cancel
           </button>
-          <button type="button" className="btn-primary" disabled={saving} onClick={() => onDone(changed)}>
+          <button type="button" className="btn-primary" disabled={saving} onClick={onDone}>
             {saving ? "Saving…" : "Done"}
           </button>
         </>
@@ -625,22 +627,25 @@ export function PhotoAnnotator({
 
         <div className="annotator-context">
           {selected?.type === "text" ? (
-            <input
-              key={selected.id}
-              ref={labelInput}
-              value={selected.text}
-              maxLength={MAX_LABEL_CHARS}
-              placeholder="Type the label, e.g. Load in here"
-              aria-label="Label text"
-              enterKeyHint="done"
-              disabled={saving}
-              onChange={(e) => replace({ ...selected, text: e.target.value }, `text:${selected.id}`)}
-              onKeyDown={(e) => {
-                if (e.key !== "Enter") return;
-                e.currentTarget.blur();
-                select(null);
-              }}
-            />
+            <>
+              <input
+                key={selected.id}
+                ref={labelInput}
+                value={selected.text}
+                maxLength={MAX_LABEL_CHARS}
+                placeholder="Type the label, e.g. Load in here"
+                aria-label="Label text"
+                enterKeyHint="done"
+                disabled={saving}
+                onChange={(e) => replace(roundAnnotation(fitLabel({ ...selected, text: e.target.value }, photo, measure)), `text:${selected.id}`)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter") return;
+                  e.currentTarget.blur();
+                  select(null);
+                }}
+              />
+              {labelFits(selected, photo, measure) ? null : <span className="field-hint">Too long to fit: put the detail in the caption.</span>}
+            </>
           ) : (
             <span className="field-hint">{full ? `${MAX_ANNOTATIONS} marks is the most a photo can have.` : HINTS[tool]}</span>
           )}
