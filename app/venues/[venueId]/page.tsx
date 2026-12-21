@@ -93,9 +93,10 @@ export default function VenueDetailPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  function adopt(v: Venue) {
+  /** `sent`: the draft that was saved. Anything changed since (a photo that finished uploading) stays, unsaved. */
+  function adopt(v: Venue, sent?: Draft) {
     setVenue(v);
-    setDraft(draftOf(v));
+    setDraft((d) => (sent && d !== sent ? d : draftOf(v)));
     setPack(v.signage ?? null);
     setRoomPacks(Object.fromEntries(v.rooms.map((r) => [r.id, r.signage ?? null])));
   }
@@ -227,7 +228,7 @@ export default function VenueDetailPage() {
         if (!res.ok) throw new Error(await readResponseError(res, `Could not save the sign pack for ${room.name}.`));
         saved = ((await res.json()) as { venue: Venue }).venue;
       }
-      adopt(saved);
+      adopt(saved, draft);
       setNotice("Saved.");
       return saved;
     } catch (err) {
@@ -236,6 +237,12 @@ export default function VenueDetailPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Done on a photo's annotations saves the venue, so they aren't lost if the tab is closed on a site visit. */
+  async function saveAnnotations() {
+    if (await save()) return;
+    setError((e) => `${e.replace(/[.\s]*$/, ".")} Your annotations are still on this page: use Save venue to try again.`);
   }
 
   async function remove() {
@@ -642,6 +649,7 @@ export default function VenueDetailPage() {
             <VenuePhotos
               photos={draft.photos ?? []}
               onChange={(photos) => set({ photos })}
+              onAnnotated={saveAnnotations}
               max={MAX_VENUE_PHOTOS}
               disabled={busy}
               onError={setError}
@@ -850,6 +858,7 @@ export default function VenueDetailPage() {
                         compact
                         photos={room.photos ?? []}
                         onChange={(photos) => setRoom(room.id, { photos })}
+                        onAnnotated={saveAnnotations}
                         max={MAX_ROOM_PHOTOS}
                         disabled={busy}
                         onError={setError}

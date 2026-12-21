@@ -7,6 +7,7 @@
  * its own API route, so saving one tool's section never overwrites another's.
  */
 import type { FloorplanCanvasObject, FloorplanRoomObject, RoomTrace } from "./floorplans";
+import type { AnnotationSymbolId } from "@/lib/venues/annotationSymbols";
 import type { SignageThemeColors, VenueSignageSlot } from "./signage";
 
 /** A label and value added by the user, e.g. "Fire alarm test" → "Tuesdays, 11am". */
@@ -28,7 +29,32 @@ export interface VenuePhoto {
   /** Pixels, as uploaded. */
   width: number;
   height: number;
+  /** Marks drawn over the photo, bottom first. The image itself is never changed. */
+  annotations?: PhotoAnnotation[];
 }
+
+interface AnnotationBase {
+  id: string;
+  /** #rrggbb */
+  color: string;
+}
+
+/** One union member per type, so checking `type` narrows a mark fully. */
+type Mark<T extends string, Shape> = T extends string ? AnnotationBase & { type: T } & Shape : never;
+
+/**
+ * A mark on a photo (see `lib/venues/annotations.ts`). Positions and sizes are in the photo's own pixels
+ * (its `width` × `height`), from the top left, so marks stay put at any size on screen or paper.
+ */
+export type PhotoAnnotation =
+  | Mark<"ellipse" | "rect", { x: number; y: number; w: number; h: number; thick?: boolean }>
+  | Mark<"line" | "arrow", { x1: number; y1: number; x2: number; y2: number; thick?: boolean }>
+  /** Freehand: x, y, x, y… */
+  | Mark<"pen", { points: number[]; thick?: boolean }>
+  /** A label: `x`, `y` is its top left, `size` the text's height. */
+  | Mark<"text", { x: number; y: number; size: number; text: string }>
+  /** A badge: `x`, `y` is its centre, `size` its width and height. */
+  | Mark<"symbol", { x: number; y: number; size: number; symbol: AnnotationSymbolId }>;
 
 /** The parts of a room that aren't any one tool's: edited on the Venues page. */
 export interface VenueRoomDetails {

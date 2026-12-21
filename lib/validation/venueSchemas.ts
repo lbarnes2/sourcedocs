@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { profileIdSchema } from "@/lib/validation/layoutSchemas";
 import { optionalSignageVenueLabelField, signageThemeSchema, venueSignageSlotSchema } from "@/lib/validation/signageSchemas";
+import { photoAnnotationsSchema } from "@/lib/validation/photoAnnotationSchemas";
 import * as limits from "@/lib/validation/limits";
 import { VENUE_PHOTO_KEY_PATTERN } from "@/lib/venues/photoKey";
 
@@ -31,7 +32,8 @@ export const venuePhotoSchema = z.object({
   key: z.string().regex(VENUE_PHOTO_KEY_PATTERN, "Invalid photo."),
   caption: optionalText(200),
   width: z.number().int().positive().max(20_000),
-  height: z.number().int().positive().max(20_000)
+  height: z.number().int().positive().max(20_000),
+  annotations: photoAnnotationsSchema
 });
 
 /** Kept in step with MAX_VENUE_PHOTOS and MAX_ROOM_PHOTOS in `lib/venues/photoFile.ts`. */
