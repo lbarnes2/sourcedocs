@@ -166,7 +166,8 @@ export default function BarProductBankPage() {
       if (!res.ok) throw new Error(await readResponseError(res, "Save failed."));
       const data = (await res.json()) as { bank: BarProductBank };
       setLoaded(data.bank);
-      setDraft(contentsOf(data.bank));
+      // Anything changed while saving stays in the draft, as an unsaved change.
+      setDraft((d) => (d === draft ? contentsOf(data.bank) : d));
       setStale(null);
       setNotice(`Saved ${new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`);
     } catch (e) {

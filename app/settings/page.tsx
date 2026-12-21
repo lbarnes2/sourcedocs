@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ImagePlus, MapPinned, SquareDashed, Star, Trash2 } from "lucide-react";
 import { Callout, Disclosure, Field, PageHeader, Section, Switch, Toasts } from "@/app/components/ui";
+import { useLeaveGuard } from "@/app/components/useLeaveGuard";
 import { ChairSettings } from "@/app/settings/ChairSettings";
 import { FurnitureSettings } from "@/app/settings/FurnitureSettings";
 import { VenueDetailSettings } from "@/app/settings/VenueDetailSettings";
@@ -63,6 +64,24 @@ export default function SettingsPage() {
     (buffet.allergenStatement !== savedBuffet.allergenStatement ||
       buffet.showAllergenStatement !== savedBuffet.showAllergenStatement);
 
+  /** Sections below that hold their own edits, by name, while they have unsaved ones. */
+  const [dirtySections, setDirtySections] = useState<Record<string, boolean>>({});
+  const reportDirty = useCallback(
+    (section: string, value: boolean) => setDirtySections((s) => (Boolean(s[section]) === value ? s : { ...s, [section]: value })),
+    []
+  );
+  const dirty = contactDirty || statementDirty || Object.values(dirtySections).some(Boolean);
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
+  useLeaveGuard(dirty, "You have unsaved changes. Leave this page without saving them?");
+
   const loadBackgrounds = useCallback(async () => {
     const res = await fetch("/api/settings/backgrounds");
     if (!res.ok) throw new Error(await readResponseError(res, "Could not load backgrounds."));
@@ -88,14 +107,35 @@ export default function SettingsPage() {
     })();
   }, [loadBackgrounds]);
 
-  async function putAppSettings(next: AppSettings): Promise<AppSettings> {
+  /** Saves just these settings; everything else stays as it is on the server, whatever this page last saw. */
+  async function patchAppSettings(changes: Partial<AppSettings>): Promise<AppSettings> {
+    if (!savedApp) throw new Error("Settings haven't loaded yet.");
+    const keys = Object.keys(changes) as Array<keyof AppSettings>;
+    const pick = (from: AppSettings) => Object.fromEntries(keys.map((key) => [key, from[key]])) as Partial<AppSettings>;
     const res = await fetch("/api/settings", {
-      method: "PUT",
+      method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(next)
+      body: JSON.stringify({ changes, base: pick(savedApp) })
     });
+    if (res.status === 409) {
+      const { settings } = (await res.json()) as { settings: AppSettings };
+      // Show what's stored now. Anything being edited here stays as typed, so it can be saved again on purpose.
+      setSavedApp(settings);
+      setApp((a) =>
+        a
+          ? {
+              ...settings,
+              contactPhone: a.contactPhone === savedApp.contactPhone ? settings.contactPhone : a.contactPhone,
+              contactWebsites: a.contactWebsites === savedApp.contactWebsites ? settings.contactWebsites : a.contactWebsites
+            }
+          : settings
+      );
+      throw new Error("Not saved: this was changed in another window since you opened Settings. Check it, then save again to replace it.");
+    }
     if (!res.ok) throw new Error(await readResponseError(res, "Could not save settings."));
-    return (await res.json()) as AppSettings;
+    const saved = (await res.json()) as AppSettings;
+    setSavedApp((s) => (s ? { ...s, ...pick(saved) } : saved));
+    return saved;
   }
 
   async function saveContact() {
@@ -103,10 +143,18 @@ export default function SettingsPage() {
     setBusy("contact");
     setError("");
     try {
-      /* Only the contact fields: the default background is saved as soon as it's chosen. */
-      const saved = await putAppSettings({ ...savedApp, contactPhone: app.contactPhone, contactWebsites: app.contactWebsites });
-      setSavedApp(saved);
-      setApp((a) => (a ? { ...a, contactPhone: saved.contactPhone, contactWebsites: saved.contactWebsites } : a));
+      const { contactPhone, contactWebsites } = app;
+      const saved = await patchAppSettings({ contactPhone, contactWebsites });
+      // Anything typed while saving stays, as an unsaved change.
+      setApp((a) =>
+        a
+          ? {
+              ...a,
+              contactPhone: a.contactPhone === contactPhone ? saved.contactPhone : a.contactPhone,
+              contactWebsites: a.contactWebsites === contactWebsites ? saved.contactWebsites : a.contactWebsites
+            }
+          : a
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save settings.");
     } finally {
@@ -119,8 +167,7 @@ export default function SettingsPage() {
     setWorkingKey(key);
     setError("");
     try {
-      const saved = await putAppSettings({ ...savedApp, defaultDisplayBackgroundKey: key });
-      setSavedApp(saved);
+      const saved = await patchAppSettings({ defaultDisplayBackgroundKey: key });
       setApp((a) => (a ? { ...a, defaultDisplayBackgroundKey: saved.defaultDisplayBackgroundKey } : a));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not change the default.");
@@ -133,8 +180,7 @@ export default function SettingsPage() {
     if (!savedApp) return;
     setError("");
     try {
-      const saved = await putAppSettings({ ...savedApp, defaultSignBackgroundKey: key });
-      setSavedApp(saved);
+      const saved = await patchAppSettings({ defaultSignBackgroundKey: key });
       setApp((a) => (a ? { ...a, defaultSignBackgroundKey: saved.defaultSignBackgroundKey } : a));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not change what signs print on.");
@@ -150,8 +196,7 @@ export default function SettingsPage() {
     if (isDefaultPosterMargins(margins)) delete posterMargins[key];
     else posterMargins[key] = margins;
     try {
-      const saved = await putAppSettings({ ...savedApp, posterMargins });
-      setSavedApp(saved);
+      const saved = await patchAppSettings({ posterMargins });
       setApp((a) => (a ? { ...a, posterMargins: saved.posterMargins } : a));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save the clear area.");
@@ -230,8 +275,7 @@ export default function SettingsPage() {
       });
       if (!res.ok) throw new Error(await readResponseError(res, "Couldn't check that link with MazeMap."));
       const mazemap = (await res.json()) as MazemapSettings;
-      const saved = await putAppSettings({ ...savedApp, mazemap });
-      setSavedApp(saved);
+      const saved = await patchAppSettings({ mazemap });
       setApp((a) => (a ? { ...a, mazemap: saved.mazemap } : a));
       setMazemapLink("");
     } catch (e) {
@@ -247,8 +291,7 @@ export default function SettingsPage() {
     setBusy("mazemap");
     setError("");
     try {
-      const saved = await putAppSettings({ ...savedApp, mazemap: null });
-      setSavedApp(saved);
+      await patchAppSettings({ mazemap: null });
       setApp((a) => (a ? { ...a, mazemap: null } : a));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't disconnect MazeMap.");
@@ -261,8 +304,7 @@ export default function SettingsPage() {
     if (!savedApp) return;
     setError("");
     try {
-      const saved = await putAppSettings({ ...savedApp, furniture });
-      setSavedApp(saved);
+      const saved = await patchAppSettings({ furniture });
       setApp((a) => (a ? { ...a, furniture: saved.furniture } : a));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save the furniture list.");
@@ -273,8 +315,7 @@ export default function SettingsPage() {
     if (!savedApp) return;
     setError("");
     try {
-      const saved = await putAppSettings({ ...savedApp, chairs });
-      setSavedApp(saved);
+      const saved = await patchAppSettings({ chairs });
       setApp((a) => (a ? { ...a, chairs: saved.chairs } : a));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save the chair types.");
@@ -285,8 +326,7 @@ export default function SettingsPage() {
     if (!savedApp) return;
     setError("");
     try {
-      const saved = await putAppSettings({ ...savedApp, ...lists });
-      setSavedApp(saved);
+      const saved = await patchAppSettings(lists);
       setApp((a) => (a ? { ...a, venueFieldLabels: saved.venueFieldLabels, roomFieldLabels: saved.roomFieldLabels } : a));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save the venue details.");
@@ -304,7 +344,8 @@ export default function SettingsPage() {
       });
       if (!res.ok) throw new Error(await readResponseError(res, "Could not save the allergen statement."));
       const data = (await res.json()) as BuffetMenuSettings;
-      setBuffet(data);
+      // Anything changed while saving stays, as an unsaved change.
+      setBuffet((s) => (s === buffet ? data : s));
       setSavedBuffet(data);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save the allergen statement.");
@@ -601,12 +642,12 @@ export default function SettingsPage() {
 
       <VenueDetailSettings
         saved={savedApp ? { venueFieldLabels: savedApp.venueFieldLabels, roomFieldLabels: savedApp.roomFieldLabels } : undefined}
-        onSave={saveVenueDetailLabels}
+        onSave={saveVenueDetailLabels} onDirtyChange={reportDirty}
       />
 
-      <FurnitureSettings saved={savedApp ? savedApp.furniture : undefined} onSave={saveFurniture} />
+      <FurnitureSettings saved={savedApp ? savedApp.furniture : undefined} onSave={saveFurniture} onDirtyChange={reportDirty} />
 
-      <ChairSettings saved={savedApp ? savedApp.chairs : undefined} onSave={saveChairs} />
+      <ChairSettings saved={savedApp ? savedApp.chairs : undefined} onSave={saveChairs} onDirtyChange={reportDirty} />
 
       {editingMargins && savedApp ? (
         <PosterMarginsEditor
@@ -614,6 +655,7 @@ export default function SettingsPage() {
           assetUrl={editingMargins.assetUrl}
           initial={posterMarginsFor(savedApp.posterMargins, editingMargins.key)}
           onSave={(m) => saveMargins(editingMargins.key, m)}
+          onDirtyChange={reportDirty}
           onClose={() => setEditingMarginsKey(null)}
         />
       ) : null}

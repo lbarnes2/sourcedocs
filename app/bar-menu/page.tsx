@@ -136,7 +136,8 @@ export default function BarMenuPage() {
   const [selection, setSelection] = useState<BarMenuSelection>(() => emptySelection());
   const [name, setName] = useState(UNTITLED);
   const [savedId, setSavedId] = useState<string | null>(null);
-  const [cleanSnapshot, setCleanSnapshot] = useState("");
+  /** The menu as last saved or opened. Null while loading; "" once the saved copy is deleted, so it all counts as unsaved. */
+  const [cleanSnapshot, setCleanSnapshot] = useState<string | null>(null);
   /** Bank changes since the open menu was saved; cleared when it's saved again. */
   const [changes, setChanges] = useState<string[]>([]);
   const [savedList, setSavedList] = useState<SavedListItem[]>([]);
@@ -175,6 +176,7 @@ export default function BarMenuPage() {
         setCleanSnapshot(snapshotOf(first, UNTITLED));
       } catch (e) {
         setBank(emptyBarBank());
+        setCleanSnapshot(snapshotOf(emptySelection(), UNTITLED));
         setError(e instanceof Error ? e.message : "Could not load the product bank.");
       }
     })();
@@ -190,7 +192,7 @@ export default function BarMenuPage() {
     })();
   }, [refreshSaved]);
 
-  const dirty = cleanSnapshot !== "" && snapshotOf(selection, name) !== cleanSnapshot;
+  const dirty = cleanSnapshot !== null && snapshotOf(selection, name) !== cleanSnapshot;
   useEffect(() => {
     if (!dirty) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -277,7 +279,8 @@ export default function BarMenuPage() {
       if (!res.ok) throw new Error(await readResponseError(res, "Save failed."));
       const data = (await res.json()) as { id: string };
       setSavedId(data.id);
-      setSelection(toSave);
+      // Only drop the dead ids: anything else changed while saving stays, as an unsaved change.
+      setSelection((s) => ({ ...s, productIds: s.productIds.filter((id) => bank.products.some((p) => p.id === id)) }));
       setCleanSnapshot(snapshotOf(toSave, name));
       setChanges([]);
       setSavedNotice(`Saved ${new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`);

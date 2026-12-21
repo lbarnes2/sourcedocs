@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Eye, EyeOff } from "lucide-react";
 import { Callout } from "@/app/components/ui";
 import { readResponseError } from "@/lib/http/readError";
-import { renderPdfPageToPng } from "@/lib/pdf/pdfToPngExport";
+import { type OpenPdf, openPdf } from "@/lib/pdf/pdfToPngExport";
 import type { DocumentType } from "@/types";
 
 const DEBOUNCE_MS = 700;
@@ -42,19 +42,45 @@ export function PreviewPanel({
   const [loading, setLoading] = useState(false);
 
   const body = on ? buildBody(documentType) : "";
-  /** The PDF for the current settings, kept so changing page doesn't call the server again. */
-  const pdfRef = useRef<{ body: string; blob: Blob } | null>(null);
+  /** The PDF on show, kept open so changing page doesn't call the server or read it again. */
+  const pdfRef = useRef<OpenPdf | null>(null);
   const imageUrlRef = useRef<string | null>(null);
+  /** The page asked for last, and a count of requests so an earlier, slower one can't replace it. */
+  const wantedPageRef = useRef(1);
+  const renderSeqRef = useRef(0);
 
-  const showPage = async (blob: Blob, wanted: number, isCurrent: () => boolean) => {
-    const rendered = await renderPdfPageToPng(blob, wanted);
-    if (!isCurrent()) return;
-    const url = URL.createObjectURL(rendered.blob);
+  const showPage = async (pdf: OpenPdf, wanted: number) => {
+    const seq = ++renderSeqRef.current;
+    const isLatest = () => seq === renderSeqRef.current && pdfRef.current === pdf;
+    try {
+      const rendered = await pdf.renderPage(wanted);
+      if (!isLatest()) return;
+      const url = URL.createObjectURL(rendered.blob);
+      if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
+      imageUrlRef.current = url;
+      wantedPageRef.current = rendered.pageNumber;
+      setImageUrl(url);
+      setPageCount(pdf.pageCount);
+      setPageNumber(rendered.pageNumber);
+    } catch (e) {
+      // A page dropped for a newer one (or a closed PDF) isn't a failure.
+      if (isLatest()) throw e;
+    }
+  };
+
+  /** Take down what's on show, e.g. when a different document is picked. */
+  const clearPreview = () => {
+    renderSeqRef.current += 1;
+    pdfRef.current?.close();
+    pdfRef.current = null;
     if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
-    imageUrlRef.current = url;
-    setImageUrl(url);
-    setPageCount(rendered.pageCount);
-    setPageNumber(rendered.pageNumber);
+    imageUrlRef.current = null;
+    wantedPageRef.current = 1;
+    setImageUrl(null);
+    setPageCount(0);
+    setPageNumber(1);
+    setWarnings([]);
+    setError("");
   };
 
   // Fetch a fresh PDF shortly after the settings stop changing.
@@ -72,12 +98,16 @@ export function PreviewPanel({
           signal: controller.signal
         });
         if (!response.ok) throw new Error(await readResponseError(response, "Preview failed."));
-        const blob = await response.blob();
-        if (!isCurrent()) return;
-        pdfRef.current = { body, blob };
+        const pdf = await openPdf(await response.blob());
+        if (!isCurrent()) {
+          pdf.close();
+          return;
+        }
+        pdfRef.current?.close();
+        pdfRef.current = pdf;
         setWarnings(readWarnings(response));
         setError("");
-        await showPage(blob, pageNumber, isCurrent);
+        await showPage(pdf, wantedPageRef.current);
       } catch (e) {
         if (isCurrent()) setError(e instanceof Error ? e.message : "Preview failed.");
       } finally {
@@ -88,13 +118,13 @@ export function PreviewPanel({
       controller.abort();
       window.clearTimeout(timer);
     };
-    // pageNumber is read, not watched: turning pages is handled by goToPage without refetching.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [body]);
 
   useEffect(
     () => () => {
       if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
+      pdfRef.current?.close();
+      pdfRef.current = null;
     },
     []
   );
@@ -102,8 +132,9 @@ export function PreviewPanel({
   const goToPage = (next: number) => {
     const pdf = pdfRef.current;
     if (!pdf || next < 1 || next > pageCount) return;
+    wantedPageRef.current = next;
     setPageNumber(next);
-    void showPage(pdf.blob, next, () => pdfRef.current === pdf).catch(() => undefined);
+    void showPage(pdf, next).catch((e) => setError(e instanceof Error ? e.message : "Could not show that page."));
   };
 
   return (
@@ -129,7 +160,7 @@ export function PreviewPanel({
           aria-label="Document to preview"
           onChange={(event) => {
             setDocumentType(event.target.value as DocumentType);
-            setPageNumber(1);
+            clearPreview();
           }}
         >
           {documents.map((document) => (
@@ -162,7 +193,7 @@ export function PreviewPanel({
           </button>
         </div>
       </div>
-      <div className={`preview-stage${loading ? " preview-stage--loading" : ""}`}>
+      <div className={`preview-stage${loading || (error && imageUrl) ? " preview-stage--loading" : ""}`}>
         {!on ? (
           <p className="text-muted text-sm">Preview paused.</p>
         ) : imageUrl ? (
@@ -172,7 +203,12 @@ export function PreviewPanel({
         )}
       </div>
       {loading && imageUrl ? <p className="text-muted text-sm preview-status">Updating…</p> : null}
-      {error ? <Callout tone="error">{error}</Callout> : null}
+      {error ? (
+        <Callout tone="error">
+          {error}
+          {imageUrl ? " The preview shown is from before your latest changes." : ""}
+        </Callout>
+      ) : null}
       {on && warnings.length ? (
         <Callout tone="warning">
           <strong>Check before printing:</strong>

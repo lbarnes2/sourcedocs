@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { type ReportDirty, useReportDirty } from "./useReportDirty";
 import { RotateCcw } from "lucide-react";
 import { Modal } from "@/app/components/ui";
 import {
@@ -39,16 +40,19 @@ export function PosterMarginsEditor({
   assetUrl,
   initial,
   onSave,
+  onDirtyChange,
   onClose
 }: {
   label: string;
   assetUrl: string;
   initial: PosterMargins;
   onSave: (margins: PosterMargins) => Promise<void>;
+  onDirtyChange: ReportDirty;
   onClose: () => void;
 }) {
   const [margins, setMargins] = useState<PosterMargins>(initial);
   const [saving, setSaving] = useState(false);
+  useReportDirty("margins", JSON.stringify(margins) !== JSON.stringify(initial), onDirtyChange);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const dragging = useRef<PosterEdge | null>(null);
 

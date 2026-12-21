@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { type ReportDirty, useReportDirty } from "./useReportDirty";
 import { ArrowDown, ArrowUp, ListPlus, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Section } from "@/app/components/ui";
 import {
@@ -39,11 +40,13 @@ function repeated(rows: Row[]): string | null {
  */
 export function VenueDetailSettings({
   saved,
-  onSave
+  onSave,
+  onDirtyChange
 }: {
   /** The stored lists, or undefined while settings load. */
   saved: Saved | undefined;
   onSave: (lists: Saved) => Promise<void>;
+  onDirtyChange: ReportDirty;
 }) {
   const loaded = saved !== undefined;
   const current: Lists = {
@@ -54,12 +57,19 @@ export function VenueDetailSettings({
   const [roomRows, setRoomRows] = useState<Row[]>(() => rowsOf(current.room));
   const [busy, setBusy] = useState(false);
 
-  // Pick up the stored lists once they load (and after each save).
+  // Pick up the stored lists once they load and after each save, but never over changes that aren't in them.
+  const shownRef = useRef(current);
   const savedKey = JSON.stringify(saved ?? null);
   useEffect(() => {
     if (!saved) return;
-    setVenueRows(rowsOf(saved.venueFieldLabels ?? BUILTIN_VENUE_FIELD_LABELS));
-    setRoomRows(rowsOf(saved.roomFieldLabels ?? BUILTIN_ROOM_FIELD_LABELS));
+    const before = shownRef.current;
+    shownRef.current = current;
+    const follow = (was: string[], stored: string[]) => (rows: Row[]) => {
+      const labels = cleanFieldLabels(labelsOf(rows));
+      return same(labels, was) || same(labels, stored) ? rowsOf(stored) : rows;
+    };
+    setVenueRows(follow(before.venue, current.venue));
+    setRoomRows(follow(before.room, current.room));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- compared by value: a new object with the same lists changes nothing
   }, [savedKey]);
 
@@ -67,6 +77,7 @@ export function VenueDetailSettings({
   const room = cleanFieldLabels(labelsOf(roomRows));
   const repeat = repeated(venueRows) ?? repeated(roomRows);
   const dirty = loaded && (!same(venue, current.venue) || !same(room, current.room));
+  useReportDirty("venue-details", dirty, onDirtyChange);
 
   async function save() {
     setBusy(true);

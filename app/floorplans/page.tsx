@@ -240,6 +240,22 @@ function withoutLibraryLogos(doc: FloorplanDocument): FloorplanDocument {
   };
 }
 
+/** Whether an autosaved plan has anything in it to get back, compared with a new empty plan. */
+function worthRecovering(doc: FloorplanDocument): boolean {
+  if (doc.objects.length) return true;
+  const comparable = (d: FloorplanDocument) => JSON.stringify({ ...withoutLibraryLogos(d), id: "", savedAt: "" });
+  return comparable({ ...buildEmptyFloorplanDraft(), ...doc }) !== comparable(buildEmptyFloorplanDraft());
+}
+
+function writeAutosave(doc: FloorplanDocument) {
+  try {
+    const payload: Autosave = { doc: withoutLibraryLogos(doc), at: new Date().toISOString() };
+    window.localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(payload));
+  } catch {
+    /* quota or private mode: autosave is best-effort */
+  }
+}
+
 function formatTime(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "earlier" : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -1645,7 +1661,7 @@ export default function FloorplansPage() {
       const raw = window.localStorage.getItem(AUTOSAVE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Autosave;
-        if (parsed?.doc?.objects?.length) setRecovered(parsed);
+        if (Array.isArray(parsed?.doc?.objects) && worthRecovering(parsed.doc)) setRecovered(parsed);
       }
     } catch {
       /* ignore unreadable autosave */
@@ -1655,8 +1671,10 @@ export default function FloorplansPage() {
   // Load the linked project's guest list whenever the link changes.
   useEffect(() => {
     const id = draft.projectId;
+    // The last event's guests mustn't stand in for this one's while they load.
+    setGuestRecords(null);
     if (!id) {
-      setGuestRecords(null);
+      setGuestsLoading(false);
       return;
     }
     let cancelled = false;
@@ -1685,16 +1703,18 @@ export default function FloorplansPage() {
   // Debounced local autosave while there are unsaved changes.
   useEffect(() => {
     if (!dirty) return;
-    const timer = window.setTimeout(() => {
-      try {
-        const payload: Autosave = { doc: withoutLibraryLogos(draftRef.current), at: new Date().toISOString() };
-        window.localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(payload));
-      } catch {
-        /* quota or private mode: autosave is best-effort */
-      }
-    }, 1000);
+    const timer = window.setTimeout(() => writeAutosave(draftRef.current), 1000);
     return () => window.clearTimeout(timer);
   }, [dirty, draft]);
+  // Leaving the page straight after a change keeps that change too.
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  useEffect(
+    () => () => {
+      if (dirtyRef.current) writeAutosave(draftRef.current);
+    },
+    []
+  );
 
   useEffect(() => {
     if (!dirty) return;

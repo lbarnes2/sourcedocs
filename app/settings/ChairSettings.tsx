@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { type ReportDirty, useReportDirty } from "./useReportDirty";
 import { Armchair, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Section } from "@/app/components/ui";
 import { NumericInput } from "@/app/floorplans/NumericInput";
@@ -13,28 +14,42 @@ function same(a: ChairType[], b: ChairType[]): boolean {
 /** Centimetres in the form, metres in storage. */
 const cm = (m: number) => Math.round(m * 1000) / 10;
 
+/** As it's saved: names without stray spaces. */
+const tidy = (list: ChairType[]): ChairType[] => list.map((c) => ({ ...c, label: c.label.trim() }));
+
 /**
  * Settings › Chair types: the chairs the Floorplans seating tools offer. The first is the default for
  * new seating blocks, single chairs, Auto layout and Fill an area.
  */
 export function ChairSettings({
   saved,
-  onSave
+  onSave,
+  onDirtyChange
 }: {
   /** The stored list (null: never changed), or undefined while settings load. */
   saved: ChairType[] | null | undefined;
   onSave: (chairs: ChairType[] | null) => Promise<void>;
+  onDirtyChange: ReportDirty;
 }) {
   const loaded = saved !== undefined;
   const current = chairTypes(saved ?? null);
   const [items, setItems] = useState<ChairType[]>(current);
   const [busy, setBusy] = useState(false);
 
+  // Pick up the stored list once it loads and after each save, but never over changes that aren't in it.
+  const savedKey = JSON.stringify(saved);
+  const shownRef = useRef(current);
   useEffect(() => {
-    if (saved !== undefined) setItems(chairTypes(saved));
-  }, [saved]);
+    if (saved === undefined) return;
+    const stored = chairTypes(saved);
+    const before = shownRef.current;
+    shownRef.current = stored;
+    setItems((list) => (same(list, before) || same(tidy(list), stored) ? stored : list));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- compared by value: saving another section brings an equal list
+  }, [savedKey]);
 
   const dirty = loaded && !same(items, current);
+  useReportDirty("chair", dirty, onDirtyChange);
   const invalid = items.length === 0 || items.some((c) => !c.label.trim());
   const isDefault = same(items, DEFAULT_CHAIRS);
 
@@ -50,7 +65,7 @@ export function ChairSettings({
     setBusy(true);
     try {
       // Saved exactly as the defaults: store nothing, so later changes to the defaults come through.
-      await onSave(isDefault ? null : items.map((c) => ({ ...c, label: c.label.trim() })));
+      await onSave(isDefault ? null : tidy(items));
     } finally {
       setBusy(false);
     }

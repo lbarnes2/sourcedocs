@@ -127,13 +127,19 @@ export function SendToScreenDialog({
   // In pack order, whatever order they were picked in.
   const chosen = useMemo(() => pages.filter((p) => pageNumbers.includes(p.pageNumber)), [pages, pageNumbers]);
 
-  const mismatched = useMemo(() => {
-    if (!screens) return [];
-    const orientations = new Set(chosen.map((p) => p.orientation));
-    if (orientations.size !== 1) return [];
-    const portraitSign = chosen[0].orientation === "portrait";
-    return screens.filter((s) => selected.includes(s.id) && screenIsPortrait(s.rotation) !== portraitSign);
-  }, [screens, selected, chosen]);
+  /** Screens hung the other way from some of the chosen signs, and how many signs that is. */
+  const mismatched = useMemo(
+    () =>
+      (screens ?? [])
+        .filter((s) => selected.includes(s.id))
+        .map((screen) => {
+          const hangs = screenIsPortrait(screen.rotation) ? "portrait" : "landscape";
+          return { screen, hangs, signs: chosen.filter((p) => p.orientation !== hangs).length };
+        })
+        .filter((m) => m.signs > 0),
+    [screens, selected, chosen]
+  );
+  const allMismatched = mismatched.every((m) => m.signs === chosen.length && m.hangs === mismatched[0].hangs);
 
   async function send() {
     if (!pdf || !chosen.length || !selected.length) return;
@@ -316,10 +322,18 @@ export function SendToScreenDialog({
 
         {mismatched.length ? (
           <Callout tone="warning">
-            {count > 1 ? "These are" : "This is a"} {chosen[0]?.orientation} sign{count > 1 ? "s" : ""}, but{" "}
-            {mismatched.map((s) => s.name).join(", ")} {mismatched.length === 1 ? "hangs" : "hang"}{" "}
-            {chosen[0]?.orientation === "portrait" ? "landscape" : "portrait"}, so {count > 1 ? "they" : "it"} will be shrunk
-            to fit with black bars around {count > 1 ? "them" : "it"}.
+            {allMismatched ? (
+              <>
+                {count > 1 ? "These are" : "This is a"} {chosen[0]?.orientation} sign{count > 1 ? "s" : ""}, but{" "}
+                {mismatched.map((m) => m.screen.name).join(", ")} {mismatched.length === 1 ? "hangs" : "hang"} {mismatched[0].hangs}, so{" "}
+                {count > 1 ? "they" : "it"} will be shrunk to fit with black bars around {count > 1 ? "them" : "it"}.
+              </>
+            ) : (
+              <>
+                Some signs don&apos;t match the way the screen hangs, so they will be shrunk to fit with black bars around them:{" "}
+                {mismatched.map((m) => `${m.signs} of ${count} on ${m.screen.name} (${m.hangs})`).join(", ")}.
+              </>
+            )}
           </Callout>
         ) : null}
         {error ? <Callout tone="error">{error}</Callout> : null}

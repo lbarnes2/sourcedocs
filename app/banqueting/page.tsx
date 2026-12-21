@@ -40,6 +40,7 @@ import { resolveMenuLongNames } from "@/lib/dish/overrideConflicts";
 import { buildEventModel } from "@/lib/event/model";
 import { splitFullName } from "@/lib/event/surname";
 import { compareTables, formatTableLabel } from "@/lib/event/tableLabel";
+import { parseCsv } from "@/lib/csv/normalize";
 import { planReupload } from "@/lib/guests/reupload";
 import { applySetMenu, emptySetMenu } from "@/lib/event/setMenu";
 import { readResponseError } from "@/lib/http/readError";
@@ -56,7 +57,6 @@ import type {
   PaperSize,
   ProfileSettings,
   ProjectListItem,
-  RawCsvRow,
   SetMenu
 } from "@/types";
 import { useLeaveGuard } from "@/app/components/useLeaveGuard";
@@ -104,25 +104,6 @@ const DOCUMENT_IMAGE_BASENAMES: Record<DocumentType, string> = {
   kitchenSummary: "kitchen-summary",
   floorplan: "floorplan"
 };
-
-function parseCsvClient(csvText: string): { headers: string[]; rows: RawCsvRow[] } {
-  const parsed = Papa.parse<RawCsvRow>(csvText, {
-    header: true,
-    skipEmptyLines: true,
-    transformHeader: (header) => header.trim()
-  });
-  // Rows with too many / too few cells still import; the check step reports them as warnings.
-  const fatal = parsed.errors.filter((error) => error.type !== "FieldMismatch");
-  if (fatal.length) {
-    // Papa's row index excludes the header line; +2 gives the spreadsheet row number.
-    const details = fatal
-      .slice(0, 3)
-      .map((error) => (typeof error.row === "number" ? `row ${error.row + 2}: ${error.message}` : error.message));
-    const more = fatal.length > 3 ? ` (and ${fatal.length - 3} more)` : "";
-    throw new Error(`Couldn't read that file — ${details.join("; ")}${more}.`);
-  }
-  return { headers: (parsed.meta.fields ?? []).filter((field) => field !== "__parsed_extra"), rows: parsed.data };
-}
 
 /** Whole-number input that tolerates an empty box while typing and stays inside the allowed range. */
 function clampInt(raw: string, min: number, max: number): number {
@@ -531,9 +512,12 @@ export default function HomePage() {
       if (!response.ok) throw new Error(await readResponseError(response, "Save failed."));
       const data = await response.json();
       setCurrentProjectId(data.id);
-      setProjectLibraryName(name);
+      // Exactly what was sent is what's saved: anything changed since then still counts as unsaved.
+      setProjectLibraryName((typed) => (typed === projectLibraryName ? name : typed));
+      cleanUntilRef.current = 0;
+      cleanRef.current = { settings: settingsSnapshot, guests, csvText, name };
+      setCleanTick((tick) => tick + 1);
       setSavedAt(typeof data.savedAt === "string" ? data.savedAt : new Date().toISOString());
-      markCleanSoon();
       await refreshProjectList();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Save failed.");
@@ -663,7 +647,7 @@ export default function HomePage() {
     try {
       const text = isExcelFile(file) ? await excelFileToCsvText(file) : await file.text();
       // Parse before touching state so a broken file doesn't half-replace the current one.
-      const parsed = parseCsvClient(text);
+      const parsed = parseCsv(text);
       setHasAttemptedPreviewValidate(false);
       setExportUnlocked(false);
       // Guests already on the page stay: checking the new file compares it with them and
@@ -1014,6 +998,17 @@ export default function HomePage() {
     });
   }
 
+  /** The name in the box being edited, as it was when editing started. */
+  const nameBeforeEditRef = useRef("");
+  /** A surname from the file that's been corrected out of the name would still print, so forget it. */
+  function dropOldSurname(index: number) {
+    const guest = guests[index];
+    const surname = guest?.lastName?.trim().toLowerCase();
+    if (!surname) return;
+    const had = (name: string) => name.toLowerCase().includes(surname);
+    if (had(nameBeforeEditRef.current) && !had(guest.name)) updateGuest(index, { lastName: undefined });
+  }
+
   /* ---------- unsaved-changes tracking ---------- */
 
   /** Everything a save would store, apart from the two big values compared by reference below. */
@@ -1035,7 +1030,9 @@ export default function HomePage() {
         selectedDocuments,
         bundleMode,
         selectedVenueLogoKey,
-        selectedClientLogoKey
+        selectedClientLogoKey,
+        floorplan,
+        seatsPerTable
       }),
     [
       mapping,
@@ -1053,11 +1050,17 @@ export default function HomePage() {
       selectedDocuments,
       bundleMode,
       selectedVenueLogoKey,
-      selectedClientLogoKey
+      selectedClientLogoKey,
+      floorplan,
+      seatsPerTable
     ]
   );
-  const cleanRef = useRef<{ settings: string; guests: GuestRecord[]; csvText: string } | null>(null);
-  /** After a load or save, follow-up effects (dish list sync) settle for a moment before edits count as changes. */
+  /** The version last saved or opened. */
+  const cleanRef = useRef<{ settings: string; guests: GuestRecord[]; csvText: string; name: string } | null>(null);
+  /**
+   * After a load, follow-up effects (dish list sync, fetching the logos) settle for a moment before
+   * changes count as edits. The first click or key press ends that early: from then on they're the user's.
+   */
   const cleanUntilRef = useRef(Date.now() + 800);
   const [, setCleanTick] = useState(0);
   const [cleanEpoch, setCleanEpoch] = useState(0);
@@ -1067,13 +1070,25 @@ export default function HomePage() {
     setCleanEpoch((epoch) => epoch + 1);
   }
   useEffect(() => {
+    const endSettling = () => {
+      cleanUntilRef.current = 0;
+    };
+    const events = ["pointerdown", "keydown", "beforeinput", "input", "change", "drop"] as const;
+    // On the window in the capture phase, so this runs before the edit itself is applied.
+    events.forEach((name) => window.addEventListener(name, endSettling, true));
+    return () => events.forEach((name) => window.removeEventListener(name, endSettling, true));
+  }, []);
+  useEffect(() => {
     if (cleanRef.current && Date.now() >= cleanUntilRef.current) return;
-    cleanRef.current = { settings: settingsSnapshot, guests, csvText };
+    cleanRef.current = { settings: settingsSnapshot, guests, csvText, name: projectLibraryName };
     setCleanTick((tick) => tick + 1);
-  }, [settingsSnapshot, guests, csvText, cleanEpoch]);
+  }, [settingsSnapshot, guests, csvText, projectLibraryName, cleanEpoch]);
   const clean = cleanRef.current;
   const dirty = Boolean(
-    clean && (clean.settings !== settingsSnapshot || clean.guests !== guests || clean.csvText !== csvText)
+    clean && (clean.settings !== settingsSnapshot ||
+        clean.guests !== guests ||
+        clean.csvText !== csvText ||
+        clean.name.trim() !== projectLibraryName.trim())
   );
 
   useEffect(() => {
@@ -1566,7 +1581,13 @@ export default function HomePage() {
                                     : undefined
                                 }
                                 aria-label={`${column.label} for ${guest.name || `guest ${guestIndex + 1}`}`}
+                                onFocus={(event) => {
+                                  if (column.key === "name") nameBeforeEditRef.current = event.target.value;
+                                }}
                                 onChange={(event) => updateGuest(guestIndex, { [column.key]: event.target.value })}
+                                onBlur={() => {
+                                  if (column.key === "name") dropOldSurname(guestIndex);
+                                }}
                               />
                             </td>
                           ))}

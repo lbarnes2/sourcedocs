@@ -41,6 +41,8 @@ export interface FieldConflict {
 export interface MatchedGuest {
   /** Id the guest keeps (their current id). */
   id: string;
+  /** The guest as last imported. */
+  base: GuestRecord;
   current: GuestRecord;
   next: GuestRecord;
   /** Fields the new file changed that will be applied. */
@@ -60,7 +62,9 @@ export interface ReuploadPlan {
   /** Added by hand (never in a file) and still not in the new file: always kept. */
   manualOnly: GuestRecord[];
   /** Guests deleted by hand that the new file still contains: they stay deleted. */
-  stillDeleted: GuestRecord[];
+  stillDeleted: Array<{ /** Id they had when last imported. */ id: string; next: GuestRecord }>;
+  /** Names shared by several guests that couldn't be told apart; those guests are left in removed and added. */
+  ambiguousNames: string[];
   /** True when the new file changes nothing about the guest list. */
   unchanged: boolean;
   editsKept: number;
@@ -78,6 +82,67 @@ export interface ReuploadChoices {
 const nameKey = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
 const value = (guest: GuestRecord, field: MergeField) => (guest[field] ?? "").trim();
 
+/** Everything about a guest apart from who they are and where they sit. */
+const details = (guest: GuestRecord) =>
+  JSON.stringify([value(guest, "starter"), value(guest, "main"), value(guest, "dessert"), value(guest, "dietaryOriginal")]);
+
+/**
+ * Matches guests to rows of the new file that share a key, but only where it can't go wrong: one of
+ * each, or several that are identical anyway. The rest wait for a looser key, or for the user.
+ */
+function matchUnambiguous(
+  guests: GuestRecord[],
+  freeNext: Set<GuestRecord>,
+  incomingFor: Map<string, GuestRecord>,
+  currentById: Map<string, GuestRecord>,
+  keyOf: (guest: GuestRecord, isNext: boolean) => string[]
+) {
+  const groups = new Map<string, { left: GuestRecord[]; right: GuestRecord[] }>();
+  const groupFor = (parts: string[]) => {
+    const key = JSON.stringify(parts);
+    const group = groups.get(key) ?? { left: [], right: [] };
+    groups.set(key, group);
+    return group;
+  };
+  guests.forEach((guest) => {
+    if (!incomingFor.has(guest.id)) groupFor(keyOf(guest, false)).left.push(guest);
+  });
+  freeNext.forEach((guest) => groupFor(keyOf(guest, true)).right.push(guest));
+
+  const same = (list: string[]) => new Set(list).size <= 1;
+  const row = (guest: GuestRecord | undefined) => (guest ? `${guest.tableNumber.trim()}|${guest.lastName ?? ""}|${details(guest)}` : "deleted");
+  groups.forEach(({ left, right }) => {
+    if (!left.length || !right.length) return;
+    // Alike means alike now as well as when imported: a hand-typed allergy tells two namesakes apart.
+    const leftAlike = same(left.map((guest) => `${row(guest)}/${row(currentById.get(guest.id))}`));
+    const rightAlike = same(right.map(row));
+    const sure =
+      (left.length === 1 && right.length === 1) ||
+      (leftAlike && (rightAlike || left.length >= right.length)) ||
+      (rightAlike && right.length >= left.length);
+    if (!sure) return;
+    left.slice(0, right.length).forEach((guest, index) => {
+      incomingFor.set(guest.id, right[index]);
+      freeNext.delete(right[index]);
+    });
+  });
+}
+
+/**
+ * The surname to keep after a merge. One typed by hand stays; otherwise it follows the file. Either way
+ * it has to belong to the name the guest ends up with, or a corrected name would print with both surnames.
+ */
+function mergedLastName(entry: MatchedGuest, name: string): string | undefined {
+  const was = entry.base.lastName?.trim() ?? "";
+  const mine = entry.current.lastName?.trim() ?? "";
+  const file = entry.next.lastName?.trim() ?? "";
+  const fits = (surname: string) => surname !== "" && name.toLowerCase().includes(surname.toLowerCase());
+  const nameKept = nameKey(name) === nameKey(entry.current.name);
+  if (mine && mine !== was && (nameKept || fits(mine))) return mine;
+  if (fits(file)) return file;
+  return mine && (nameKept || fits(mine)) ? mine : undefined;
+}
+
 /**
  * @param pairs Removed-guest id → added-guest id, for people the new file renamed ("these are the same person").
  */
@@ -89,35 +154,55 @@ export function planReupload(
 ): ReuploadPlan {
   const currentById = new Map(current.map((guest) => [guest.id, guest]));
   const baselineIds = new Set(baseline.map((guest) => guest.id));
-
-  // Index the new file by name; repeated names are matched in order.
-  const nextByName = new Map<string, GuestRecord[]>();
-  next.forEach((guest) => {
-    const key = nameKey(guest.name);
-    const list = nextByName.get(key);
-    if (list) list.push(guest);
-    else nextByName.set(key, [guest]);
-  });
-  const takeNext = (name: string, preferTable?: string): GuestRecord | undefined => {
-    const list = nextByName.get(nameKey(name));
-    if (!list?.length) return undefined;
-    const sameTable = preferTable ? list.findIndex((guest) => guest.tableNumber.trim() === preferTable.trim()) : -1;
-    return list.splice(sameTable >= 0 ? sameTable : 0, 1)[0];
-  };
   const nextById = new Map(next.map((guest) => [guest.id, guest]));
+  // Guests the user has paired are held back from matching.
   const pairedNextIds = new Set(Object.values(pairs));
-  // Guests the user has paired are held back from name matching.
-  pairedNextIds.forEach((id) => {
-    const guest = nextById.get(id);
-    if (!guest) return;
-    const list = nextByName.get(nameKey(guest.name));
-    const at = list?.indexOf(guest) ?? -1;
-    if (list && at >= 0) list.splice(at, 1);
+
+  const manual = current.filter((guest) => !baselineIds.has(guest.id));
+  // Someone deleted and then typed back in is that person again, not a deletion to remember.
+  const retyped = new Map<string, number>();
+  manual.forEach((guest) => retyped.set(nameKey(guest.name), (retyped.get(nameKey(guest.name)) ?? 0) + 1));
+  const known = baseline.filter((base) => {
+    const left = retyped.get(nameKey(base.name)) ?? 0;
+    if (currentById.has(base.id) || pairs[base.id] || !left) return true;
+    retyped.set(nameKey(base.name), left - 1);
+    return false;
   });
+
+  const incomingFor = new Map<string, GuestRecord>();
+  known.forEach((base) => {
+    const paired = pairs[base.id] ? nextById.get(pairs[base.id]) : undefined;
+    if (paired) incomingFor.set(base.id, paired);
+  });
+  const unmatchedKnown = known.filter((base) => !incomingFor.has(base.id));
+  const freeNext = new Set(next.filter((guest) => !pairedNextIds.has(guest.id)));
+  // Surest matches first, for everyone, so nobody takes a row that belongs to a namesake.
+  const tableNow = (base: GuestRecord) => currentById.get(base.id)?.tableNumber ?? base.tableNumber;
+  matchUnambiguous(unmatchedKnown, freeNext, incomingFor, currentById, (g) => [nameKey(g.name), g.tableNumber.trim(), details(g)]);
+  matchUnambiguous(unmatchedKnown, freeNext, incomingFor, currentById, (g) => [nameKey(g.name), g.tableNumber.trim()]);
+  matchUnambiguous(unmatchedKnown, freeNext, incomingFor, currentById, (g, isNext) => [
+    nameKey(g.name),
+    (isNext ? g.tableNumber : tableNow(g)).trim()
+  ]);
+  matchUnambiguous(unmatchedKnown, freeNext, incomingFor, currentById, (g) => [nameKey(g.name), details(g)]);
+  matchUnambiguous(unmatchedKnown, freeNext, incomingFor, currentById, (g) => [nameKey(g.name)]);
+
+  // Guests added by hand come after everyone from the last file.
+  matchUnambiguous(manual, freeNext, incomingFor, currentById, (g) => [nameKey(g.name), g.tableNumber.trim()]);
+  const unresolvedNames = new Set(
+    known.filter((base) => currentById.has(base.id) && !incomingFor.has(base.id)).map((base) => nameKey(base.name))
+  );
+  matchUnambiguous(
+    manual.filter((guest) => !unresolvedNames.has(nameKey(guest.name))),
+    freeNext,
+    incomingFor,
+    currentById,
+    (g) => [nameKey(g.name)]
+  );
 
   const matched: MatchedGuest[] = [];
   const removed: GuestRecord[] = [];
-  const stillDeleted: GuestRecord[] = [];
+  const stillDeleted: ReuploadPlan["stillDeleted"] = [];
   let editsKept = 0;
 
   const compare = (base: GuestRecord, now: GuestRecord, incoming: GuestRecord): MatchedGuest => {
@@ -136,13 +221,12 @@ export function planReupload(
       if (c === b) changes.push({ field, from: c, to: n });
       else conflicts.push({ field, original: b, mine: c, file: n });
     });
-    return { id: now.id, current: now, next: incoming, changes, conflicts, editsKept: kept };
+    return { id: now.id, base, current: now, next: incoming, changes, conflicts, editsKept: kept };
   };
 
-  baseline.forEach((base) => {
+  known.forEach((base) => {
     const now = currentById.get(base.id);
-    const pairedId = pairs[base.id];
-    const incoming = (pairedId ? nextById.get(pairedId) : undefined) ?? takeNext(base.name, base.tableNumber);
+    const incoming = incomingFor.get(base.id);
     if (now && incoming) {
       const entry = compare(base, now, incoming);
       editsKept += entry.editsKept;
@@ -150,37 +234,40 @@ export function planReupload(
     } else if (now && !incoming) {
       removed.push(now);
     } else if (!now && incoming) {
-      stillDeleted.push(incoming);
+      stillDeleted.push({ id: base.id, next: incoming });
     }
   });
 
-  // Guests added by hand: if the new file now has them, adopt the file's row but keep what was typed.
+  // Guests added by hand that the new file now has: the file fills in what was left blank, and
+  // anything typed that disagrees with it is a conflict to resolve (a new allergy must never be missed).
   const manualOnly: GuestRecord[] = [];
-  current
-    .filter((guest) => !baselineIds.has(guest.id))
-    .forEach((guest) => {
-      const incoming = takeNext(guest.name, guest.tableNumber);
-      if (!incoming) {
-        manualOnly.push(guest);
-        return;
-      }
-      // Baseline = the file's row, so anything typed that differs counts as a kept edit rather than a conflict.
-      const entry = compare(incoming, guest, incoming);
-      editsKept += entry.editsKept;
-      matched.push(entry);
-    });
+  manual.forEach((guest) => {
+    const incoming = incomingFor.get(guest.id);
+    if (!incoming) {
+      manualOnly.push(guest);
+      return;
+    }
+    const blank = { ...incoming, tableNumber: "", starter: "", main: "", dessert: "", dietaryOriginal: "", lastName: undefined };
+    const entry = compare(blank, guest, incoming);
+    editsKept += entry.editsKept;
+    matched.push(entry);
+  });
 
-  const added = Array.from(nextByName.values()).flat();
-  // Keep the new file's order for added guests.
-  const order = new Map(next.map((guest, index) => [guest.id, index]));
-  added.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+  const added = next.filter((guest) => freeNext.has(guest));
+  // Same name on both sides but no way to tell who is who: the user links them in the review.
+  const addedNames = new Set(added.map((guest) => nameKey(guest.name)));
+  const ambiguousNames = [
+    ...new Map(
+      [...removed, ...manualOnly].filter((guest) => addedNames.has(nameKey(guest.name))).map((guest) => [nameKey(guest.name), guest.name.trim()])
+    ).values()
+  ];
 
   const unchanged =
     added.length === 0 &&
     removed.length === 0 &&
     matched.every((entry) => entry.changes.length === 0 && entry.conflicts.length === 0);
 
-  return { matched, added, removed, manualOnly, stillDeleted, unchanged, editsKept };
+  return { matched, added, removed, manualOnly, stillDeleted, ambiguousNames, unchanged, editsKept };
 }
 
 function withField(guest: GuestRecord, field: MergeField, next: string): GuestRecord {
@@ -213,9 +300,13 @@ export function applyReupload(
         guest = withField(guest, conflict.field, conflict.file);
       }
     });
-    // A surname from the file's last-name column follows the file unless one was typed by hand.
-    if (!guest.lastName && entry.next.lastName) guest = { ...guest, lastName: entry.next.lastName };
+    guest = { ...guest, lastName: mergedLastName(entry, guest.name) };
     mergedByNextId.set(entry.next.id, guest);
+    baselineByNextId.set(entry.next.id, { ...entry.next, id: entry.id });
+  });
+
+  // Deleted guests stay in the baseline while the file still lists them, so they aren't offered as new next time.
+  plan.stillDeleted.forEach((entry) => {
     baselineByNextId.set(entry.next.id, { ...entry.next, id: entry.id });
   });
 
