@@ -62,3 +62,6 @@ export const MAX_BAR_FOOTER_NOTE_CHARS = 300;
 export const MAX_EVENT_RECORD_NAME_CHARS = 200;
 export const MAX_EVENT_NUMBER_CHARS = 60;
 export const MAX_EVENT_LINKS = 200;
+export const MAX_RUNNING_ORDER_ITEMS = 200;
+export const MAX_TEAM_MEMBERS = 50;
+export const MAX_FUNCTION_SHEET_NOTE_CHARS = 10_000;

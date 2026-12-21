@@ -10,6 +10,17 @@ An event is a few shared details, a place, and links to the documents made for i
 - **Event numbers** are free text. One already in use is pointed out, not refused.
 - **Signs aren't saved documents**, so an event doesn't link to them: its page opens Event signage filled in, ready to print again.
 
+## Function sheet
+
+The event's running order, team and written sections (room set-up, AV, staffing, catering) are part of the event, edited on its page. **Print function sheet** saves the page first, then makes an A4 PDF (`lib/pdf/functionSheetPdf.ts`) from the event and its linked documents as they're saved now (`lib/events/functionSheet.ts`):
+
+- Banqueting projects: guest and table counts, portions per dish, dietary groups and the guests with requirements, after the project's set menu and dish names are applied.
+- Buffet menus with V/VE and allergens; bar menus with prices.
+- The venue's address, phone, email, details and notes, and those of the event's rooms.
+- Each floorplan's own pages, printed as Floorplans prints them, at the end.
+
+A linked document that's gone is listed under "Not included" rather than stopping the sheet. The team is roles and names only: phone numbers and client contacts wait until the app has user accounts.
+
 ## Storage and API
 
 One JSON file per event, in R2 under `events/` or on disk in `data/events/` (`lib/events/store.ts`).
@@ -19,6 +30,7 @@ One JSON file per event, in R2 under `events/` or on disk in `data/events/` (`li
 | `GET` / `POST /api/events` | List, add (optionally with links) |
 | `GET` / `PATCH` / `DELETE /api/events/[id]` | `PATCH` takes only the details that changed; `null` or `""` clears one |
 | `POST` / `DELETE /api/events/[id]/links` | Link or unlink `{ kind, id, name }` |
+| `GET /api/events/[id]/function-sheet` | The function sheet PDF |
 
 Rooms keep their ids when venues merge or rooms are combined, so `eventPlace` finds an event's venue and rooms as they are now. Renaming a client logo updates events that use it, and deleting one warns about them.
 

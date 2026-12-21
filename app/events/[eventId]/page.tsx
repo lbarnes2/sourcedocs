@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Plus, Save, Signpost, Trash2, X } from "lucide-react";
+import { FileText, Plus, Save, Signpost, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LogoPicker, type LogoPickerItem } from "@/app/components/LogoPicker";
 import { Callout, Field, Modal, Section, Toasts } from "@/app/components/ui";
 import { useLeaveGuard } from "@/app/components/useLeaveGuard";
+import { FunctionSheetEditor, eventDays, type FunctionSheetDraft } from "@/app/events/FunctionSheetEditor";
 import {
   DOCUMENT_KINDS,
   deleteEvent,
@@ -30,7 +31,7 @@ import { fetchVenues } from "@/lib/venues/client";
 import type { EventDocumentKind, EventDocumentLink, EventRecord, Venue } from "@/types";
 
 /** The details as typed: blanks rather than missing values. */
-type Draft = {
+type Draft = FunctionSheetDraft & {
   name: string;
   number: string;
   date: string;
@@ -53,7 +54,13 @@ const draftOf = (e: EventRecord): Draft => ({
   clientLogoKey: e.clientLogoKey ?? "",
   notes: e.notes ?? "",
   venueId: e.venueId ?? "",
-  roomIds: e.roomIds
+  roomIds: e.roomIds,
+  runningOrder: e.runningOrder,
+  team: e.team,
+  setupNotes: e.setupNotes ?? "",
+  cateringNotes: e.cateringNotes ?? "",
+  avNotes: e.avNotes ?? "",
+  staffingNotes: e.staffingNotes ?? ""
 });
 
 /** Only the details that differ, so saving never undoes someone else's change to another one. */
@@ -85,6 +92,7 @@ export default function EventPage() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [linkBusy, setLinkBusy] = useState(false);
+  const [printing, setPrinting] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -220,6 +228,27 @@ export default function EventPage() {
     } catch (err) {
       setError(messageOf(err, "Could not delete the event."));
       setBusy(false);
+    }
+  }
+
+  /** Saves first, so the sheet prints what's on the page. */
+  async function printSheet() {
+    if (dirty && !(await save())) return;
+    setPrinting(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/function-sheet`);
+      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "Couldn't make the function sheet.");
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${draft?.name.trim().replace(/[^\w .()&-]+/g, "") || "Event"} - function sheet.pdf`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err) {
+      setError(messageOf(err, "Couldn't make the function sheet."));
+    } finally {
+      setPrinting(false);
     }
   }
 
@@ -464,12 +493,26 @@ export default function EventPage() {
               </div>
             </div>
           </Section>
-          <div className="row row--end">
+        </div>
+      </div>
+
+      <div className="stack" style={{ marginTop: 16 }}>
+        <Section
+          title="Function sheet"
+          description="Printed with the guest numbers, dietary needs, menus, venue details and floorplans from this event's documents."
+          actions={
+            <button type="button" className="btn btn-sm" disabled={busy || printing} onClick={() => void printSheet()}>
+              <FileText size={14} aria-hidden /> {printing ? "Making…" : dirty ? "Save and print" : "Print function sheet"}
+            </button>
+          }
+        >
+          <FunctionSheetEditor value={draft} onChange={set} rooms={place?.rooms ?? []} days={eventDays(draft.date, draft.endDate)} />
+        </Section>
+        <div className="row row--end">
             <button type="button" className="btn-ghost btn-danger btn-sm" disabled={busy} onClick={() => void remove()}>
               <Trash2 size={14} aria-hidden /> Delete event
             </button>
           </div>
-        </div>
       </div>
 
       {picking ? (

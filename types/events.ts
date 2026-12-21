@@ -16,6 +16,36 @@ export interface EventDocumentLink {
   name: string;
 }
 
+/** A line of the running order. Times are "HH:MM", 24-hour; either may be blank. */
+export interface RunningOrderItem {
+  id: string;
+  /** YYYY-MM-DD, for an event over several days. */
+  day?: string;
+  time?: string;
+  endTime?: string;
+  what: string;
+  /** One of the event's rooms. */
+  roomId?: string;
+  notes?: string;
+}
+
+/** Who's doing what on the day: a role and a name. No phone numbers or emails until the app has accounts. */
+export interface TeamMember {
+  id: string;
+  role: string;
+  name: string;
+}
+
+/** The function sheet's written sections, in print order. */
+export const FUNCTION_SHEET_NOTES = [
+  { key: "setupNotes", title: "Room set-up", hint: "Layout, furniture, linen, where the signs go." },
+  { key: "avNotes", title: "AV and equipment", hint: "Screens, mics, lecterns, power." },
+  { key: "staffingNotes", title: "Staffing", hint: "Numbers and roles needed, arrival times." },
+  { key: "cateringNotes", title: "Catering", hint: "Service style, timings for the kitchen, special requests." }
+] as const;
+
+export type FunctionSheetNoteKey = (typeof FUNCTION_SHEET_NOTES)[number]["key"];
+
 /** What's typed on the event page. Only the name is required. */
 export interface EventDetails {
   name: string;
@@ -32,6 +62,13 @@ export interface EventDetails {
   notes?: string;
   venueId?: string | null;
   roomIds: string[];
+  /** The function sheet: printed from the event page. */
+  runningOrder: RunningOrderItem[];
+  team: TeamMember[];
+  setupNotes?: string;
+  cateringNotes?: string;
+  avNotes?: string;
+  staffingNotes?: string;
 }
 
 export interface EventRecord extends EventDetails {
