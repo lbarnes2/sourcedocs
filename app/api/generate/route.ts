@@ -6,6 +6,7 @@ import { augmentMenuLongNamesForDuplicateGroups, validateDishMenuDuplicateGroups
 import { applyDishShortOverridesToGuests } from "@/lib/dish/applyOverrides";
 import { resolveMenuLongNames } from "@/lib/dish/overrideConflicts";
 import { buildEventModel } from "@/lib/event/model";
+import { toTitleCaseName } from "@/lib/event/titleCase";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { logoDataUrlFromKey } from "@/lib/logos/logoDataUrl";
 import { getAppSettings } from "@/lib/appSettings/store";
@@ -25,23 +26,6 @@ import {
 } from "@/lib/validation/layoutSchemas";
 import * as limits from "@/lib/validation/limits";
 
-function toTitleCaseName(name: string): string {
-  return name
-    .trim()
-    .split(/(\s+)/)
-    .map((segment) => {
-      if (/^\s+$/.test(segment)) return segment;
-      return segment
-        .split(/([-'])/)
-        .map((token) => {
-          if (token === "-" || token === "'") return token;
-          const lowered = token.toLowerCase();
-          return lowered.charAt(0).toUpperCase() + lowered.slice(1);
-        })
-        .join("");
-    })
-    .join("");
-}
 
 const previewSchema = z.object({
   mode: z.literal("preview"),

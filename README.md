@@ -18,6 +18,7 @@ Hosted Next.js tools for the print jobs every event needs.
 
 - Start with the event (name, number, date, client, venue and rooms) and make its documents from its page, or open a saved document and choose **Add to an event**.
 - A new floorplan started from an event opens with its rooms drawn and its guest list linked.
+- Each event has a running order, team and notes, and prints a **function sheet** that pulls in its guest numbers, dietary needs, menus, venue details and floorplans.
 - See [docs/events.md](docs/events.md) for how it works.
 
 ## Banqueting documents
