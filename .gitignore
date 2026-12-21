@@ -26,3 +26,4 @@ data/venue-photos/
 data/signage-screens.json
 data/screen-images/
 data/screen-seen/
+data/events/*.json
