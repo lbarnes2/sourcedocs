@@ -60,6 +60,9 @@ import { LogoPicker } from "@/app/components/LogoPicker";
 import { Callout, Field, Modal, PageHeader, Section, Segmented, Switch, Toasts } from "@/app/components/ui";
 import { FloorplanCanvas, type CanvasView, clampZoom } from "@/app/floorplans/FloorplanCanvas";
 import { Inspector, type Doorways } from "@/app/floorplans/Inspector";
+import { EventBar, type EventFromDocument } from "@/app/events/EventBar";
+import { useEventLink } from "@/app/events/useEventLink";
+import { eventDateText, parseWrittenDate } from "@/lib/events/date";
 import { AddRoomsDialog } from "@/app/floorplans/AddRoomsDialog";
 import { PlanPanel } from "@/app/floorplans/PlanPanel";
 import { MenuButton, MenuItem, MenuLabel, MenuPanel, MenuSeparator } from "@/app/floorplans/Menu";
@@ -138,6 +141,7 @@ import type {
   FloorplanTableObject,
   FloorplanVenue,
   Venue,
+  EventRecord,
   GuestRecord,
   ProjectListItem
 } from "@/types";
@@ -1476,6 +1480,7 @@ export default function FloorplansPage() {
         setDirty(false);
         clearAutosave();
       }
+      await eventLink.saved(payload.id as string, name);
       await refreshList();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Save failed.");
@@ -1484,7 +1489,8 @@ export default function FloorplansPage() {
     }
   }
 
-  async function loadItem(id: string) {
+  /** `fromLink`: opened by the page's address, so an unsaved plan waiting to be recovered is kept. */
+  async function loadItem(id: string, fromLink = false) {
     if (dirty && !window.confirm("You have unsaved changes. Open another floorplan anyway?")) return;
     setBusy(true);
     setError("");
@@ -1492,8 +1498,9 @@ export default function FloorplansPage() {
       const response = await fetch(`/api/floorplans/saved/${encodeURIComponent(id)}`);
       if (!response.ok) throw new Error(await readResponseError(response, "Load failed."));
       const payload = await response.json();
+      eventLink.setPending(null);
       loadDocument(payload.floorplan as FloorplanDocument);
-      clearAutosave();
+      if (!fromLink) clearAutosave();
       fitSoon();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Load failed.");
@@ -1504,6 +1511,7 @@ export default function FloorplansPage() {
 
   function startNew() {
     if (dirty && !window.confirm("You have unsaved changes. Start a new floorplan anyway?")) return;
+    eventLink.setPending(null);
     loadDocument(buildEmptyFloorplanDraft());
     setGuestRecords(null);
     clearAutosave();
@@ -1530,6 +1538,7 @@ export default function FloorplansPage() {
   async function deleteCurrent() {
     if (!isSaved) {
       if (!window.confirm("This floorplan has not been saved. Discard it and start a new one?")) return;
+      eventLink.setPending(null);
       loadDocument(buildEmptyFloorplanDraft());
       clearAutosave();
       return;
@@ -1548,6 +1557,79 @@ export default function FloorplansPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  /* ---------- events ---------- */
+
+  const eventLink = useEventLink("floorplan", isSaved ? draft.id : null, {
+    open: (id) => loadItem(id, true),
+    start: startFromEvent
+  });
+
+  /** A new plan with the event's title, date and logos, its guest list, and its rooms where they've been drawn. */
+  async function startFromEvent(event: EventRecord) {
+    const venueList = await fetch("/api/floorplans/venues")
+      .then(async (r) => (r.ok ? (((await r.json()) as { venues?: FloorplanVenue[] }).venues ?? []) : []))
+      .catch(() => [] as FloorplanVenue[]);
+    const wanted = new Set(event.roomIds);
+    const isWanted = (r: { id: string; formerIds?: string[] }) => wanted.has(r.id) || Boolean(r.formerIds?.some((id) => wanted.has(id)));
+    const venue = venueList.find((v) => v.id === event.venueId) ?? venueList.find((v) => v.rooms.some(isWanted));
+    const logo = async (kind: "venue" | "client", key?: string | null) => {
+      if (!key) return null;
+      try {
+        const response = await fetch(`/api/logos/${kind}/asset?key=${encodeURIComponent(key)}`);
+        return response.ok ? { key, dataUrl: await blobToDataUrl(await response.blob()) } : null;
+      } catch {
+        return null;
+      }
+    };
+    const [venueLogo, clientLogo] = await Promise.all([logo("venue", venue?.logoKey), logo("client", event.clientLogoKey)]);
+
+    if (dirtyRef.current) {
+      setNotice("You'd already started drawing, so the event's details weren't filled in.");
+      return;
+    }
+
+    const blank = buildEmptyFloorplanDraft(event.name);
+    const picks = (venue?.rooms ?? []).filter(isWanted).map((template) => ({ template, context: false }));
+    const placed =
+      venue && picks.length
+        ? roomsForPlan(venue, picks, [], blank.canvas.unitsPerMetre ?? DEFAULT_UNITS_PER_METRE, { x: 0, y: 0 }, blank.canvas.gridSize)
+        : null;
+    const guestLists = event.links.filter((l) => l.kind === "banqueting");
+    loadDocument({
+      ...blank,
+      metadata: { title: event.name, subtitle: eventDateText(event) },
+      objects: placed ? [...placed.rooms, ...placed.fixtures] : [],
+      themeSnapshot: {
+        ...blank.themeSnapshot,
+        eventName: event.name,
+        eventDate: eventDateText(event),
+        ...(event.clientName ? { clientName: event.clientName } : {}),
+        ...(venueLogo ? { venueLogoDataUrl: venueLogo.dataUrl } : {}),
+        ...(clientLogo ? { clientLogoDataUrl: clientLogo.dataUrl } : {})
+      },
+      selectedVenueLogoKey: venueLogo?.key ?? null,
+      selectedClientLogoKey: clientLogo?.key ?? null,
+      // With several guest lists there's no telling which: it's chosen in Plan settings.
+      projectId: guestLists.length === 1 ? guestLists[0].id : null
+    });
+    fitSoon();
+  }
+
+  /** What an event made from this plan can take from it. */
+  function eventDetails(): EventFromDocument {
+    const homes = draft.objects.flatMap((o) => (o.type === "room" && !o.context ? (findRoomSource(venues, o.source) ?? []) : []));
+    const venue = homes[0]?.venue;
+    const title = draft.metadata.title.trim() || draft.themeSnapshot.eventName.trim() || (draft.name === UNTITLED ? "" : draft.name.trim());
+    return {
+      name: title,
+      date: parseWrittenDate(draft.themeSnapshot.eventDate ?? "") ?? parseWrittenDate(draft.metadata.subtitle),
+      clientName: draft.themeSnapshot.clientName,
+      clientLogoKey: draft.selectedClientLogoKey,
+      ...(venue ? { venueId: venue.id, roomIds: [...new Set(homes.filter((h) => h.venue === venue).map((h) => h.template.id))] } : {}),
+      ...(linkedProject ? { links: [{ kind: "banqueting", id: linkedProject.id, name: linkedProject.name }] } : {})
+    };
   }
 
   async function renderPdfBlob(): Promise<Blob> {
@@ -1965,7 +2047,10 @@ export default function FloorplansPage() {
                 icon={<Copy size={15} />}
                 disabled={busy}
                 hint="An unsaved copy you can rename"
-                onSelect={() => loadDocument(copyForDuplicate(draftRef.current), true)}
+                onSelect={() => {
+                  eventLink.setPending(null);
+                  loadDocument(copyForDuplicate(draftRef.current), true);
+                }}
               >
                 Duplicate floorplan
               </MenuItem>
@@ -1981,6 +2066,8 @@ export default function FloorplansPage() {
           </>
         }
       />
+
+      <EventBar link={eventLink} docName={draft.name.trim() || UNTITLED} details={eventDetails} />
 
       {recovered ? (
         <Callout tone="info" className="fp-recovered">
@@ -2341,8 +2428,8 @@ export default function FloorplansPage() {
             {pageFields}
             <h3 className="dialog-heading">Guest list</h3>
             <Field
-              label="Event"
-              hint="Link a saved event to see guest counts per table, spot overfull tables and print a guest list."
+              label="Banqueting project"
+              hint="Choose a saved banqueting project to see guest counts per table, spot overfull tables and print a guest list."
             >
               <select
                 value={draft.projectId ?? ""}

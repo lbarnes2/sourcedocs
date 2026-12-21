@@ -57,3 +57,8 @@ export const MAX_BAR_PRICE_PENCE = 999_999;
 export const MAX_BAR_SAVED_NAME_CHARS = 200;
 export const MAX_BAR_HEADING_CHARS = 80;
 export const MAX_BAR_FOOTER_NOTE_CHARS = 300;
+
+/** Events. */
+export const MAX_EVENT_RECORD_NAME_CHARS = 200;
+export const MAX_EVENT_NUMBER_CHARS = 60;
+export const MAX_EVENT_LINKS = 200;

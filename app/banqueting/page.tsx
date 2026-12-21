@@ -60,6 +60,10 @@ import type {
   SetMenu
 } from "@/types";
 import { useLeaveGuard } from "@/app/components/useLeaveGuard";
+import { EventBar } from "@/app/events/EventBar";
+import { useEventLink } from "@/app/events/useEventLink";
+import { eventDateText, parseWrittenDate } from "@/lib/events/date";
+import { fetchVenue } from "@/lib/venues/client";
 
 const DOCUMENTS: Array<{ id: DocumentType; label: string; description: string }> = [
   { id: "tablePlanByTable", label: "Table plan · by table", description: "Guests listed under each table" },
@@ -518,6 +522,7 @@ export default function HomePage() {
       cleanRef.current = { settings: settingsSnapshot, guests, csvText, name };
       setCleanTick((tick) => tick + 1);
       setSavedAt(typeof data.savedAt === "string" ? data.savedAt : new Date().toISOString());
+      await eventLink.saved(data.id as string, name);
       await refreshProjectList();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Save failed.");
@@ -534,6 +539,7 @@ export default function HomePage() {
       const response = await fetch(`/api/projects/${encodeURIComponent(id)}`);
       if (!response.ok) throw new Error(await readResponseError(response, "Load failed."));
       const data = await response.json();
+      eventLink.setPending(null);
       await applyLoadedProject(data.project as EventProjectFile);
       setProjectsOpen(false);
     } catch (err) {
@@ -1103,6 +1109,29 @@ export default function HomePage() {
   // Links out of the page (the sidebar) ask too: the browser's warning only covers reloading or closing the tab.
   useLeaveGuard(dirty, "You have unsaved changes. Leave this page without saving them?");
 
+  const eventLink = useEventLink("banqueting", currentProjectId, {
+    open: loadSelectedProject,
+    start: async (event) => {
+      const venue = event.venueId ? await fetchVenue(event.venueId).catch(() => null) : null;
+      setProjectLibraryName(event.name);
+      setTheme((previous) => ({
+        ...previous,
+        eventName: event.name,
+        eventDate: eventDateText(event),
+        ...(event.clientName ? { clientName: event.clientName } : {})
+      }));
+      const logos = [
+        { kind: "venue", key: venue?.logoKey, field: "venueLogoDataUrl" },
+        { kind: "client", key: event.clientLogoKey, field: "clientLogoDataUrl" }
+      ] as const;
+      await Promise.all(
+        logos.map(({ kind, key, field }) => (key ? applyLogoFromLibrary({ key, assetUrl: logoAssetUrl(kind, key) }, field) : undefined))
+      );
+      // The event's details are where this project starts, not a change to it.
+      if (cleanUntilRef.current) markCleanSoon();
+    }
+  });
+
   /** Each course's dishes as they will be listed on the menu card, in their current order. */
   const menuCourses = useMemo(() => {
     const longNames = augmentMenuLongNamesForDuplicateGroups(
@@ -1209,6 +1238,18 @@ export default function HomePage() {
           </button>
         </p>
       ) : null}
+
+      <EventBar
+        link={eventLink}
+        docName={projectLibraryName.trim() || theme.eventName.trim() || "Untitled project"}
+        details={() => ({
+          name: theme.eventName.trim() || projectLibraryName.trim(),
+          date: parseWrittenDate(theme.eventDate ?? ""),
+          dateText: theme.eventDate,
+          clientName: theme.clientName,
+          clientLogoKey: selectedClientLogoKey
+        })}
+      />
 
       {projectsOpen ? (
         <Modal title="Saved projects" onClose={() => setProjectsOpen(false)}>

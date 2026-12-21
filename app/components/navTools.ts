@@ -1,4 +1,4 @@
-import { Building2, Images, LayoutGrid, Salad, Signpost, UtensilsCrossed, Wine } from "lucide-react";
+import { Building2, CalendarDays, Images, LayoutGrid, Salad, Signpost, UtensilsCrossed, Wine } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 export type NavTool = {
@@ -13,6 +13,14 @@ export type NavTool = {
 };
 
 export const NAV_TOOLS: NavTool[] = [
+  {
+    href: "/events",
+    name: "Events",
+    shortName: "Events",
+    description: "Each event's details, venue and documents in one place. Start here, or add documents you already have.",
+    icon: CalendarDays,
+    color: "#1d4ed8"
+  },
   {
     href: "/banqueting",
     name: "Banqueting documents",

@@ -237,3 +237,4 @@ export type * from "./buffetMenu";
 export type * from "./floorplans";
 export type * from "./venues";
 export type * from "./screens";
+export type * from "./events";
