@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { errorMessage } from "@/lib/http/errorMessage";
-import { getAppSettings, saveAppSettings } from "@/lib/appSettings/store";
+import { updateAppSettings } from "@/lib/appSettings/store";
 import {
   BUILTIN_DISPLAY_BACKGROUND_KEY,
   deleteDisplayBackground,
@@ -38,16 +38,17 @@ export async function DELETE(request: Request) {
   try {
     await deleteDisplayBackground(key);
     /* Menus and signs that chose this poster fall back to their defaults; a default that was this poster is reset. */
-    const settings = await getAppSettings();
-    const posterMargins = { ...settings.posterMargins };
-    delete posterMargins[key];
-    await saveAppSettings({
-      ...settings,
-      defaultDisplayBackgroundKey:
-        settings.defaultDisplayBackgroundKey === key ? BUILTIN_DISPLAY_BACKGROUND_KEY : settings.defaultDisplayBackgroundKey,
-      /* Signs go back to the coloured border. */
-      defaultSignBackgroundKey: settings.defaultSignBackgroundKey === key ? null : settings.defaultSignBackgroundKey,
-      posterMargins
+    await updateAppSettings((settings) => {
+      const posterMargins = { ...settings.posterMargins };
+      delete posterMargins[key];
+      return {
+        ...settings,
+        defaultDisplayBackgroundKey:
+          settings.defaultDisplayBackgroundKey === key ? BUILTIN_DISPLAY_BACKGROUND_KEY : settings.defaultDisplayBackgroundKey,
+        /* Signs go back to the coloured border. */
+        defaultSignBackgroundKey: settings.defaultSignBackgroundKey === key ? null : settings.defaultSignBackgroundKey,
+        posterMargins
+      };
     });
     return NextResponse.json({ ok: true });
   } catch (error) {

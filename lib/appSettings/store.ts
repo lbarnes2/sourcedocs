@@ -41,9 +41,23 @@ export async function getAppSettings(): Promise<AppSettings> {
   }
 }
 
-export async function saveAppSettings(settings: AppSettings): Promise<void> {
+async function saveAppSettings(settings: AppSettings): Promise<void> {
   const body = JSON.stringify(settings, null, 2);
   if (isR2Configured()) return r2PutObjectUtf8(R2_KEY, body);
   await fs.mkdir(path.dirname(FS_PATH), { recursive: true });
   await fs.writeFile(FS_PATH, body, "utf8");
+}
+
+let lastUpdate: Promise<unknown> = Promise.resolve();
+
+/** Reads the settings, changes them and saves, one update at a time so none starts from an old copy. */
+export function updateAppSettings(change: (current: AppSettings) => AppSettings): Promise<{ before: AppSettings; settings: AppSettings }> {
+  const run = lastUpdate.then(async () => {
+    const before = await getAppSettings();
+    const settings = change(before);
+    await saveAppSettings(settings);
+    return { before, settings };
+  });
+  lastUpdate = run.catch(() => undefined);
+  return run;
 }

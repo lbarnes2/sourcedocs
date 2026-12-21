@@ -55,3 +55,9 @@ export const appSettingsSchema = z.object({
   venueFieldLabels: fieldLabelsSchema,
   roomFieldLabels: fieldLabelsSchema
 });
+
+/** One save from the Settings page: the settings to change, and what each was when the page last saw it. */
+export const appSettingsPatchSchema = z.object({
+  changes: appSettingsSchema.partial(),
+  base: z.record(z.string(), z.unknown())
+});

@@ -1,7 +1,7 @@
 import Papa from "papaparse";
 import type { ColumnMapping, GuestRecord, RawCsvRow, ValidationIssue } from "@/types";
 import { normalizeDietary, validateGuests } from "@/lib/csv/validation";
-import { looksLikeTableHeading, normalizeTableValue } from "@/lib/event/tableLabel";
+import { formatTableLabel, looksLikeTableHeading, normalizeTableValue } from "@/lib/event/tableLabel";
 
 function safeValue(row: RawCsvRow, columnName?: string): string {
   if (!columnName) return "";
@@ -23,33 +23,50 @@ function dropExtraCells(rows: RawCsvRow[]): RawCsvRow[] {
   return rows;
 }
 
-export function parseCsv(csvText: string): { headers: string[]; rows: RawCsvRow[]; raggedRows: number[] } {
+export interface ParsedCsv {
+  headers: string[];
+  rows: RawCsvRow[];
+  /** Spreadsheet row number of each entry in `rows`, counting the blank rows that were left out. */
+  rowNumbers: number[];
+  /** Spreadsheet rows with more or fewer cells than the header row. */
+  raggedRows: number[];
+}
+
+export function parseCsv(csvText: string): ParsedCsv {
+  if (!csvText.trim()) throw new Error("That file is empty.");
   const parsed = Papa.parse<RawCsvRow>(csvText, {
     header: true,
     skipEmptyLines: true,
     transformHeader: (header) => header.trim()
   });
 
-  // Rows with too many or too few cells are common in hand-edited sheets and still parse usefully.
-  const fatal = parsed.errors.filter((error) => error.type !== "FieldMismatch");
+  // Papa numbers rows after dropping blank lines, so count them again with the blank ones left in.
+  const numbers: number[] = [];
+  Papa.parse<string[]>(csvText, { delimiter: parsed.meta.delimiter, skipEmptyLines: false }).data.forEach((cells, index) => {
+    if (cells.length > 1 || cells[0] !== "") numbers.push(index + 1);
+  });
+  const rowNumbers = parsed.data.map((_, index) => numbers[index + 1] ?? index + 2);
+
+  // Rows with too many or too few cells are common in hand-edited sheets and still parse usefully, and
+  // a list with only a name column has no delimiter to find.
+  const fatal = parsed.errors.filter((error) => error.type !== "FieldMismatch" && error.code !== "UndetectableDelimiter");
   if (fatal.length) {
-    throw new Error(fatal.map((error) => error.message).join("; "));
+    const details = fatal
+      .slice(0, 3)
+      .map((error) => (typeof error.row === "number" ? `row ${rowNumbers[error.row] ?? error.row + 2}: ${error.message}` : error.message));
+    const more = fatal.length > 3 ? ` (and ${fatal.length - 3} more)` : "";
+    throw new Error(`Couldn't read that file — ${details.join("; ")}${more}.`);
   }
 
-  const headers = parsed.meta.fields ?? [];
+  const headers = (parsed.meta.fields ?? []).filter((field) => field !== "__parsed_extra");
   const raggedRows = Array.from(
     new Set(
       parsed.errors
         .filter((error) => error.type === "FieldMismatch" && typeof error.row === "number")
-        .map((error) => sheetRow(error.row as number))
+        .map((error) => rowNumbers[error.row as number])
     )
   );
-  return { headers, rows: dropExtraCells(parsed.data), raggedRows };
-}
-
-/** Spreadsheet row number for a data row (row 1 is the header line). */
-function sheetRow(index: number): number {
-  return index + 2;
+  return { headers, rows: dropExtraCells(parsed.data), rowNumbers, raggedRows };
 }
 
 function nonEmptyCells(row: RawCsvRow): string[] {
@@ -64,36 +81,52 @@ function nonEmptyCells(row: RawCsvRow): string[] {
  */
 function tableHeadingFor(
   row: RawCsvRow,
-  mapping: ColumnMapping
-): { table: string; fromTableColumn: boolean } | null {
+  mapping: ColumnMapping,
+  /** No guest has a table of their own, so tables can only come from rows like this. */
+  tablesFromHeadings: boolean
+): { table: string; bareTableCell: boolean } | null {
   const cells = nonEmptyCells(row);
   if (cells.length === 0) return null;
   const distinct = Array.from(new Set(cells));
   if (distinct.length === 1 && looksLikeTableHeading(distinct[0])) {
-    return { table: distinct[0], fromTableColumn: false };
+    return { table: distinct[0], bareTableCell: false };
   }
 
   // "Table 4" typed into the name column, perhaps with a note beside it ("10 guests").
   const nameCell = safeValue(row, mapping.name ?? mapping.firstName);
-  if (looksLikeTableHeading(nameCell)) return { table: nameCell, fromTableColumn: false };
+  if (looksLikeTableHeading(nameCell)) return { table: nameCell, bareTableCell: false };
   const name = composeName(row, mapping);
-  if (/^table\s*\d+[a-z]?$/i.test(name)) return { table: name, fromTableColumn: false };
+  if (/^table\s*\d+[a-z]?$/i.test(name)) return { table: name, bareTableCell: false };
 
   if (!name) {
     // e.g. "Table 4" | "10 guests" in other columns.
     const headingCell = cells.find(looksLikeTableHeading);
-    if (headingCell) return { table: headingCell, fromTableColumn: false };
+    // Where guests have their own table, a table with other details beside it is a guest missing their name.
+    if (headingCell && (tablesFromHeadings || !guestDetails(row, mapping, headingCell).length)) {
+      return { table: headingCell, bareTableCell: false };
+    }
     const tableValue = safeValue(row, mapping.table);
-    if (tableValue && distinct.length === 1 && distinct[0] === tableValue) {
-      return { table: tableValue, fromTableColumn: true };
+    if (tablesFromHeadings && tableValue && distinct.length === 1 && distinct[0] === tableValue) {
+      return { table: tableValue, bareTableCell: true };
     }
   }
   return null;
 }
 
+/** Meal choices and dietary requirements on a row, leaving out the cell that names the table. */
+function guestDetails(row: RawCsvRow, mapping: ColumnMapping, headingCell: string): string[] {
+  return [mapping.starter, mapping.main, mapping.dessert, mapping.dietary]
+    .map((column) => safeValue(row, column))
+    .filter((cell) => cell && cell !== headingCell);
+}
+
+function shorten(text: string): string {
+  return text.length > 80 ? `${text.slice(0, 77)}…` : text;
+}
+
 export interface NormalizeResult {
   guests: GuestRecord[];
-  /** Rows left out of the guest list (no name), reported as warnings. */
+  /** Rows left out of the guest list (no name) and headings worth checking, reported as warnings. */
   skipped: ValidationIssue[];
 }
 
@@ -103,21 +136,35 @@ export interface NormalizeResult {
  * - "Table x" heading rows, where following guests inherit the table until the next heading.
  * Rows with no name are dropped with a warning rather than blocking export.
  */
-export function normalizeRowsWithNotices(rows: RawCsvRow[], mapping: ColumnMapping): NormalizeResult {
+export function normalizeRowsWithNotices(rows: RawCsvRow[], mapping: ColumnMapping, rowNumbers?: number[]): NormalizeResult {
+  const rowNumber = (index: number) => rowNumbers?.[index] ?? index + 2;
+  const tablesFromHeadings = !rows.some((row) => {
+    const name = composeName(row, mapping);
+    return name && !looksLikeTableHeading(name) && safeValue(row, mapping.table);
+  });
   const guests: GuestRecord[] = [];
   const skipped: ValidationIssue[] = [];
   let currentTable = "";
 
   rows.forEach((row, index) => {
-    const heading = tableHeadingFor(row, mapping);
+    const heading = tableHeadingFor(row, mapping, tablesFromHeadings);
     if (heading !== null) {
       currentTable = normalizeTableValue(heading.table);
-      // A bare number in the table column is more likely a guest with no details than a heading.
-      if (heading.fromTableColumn) {
+      const left = guestDetails(row, mapping, heading.table);
+      const label = formatTableLabel(currentTable);
+      if (left.length) {
         skipped.push({
           code: "skipped_row",
           severity: "warning",
-          message: `Skipped row ${sheetRow(index)}: table ${currentTable} with no guest name.`,
+          message: `Row ${rowNumber(index)} was read as the heading for ${label}, so “${shorten(left.join(", "))}” on it was left out. If it's a guest, add their name.`,
+          rowIndex: index
+        });
+      } else if (heading.bareTableCell) {
+        // Could be a heading or a guest whose name is missing, so say how it was read.
+        skipped.push({
+          code: "skipped_row",
+          severity: "warning",
+          message: `Row ${rowNumber(index)} has no guest name, so it was read as a heading: guests below it are on ${label}. If it's a guest, add their name.`,
           rowIndex: index
         });
       }
@@ -128,11 +175,13 @@ export function normalizeRowsWithNotices(rows: RawCsvRow[], mapping: ColumnMappi
     if (!name) {
       const cells = nonEmptyCells(row);
       if (cells.length === 0) return;
-      const preview = cells.slice(0, 4).join(", ");
+      // Meals and dietary first: they're what mustn't be lost.
+      const details = guestDetails(row, mapping, "");
+      const preview = [...new Set([safeValue(row, mapping.table), ...details, ...cells])].filter(Boolean).slice(0, 6).join(", ");
       skipped.push({
         code: "skipped_row",
         severity: "warning",
-        message: `Skipped row ${sheetRow(index)}: no guest name (${preview.length > 80 ? `${preview.slice(0, 77)}…` : preview}).`,
+        message: `Skipped row ${rowNumber(index)}: no guest name (${shorten(preview)}).`,
         rowIndex: index
       });
       return;
@@ -161,8 +210,8 @@ export function normalizeRows(rows: RawCsvRow[], mapping: ColumnMapping): GuestR
   return normalizeRowsWithNotices(rows, mapping).guests;
 }
 
-export function normalizeAndValidate(rows: RawCsvRow[], mapping: ColumnMapping, raggedRows: number[] = []) {
-  const { guests, skipped } = normalizeRowsWithNotices(rows, mapping);
+export function normalizeAndValidate(rows: RawCsvRow[], mapping: ColumnMapping, raggedRows: number[] = [], rowNumbers?: number[]) {
+  const { guests, skipped } = normalizeRowsWithNotices(rows, mapping, rowNumbers);
   if (raggedRows.length) {
     const shown = raggedRows.slice(0, 10).join(", ");
     skipped.unshift({

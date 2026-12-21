@@ -122,7 +122,10 @@ export function SignPreview({
     const files = filesRef.current;
     if (next < 0 || next >= signs.length) return;
     setIndex(next);
-    if (files) void show(files, signs[next], () => filesRef.current === files).catch(() => undefined);
+    // Turning on again before this one is drawn drops it, so a slow sign can't replace a later one.
+    const wanted = signs[next];
+    const stillWanted = () => currentRef.current?.file === wanted.file && currentRef.current.pageNumber === wanted.pageNumber;
+    if (files) void show(files, wanted, () => filesRef.current === files && stillWanted()).catch(() => undefined);
   };
 
   const ratio = current ? `${current.width} / ${current.height}` : "210 / 297";

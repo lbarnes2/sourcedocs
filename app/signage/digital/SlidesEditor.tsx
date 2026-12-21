@@ -87,6 +87,7 @@ export function SlidesEditor({
 }) {
   const [order, setOrder] = useState(screen.slides);
   const [seconds, setSeconds] = useState(String(screen.slideSeconds));
+  const [secondsError, setSecondsError] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -114,6 +115,11 @@ export function SlidesEditor({
     } catch (e) {
       onError(e instanceof Error ? e.message : "Could not save the slides.");
       setOrder(screen.slides);
+      if (update.slideSeconds !== undefined) {
+        // The TV is still on the saved time, so the box mustn't say otherwise.
+        setSeconds(String(screen.slideSeconds));
+        setSecondsError(`Not saved: slides still change every ${screen.slideSeconds} seconds.`);
+      }
     } finally {
       await onSaved();
       setBusy(false);
@@ -139,10 +145,13 @@ export function SlidesEditor({
   function commitSeconds() {
     const value = Math.round(Number(seconds));
     if (!Number.isFinite(value) || value < MIN_SLIDE_SECONDS || value > MAX_SLIDE_SECONDS) {
-      onError(`Each slide can stay up for ${MIN_SLIDE_SECONDS} to ${MAX_SLIDE_SECONDS} seconds.`);
+      setSecondsError(`Each slide can stay up for ${MIN_SLIDE_SECONDS} to ${MAX_SLIDE_SECONDS} seconds.`);
       setSeconds(String(screen.slideSeconds));
       return;
     }
+    setSecondsError("");
+    // Fractions are rounded; show what's saved.
+    setSeconds(String(value));
     if (value !== screen.slideSeconds) void save({ slideSeconds: value });
   }
 
@@ -187,7 +196,7 @@ export function SlidesEditor({
         <div className="slides-toolbar">
           <Field
             label="Seconds per slide"
-            hint={order.length > 1 ? "Every TV showing these slides changes at the same moment." : "Used once there's more than one slide."}
+            hint={secondsError ? <span role="alert">{secondsError}</span> : order.length > 1 ? "Every TV showing these slides changes at the same moment." : "Used once there's more than one slide."}
           >
             <input
               type="number"
@@ -195,6 +204,7 @@ export function SlidesEditor({
               min={MIN_SLIDE_SECONDS}
               max={MAX_SLIDE_SECONDS}
               value={seconds}
+              aria-invalid={secondsError ? true : undefined}
               onChange={(e) => setSeconds(e.target.value)}
               onBlur={commitSeconds}
               onKeyDown={(e) => {

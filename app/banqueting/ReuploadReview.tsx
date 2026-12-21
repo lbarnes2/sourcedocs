@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Modal } from "@/app/components/ui";
+import { Callout, Modal } from "@/app/components/ui";
 import { formatTableLabel } from "@/lib/event/tableLabel";
 import {
   applyReupload,
@@ -13,6 +13,8 @@ import type { GuestRecord } from "@/types";
 
 const shown = (value: string) => (value.trim() ? value : "(blank)");
 const where = (guest: GuestRecord) => (guest.tableNumber.trim() ? formatTableLabel(guest.tableNumber) : "no table");
+/** Table and dietary: what's needed to tell two guests with the same name apart. */
+const about = (guest: GuestRecord) => [where(guest), guest.dietaryOriginal.trim()].filter(Boolean).join(" · ");
 
 /**
  * Review screen for a revised guest list: what the new file adds, removes and changes, with manual
@@ -81,6 +83,13 @@ export function ReuploadReview({
             : "Guests are matched by name."}
         </p>
 
+        {plan.ambiguousNames.length ? (
+          <Callout tone="warning">
+            More than one guest is called {plan.ambiguousNames.join(", ")}, and the new file doesn&apos;t show who is who. They&apos;re
+            listed as removed and added below. Use “Same person as…” to link them, or details you typed by hand will be lost.
+          </Callout>
+        ) : null}
+
         {conflicted.length ? (
           <section>
             <h3 className="subhead">Changed by you and in the new file</h3>
@@ -130,7 +139,7 @@ export function ReuploadReview({
                 <li key={guest.id} className="review-row">
                   <span className="badge badge--success">New</span>
                   <span>
-                    <strong>{guest.name}</strong> · {where(guest)}
+                    <strong>{guest.name}</strong> · {about(guest)}
                   </span>
                 </li>
               ))}
@@ -151,7 +160,7 @@ export function ReuploadReview({
                       <span className={pairedTo ? "badge" : kept ? "badge" : "badge badge--danger"}>
                         {pairedTo ? "Renamed" : kept ? "Kept" : "Removed"}
                       </span>{" "}
-                      <strong>{guest.name}</strong> · {where(guest)}
+                      <strong>{guest.name}</strong> · {about(guest)}
                     </span>
                     <span className="review-choices">
                       {!pairedTo ? (
@@ -189,7 +198,7 @@ export function ReuploadReview({
                             .filter((candidate) => candidate.id === pairedTo || !pairedAddedIds.has(candidate.id))
                             .map((candidate) => (
                               <option key={candidate.id} value={candidate.id}>
-                                {candidate.name} ({where(candidate)})
+                                {candidate.name} ({about(candidate)})
                               </option>
                             ))}
                         </select>
@@ -232,7 +241,7 @@ export function ReuploadReview({
                   plan.stillDeleted.length === 1 ? "stays" : "stay"
                 } removed (${plan.stillDeleted
                   .slice(0, 3)
-                  .map((guest) => guest.name)
+                  .map((entry) => entry.next.name)
                   .join(", ")}${plan.stillDeleted.length > 3 ? "…" : ""}).`
               : ""}
           </p>

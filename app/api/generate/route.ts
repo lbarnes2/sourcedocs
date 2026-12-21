@@ -135,11 +135,12 @@ export async function POST(request: Request) {
 
     if (mode === "preview") {
       const parsed = previewSchema.parse(payload);
-      const { rows, headers, raggedRows } = parseCsv(parsed.csvText);
+      const { rows, headers, raggedRows, rowNumbers } = parseCsv(parsed.csvText);
       const { guests, validation } = normalizeAndValidate(
         rows,
         (parsed.mapping ?? {}) as ColumnMapping,
-        raggedRows
+        raggedRows,
+        rowNumbers
       );
       return NextResponse.json({
         headers,
