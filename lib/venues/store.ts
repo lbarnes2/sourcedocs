@@ -13,7 +13,8 @@ import { withKeyLock } from "@/lib/storage/keyedLock";
 import { isR2Configured, r2DeleteObject, r2GetObjectUtf8, r2ListObjectKeys, r2PutObjectUtf8 } from "@/lib/storage/r2";
 import { migrateLegacyVenues } from "@/lib/venues/migrate";
 import { VENUE_PHOTO_KEY_PATTERN } from "@/lib/venues/photoKey";
-import type { Venue, VenueField, VenueFloorplan, VenueMapPosition, VenueMazemapAnchor, VenuePhoto, VenueRoom } from "@/types";
+import { photoAnnotationSchema } from "@/lib/validation/photoAnnotationSchemas";
+import type { PhotoAnnotation, Venue, VenueField, VenueFloorplan, VenueMapPosition, VenueMazemapAnchor, VenuePhoto, VenueRoom } from "@/types";
 
 const PREFIX = "venues/";
 const DIR = path.join(process.cwd(), "data", "venues");
@@ -33,6 +34,16 @@ function normalizeFields(raw: unknown): VenueField[] {
     }));
 }
 
+/** Spread into a photo: `annotations` only when there are some. One that can't be read is left out. */
+function annotationsOf(raw: unknown): { annotations?: PhotoAnnotation[] } {
+  if (!Array.isArray(raw)) return {};
+  const annotations = raw.flatMap((a) => {
+    const parsed = photoAnnotationSchema.safeParse(a);
+    return parsed.success ? [parsed.data] : [];
+  });
+  return annotations.length ? { annotations } : {};
+}
+
 function normalizePhotos(raw: unknown): VenuePhoto[] {
   if (!Array.isArray(raw)) return [];
   const size = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 1);
@@ -46,7 +57,8 @@ function normalizePhotos(raw: unknown): VenuePhoto[] {
         key: p.key as string,
         ...(caption ? { caption } : {}),
         width: size(p.width),
-        height: size(p.height)
+        height: size(p.height),
+        ...annotationsOf(p.annotations)
       };
     });
 }

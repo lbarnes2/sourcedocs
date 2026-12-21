@@ -87,16 +87,22 @@ function combineFields(a: VenueField[], b: VenueField[]): VenueField[] {
   ];
 }
 
-/** Both lists of photos, without repeats (a duplicated room shares its original's photos). */
+/**
+ * Both lists of photos, without repeats (a duplicated room shares its original's photos). Copies marked up
+ * differently are both kept, so nobody's annotations are lost; a copy with none gives way to one with some.
+ */
 export function combinePhotos(...lists: Array<VenuePhoto[] | undefined>): { photos?: VenuePhoto[] } {
-  const seen = new Set<string>();
-  const ids = new Set<string>();
   const photos: VenuePhoto[] = [];
+  const marks = (p: VenuePhoto) => JSON.stringify(p.annotations ?? []);
   for (const p of lists.flatMap((l) => l ?? [])) {
-    if (seen.has(p.key)) continue;
-    seen.add(p.key);
-    photos.push(ids.has(p.id) ? { ...p, id: crypto.randomUUID() } : p);
-    ids.add(p.id);
+    const copies = photos.filter((q) => q.key === p.key);
+    if (copies.length && (!p.annotations?.length || copies.some((q) => marks(q) === marks(p)))) continue;
+    const plain = copies.find((q) => !q.annotations?.length);
+    if (plain) {
+      photos[photos.indexOf(plain)] = { ...plain, annotations: p.annotations };
+      continue;
+    }
+    photos.push(photos.some((q) => q.id === p.id) ? { ...p, id: crypto.randomUUID() } : p);
   }
   return photos.length ? { photos } : {};
 }

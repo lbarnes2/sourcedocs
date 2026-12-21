@@ -8,7 +8,7 @@ Venues are shared by every tool. A venue has rooms; both carry details that aren
 Venue
   id, name, logoKey, address, phone, email, notes
   fields: { id, label, value }[]          custom details, e.g. "Fire alarm test" → "Tuesdays, 11am"
-  photos?: { id, key, caption, width, height }[]
+  photos?: { id, key, caption, width, height, annotations? }[]
   rooms: VenueRoom[]
     id, name, notes, fields, photos?
     floorplan?    Floorplans tool: the room's template (walls, doors, fixtures, version)
@@ -26,7 +26,18 @@ The first time venues are read, the older stores are brought in once (`lib/venue
 
 ## Photos
 
-Venues and rooms can each have photos (24 and 12 at most), with captions. The browser shrinks a photo to 1280 px on its longest side as a JPEG before uploading it (`lib/venues/photoFile.ts`): sharp enough for the summary print-out, around 150–300 KB each. `POST /api/venue-photos` stores it (R2 under `venue-photos/`, or `data/venue-photos/` on disk) and returns its key; the venue or room keeps the key when the venue is saved. Saving a venue deletes photos it no longer refers to (a duplicated room shares its original's photos, so they're only deleted once nothing in the venue uses them), and deleting a venue deletes its photos. Merges and combines carry photos across with the notes and details.
+Venues and rooms can each have photos, with captions. The page stops adding at 24 and 12, but merged rooms and venues can hold more and still save. The browser shrinks a photo to 1280 px on its longest side as a JPEG before uploading it (`lib/venues/photoFile.ts`): sharp enough for the summary print-out, around 150–300 KB each. `POST /api/venue-photos` stores it (R2 under `venue-photos/`, or `data/venue-photos/` on disk) and returns its key; the venue or room keeps the key when the venue is saved. Saving a venue deletes photos it no longer refers to (a duplicated room shares its original's photos, so they're only deleted once nothing in the venue uses them), and deleting a venue deletes its photos. Merges and combines carry photos across with the notes and details; if two rooms share a photo but marked it up differently, both copies are kept.
+
+### Annotations
+
+Opening a photo lets you draw on it (`app/venues/PhotoAnnotator.tsx`): freehand, circles, boxes, lines, arrows, labels and symbols, in red, black, yellow or a colour of your own. The marks are kept as `annotations` on the photo, in the photo's own pixels, so they stay editable and the image is never changed. A duplicated room gets its own copy of them.
+
+- `lib/venues/annotations.ts` turns each mark into simple shapes, which the page draws as SVG (`AnnotationLayer.tsx`) and the summary draws in the PDF (`lib/pdf/photoAnnotationsDraw.ts`). Change how a mark looks there and both follow.
+- Symbols are in `lib/venues/annotationSymbols.ts`. Don't rename or remove an id: photos already using it would lose that mark.
+- Photos print 30–36 mm tall however much is drawn on them, on purpose: a summary shouldn't become pages of photos. Marks are big by default instead, and labels and symbols have a smallest size.
+- Changes go to the page as they're made, so its unsaved-changes warnings cover them. **Done** saves the whole venue; **Cancel** puts the photo back.
+- The eraser takes away whole marks, not parts of them. One swipe undoes in one go.
+- Once an Apple Pencil touches the photo, fingers only move and zoom, so a palm leaves no marks. **Draw with finger** turns that off.
 
 ## Venue summary
 
@@ -44,6 +55,8 @@ Venues and rooms can each have photos (24 and 12 at most), with captions. The br
 With `as: "room"` the other venue becomes **one of this venue's rooms** instead (`room: "new"` or `{ roomId }` to fold it into an existing room): its notes and custom fields go onto the room, its address, phone and email become custom fields, and its venue sign pack becomes the room's pack (`keepRoomPack` keeps the existing room's own pack instead). A single room of its own is folded into the same room unless both would bring a floor plan or a sign pack; otherwise its rooms join as rooms named "<venue> – <room>". Its logo isn't kept. See `mergeVenueAsRoom` in `lib/venues/merge.ts`.
 
 Rooms keep their ids when venues merge, and plans look a room's template up by its id if its venue has gone (`findRoomSource`), so plans made from a merged venue's rooms still offer their updates.
+
+The venue page also sends its details as it loaded them (`base`), and only what differs is saved (`lib/venues/mergeEdits.ts`): a venue left open on an iPad doesn't undo what was saved from a laptop since, or delete its photos. If the same thing was changed in both places, the last save wins.
 
 Each route reads the stored venue, changes its own part and writes it back (`updateVenue`), so one tool never overwrites another's section with a stale copy.
 

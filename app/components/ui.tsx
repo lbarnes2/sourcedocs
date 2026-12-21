@@ -318,17 +318,23 @@ export function Modal({
   onClose,
   children,
   footer,
-  size
+  size,
+  onEscape
 }: {
   title: ReactNode;
   onClose: () => void;
+  /** What Escape does, when it isn't simply closing. */
+  onEscape?: () => void;
   children: ReactNode;
   footer?: ReactNode;
-  size?: "sm" | "md" | "lg" | "xl";
+  /** "full" fills the window. */
+  size?: "sm" | "md" | "lg" | "xl" | "full";
 }) {
   const titleId = useId();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const onEscapeRef = useRef(onEscape);
+  onEscapeRef.current = onEscape;
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const id = Symbol("modal");
@@ -345,7 +351,7 @@ export function Modal({
         e.preventDefault();
         // Stop here so a dialog underneath (e.g. the one that opened a picker) stays open.
         e.stopImmediatePropagation();
-        onCloseRef.current();
+        (onEscapeRef.current ?? onCloseRef.current)();
         return;
       }
       if (e.key !== "Tab" || !dialog) return;
@@ -386,7 +392,7 @@ export function Modal({
   if (typeof document === "undefined") return null;
   return createPortal(
     <div
-      className="modal-backdrop"
+      className={`modal-backdrop${size === "full" ? " modal-backdrop--full" : ""}`}
       role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();

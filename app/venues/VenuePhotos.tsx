@@ -1,24 +1,34 @@
 "use client";
 
-import { ArrowLeft, ImagePlus, Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { ArrowLeft, ImagePlus, PenLine, Trash2 } from "lucide-react";
+import { type DragEvent, useRef, useState } from "react";
 import { PHOTO_MAX_SIDE_PX, uploadVenuePhoto, venuePhotoUrl } from "@/lib/venues/photoFile";
 import type { VenuePhoto } from "@/types";
+import { AnnotationOverlay } from "./AnnotationLayer";
+import { PhotoAnnotator } from "./PhotoAnnotator";
 
 /**
  * Photos of a venue or room: thumbnails with a caption each, in print order. New photos are shrunk in the
- * browser and uploaded straight away; they're kept with the venue when it's saved.
+ * browser and uploaded straight away; they're kept with the venue when it's saved. Opening one lets you
+ * draw on it (`PhotoAnnotator`), which saves the venue when you're done.
  */
 export function VenuePhotos({
   photos,
   onChange,
+  onOpen,
+  onAnnotated,
   max,
   disabled,
   onError,
   compact
 }: {
   photos: VenuePhoto[];
-  onChange: (photos: VenuePhoto[]) => void;
+  /** Given the photos as they are when it runs, so an upload finishing doesn't undo what was changed meanwhile. */
+  onChange: (change: (photos: VenuePhoto[]) => VenuePhoto[]) => void;
+  /** A photo is about to fill the window: clear any message left over from before. */
+  onOpen: () => void;
+  /** Done was pressed on a photo: save whatever isn't yet. Any marks have already gone through `onChange`. */
+  onAnnotated: () => Promise<void>;
   max: number;
   disabled?: boolean;
   onError: (message: string) => void;
@@ -27,6 +37,7 @@ export function VenuePhotos({
 }) {
   const [uploading, setUploading] = useState<{ done: number; of: number } | null>(null);
   const [over, setOver] = useState(false);
+  const [annotatingId, setAnnotatingId] = useState<string | null>(null);
   const picker = useRef<HTMLInputElement | null>(null);
   const room = max - photos.length;
 
@@ -40,12 +51,11 @@ export function VenuePhotos({
     if (take.length < images.length) onError(`Only ${max} photos fit here, so ${images.length - take.length} weren't added.`);
     if (!take.length) return;
     setUploading({ done: 0, of: take.length });
-    let next = photos;
     const failed: string[] = [];
     for (const [i, file] of take.entries()) {
       try {
-        next = [...next, await uploadVenuePhoto(file)];
-        onChange(next);
+        const photo = await uploadVenuePhoto(file);
+        onChange((list) => [...list, photo]);
       } catch (err) {
         failed.push(err instanceof Error ? err.message : `Couldn't add ${file.name}.`);
       }
@@ -55,14 +65,21 @@ export function VenuePhotos({
     if (failed.length) onError(failed.join(" "));
   }
 
-  const set = (id: string, patch: Partial<VenuePhoto>) => onChange(photos.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  const set = (id: string, patch: Partial<VenuePhoto>) => onChange((list) => list.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  function open(id: string) {
+    onOpen();
+    setAnnotatingId(id);
+  }
+  /** Not over the annotator, which React counts as inside this though it covers the window. */
+  const onThis = (e: DragEvent) => e.currentTarget.contains(e.target as Node);
   const busy = disabled || uploading != null;
+  const annotating = photos.find((p) => p.id === annotatingId);
 
   return (
     <div
       className={`venue-photos${compact ? " venue-photos--compact" : ""}${over ? " venue-photos--over" : ""}`}
       onDragOver={(e) => {
-        if (busy || !e.dataTransfer.types.includes("Files")) return;
+        if (busy || !onThis(e) || !e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
         setOver(true);
       }}
@@ -70,7 +87,7 @@ export function VenuePhotos({
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
       }}
       onDrop={(e) => {
-        if (!e.dataTransfer.types.includes("Files")) return;
+        if (!onThis(e) || !e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
         setOver(false);
         if (!busy) void add([...e.dataTransfer.files]);
@@ -80,9 +97,17 @@ export function VenuePhotos({
         <ul className="venue-photo-grid">
           {photos.map((photo, i) => (
             <li key={photo.id} className="venue-photo">
-              <a className="venue-photo-img" href={venuePhotoUrl(photo.key)} target="_blank" rel="noreferrer" title="Open full size">
+              <button
+                type="button"
+                className="venue-photo-img"
+                disabled={disabled}
+                title="Open to look closer or draw on it"
+                aria-label={`Open photo ${i + 1} to annotate`}
+                onClick={() => open(photo.id)}
+              >
                 <img src={venuePhotoUrl(photo.key)} alt={photo.caption ?? ""} loading="lazy" />
-              </a>
+                <AnnotationOverlay photo={photo} />
+              </button>
               <input
                 className="venue-photo-caption"
                 value={photo.caption ?? ""}
@@ -92,13 +117,23 @@ export function VenuePhotos({
                 onChange={(e) => set(photo.id, { caption: e.target.value })}
               />
               <span className="venue-photo-actions">
+                <button
+                  type="button"
+                  className="icon-btn icon-btn--sm"
+                  title="Annotate"
+                  aria-label={`Annotate photo ${i + 1}`}
+                  disabled={disabled}
+                  onClick={() => open(photo.id)}
+                >
+                  <PenLine size={13} />
+                </button>
                 {i > 0 ? (
                   <button
                     type="button"
                     className="icon-btn icon-btn--sm"
                     title="Move earlier"
                     aria-label={`Move photo ${i + 1} earlier`}
-                    onClick={() => onChange([...photos.slice(0, i - 1), photo, photos[i - 1], ...photos.slice(i + 1)])}
+                    onClick={() => onChange((list) => (list[i]?.id === photo.id ? [...list.slice(0, i - 1), photo, list[i - 1], ...list.slice(i + 1)] : list))}
                   >
                     <ArrowLeft size={13} />
                   </button>
@@ -108,7 +143,7 @@ export function VenuePhotos({
                   className="icon-btn icon-btn--sm btn-danger"
                   title="Remove photo"
                   aria-label={`Remove photo ${i + 1}`}
-                  onClick={() => onChange(photos.filter((p) => p.id !== photo.id))}
+                  onClick={() => onChange((list) => list.filter((p) => p.id !== photo.id))}
                 >
                   <Trash2 size={13} />
                 </button>
@@ -138,10 +173,21 @@ export function VenuePhotos({
           {room <= 0
             ? `${max} photos is the most a ${compact ? "room" : "venue"} can have.`
             : photos.length
-              ? "Or drop images here. They print in this order on the venue summary."
+              ? "Or drop images here. Tap a photo to draw on it. They print small on the venue summary, so big, simple marks and a caption work best."
               : `Or drop images here. They're shrunk to ${PHOTO_MAX_SIDE_PX} px before upload.`}
         </span>
       </div>
+      {annotating ? (
+        <PhotoAnnotator
+          key={annotating.id}
+          photo={annotating}
+          saving={Boolean(disabled)}
+          onChange={(patch) => set(annotating.id, patch)}
+          onClose={() => setAnnotatingId(null)}
+          // Closed either way: if saving fails the page says so, and still has the changes.
+          onDone={() => void onAnnotated().finally(() => setAnnotatingId(null))}
+        />
+      ) : null}
     </div>
   );
 }

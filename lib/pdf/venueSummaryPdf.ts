@@ -20,6 +20,7 @@ import { floorplanVenueOf, templateOf } from "@/lib/floorplans/venueRooms";
 import { renderFloorplanDocumentPdf } from "@/lib/pdf/floorplanDocumentRender";
 import { fitTextToFont, titleFontFor } from "@/lib/pdf/fontText";
 import { embedRasterBytes } from "@/lib/pdf/imageFormat";
+import { drawPhotoAnnotations } from "@/lib/pdf/photoAnnotationsDraw";
 import type { FloorplanCanvasObject, FloorplanRoomObject, Venue, VenueField, VenuePhoto, VenueRoom } from "@/types";
 
 const mm = (v: number) => (v * 72) / 25.4;
@@ -318,6 +319,7 @@ function photoRows(photos: LoadedPhoto[], x: number, width: number, targetH: num
         for (const p of items) {
           const w = h * ratio(p);
           page.drawImage(p.image, { x: px, y: top - h, width: w, height: h });
+          drawPhotoAnnotations(page, p.photo, { x: px, top, w, h }, fonts.bold);
           page.drawRectangle({ x: px, y: top - h, width: w, height: h, borderColor: C.rule, borderWidth: 0.5 });
           const caption = p.photo.caption?.trim();
           if (caption) {
