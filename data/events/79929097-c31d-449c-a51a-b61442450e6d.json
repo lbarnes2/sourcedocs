@@ -1,0 +1,19 @@
+{
+  "name": "Good Food Conference",
+  "number": "1111",
+  "date": "2026-11-28",
+  "venueId": "afafe14c-d851-4454-a59c-bd18ce1dc6a4",
+  "roomIds": [
+    "cc8f236d-e662-41e4-9808-8bbfbbffc15b"
+  ],
+  "links": [
+    {
+      "kind": "floorplan",
+      "id": "fa91304e-7c0d-40cb-91ee-af603fe54301",
+      "name": "Good Food Conference"
+    }
+  ],
+  "id": "79929097-c31d-449c-a51a-b61442450e6d",
+  "createdAt": "2026-12-21T17:13:03.716Z",
+  "updatedAt": "2026-12-21T17:14:22.842Z"
+}

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Download, MonitorPlay, Plus, Signpost, X } from "lucide-react";
+import { CalendarDays, Download, MonitorPlay, Plus, Signpost, X } from "lucide-react";
 import { ArrowSymbolPicker } from "./ArrowSymbolPicker";
 import { TITLE_BREAK_HINT, TitleInput } from "./TitleInput";
 import { titleOnOneLine } from "@/lib/signage/titleText";
@@ -32,7 +32,12 @@ import { downloadBlob, downloadPdfBlobAsPngs, downloadPdfBlobsAsPngZip } from "@
 import * as limits from "@/lib/validation/limits";
 import { labelForArrow } from "@/lib/signage/arrowOptions";
 import { SIGNAGE_LOGO_NONE_SENTINEL } from "@/lib/signage/logoSelection";
+import { fetchEvent } from "@/lib/events/client";
+import { eventDateText } from "@/lib/events/date";
+import { eventPlace } from "@/lib/events/place";
+import { fetchVenues } from "@/lib/venues/client";
 import type {
+  EventRecord,
   PaperSize,
   SignageArrowDirection,
   SignageDualEventArrangement,
@@ -204,6 +209,8 @@ export default function SignagePage() {
   const [packsFailed, setPacksFailed] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  /** The event these signs were started from. */
+  const [event, setEvent] = useState<EventRecord | null>(null);
   const [busy, setBusy] = useState(false);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -310,13 +317,46 @@ export default function SignagePage() {
 
   const [didInitialPick, setDidInitialPick] = useState(false);
   useEffect(() => {
-    if (loading || didInitialPick || !profiles.length) return;
+    if (loading || didInitialPick) return;
+    const params = new URLSearchParams(window.location.search);
+    const eventId = params.get("event");
+    if (!profiles.length && !eventId) return;
     setDidInitialPick(true);
+    if (params.get("tab") === "single") setTab("single");
     // The Venues page links here with ?venue=<id> to print that venue's pack.
-    const wanted = new URLSearchParams(window.location.search).get("venue");
-    selectProfile(profiles.find((p) => p.id === wanted)?.id ?? profiles[0].id);
+    const wanted = profiles.find((p) => p.id === params.get("venue"));
+    if (eventId) void startFromEvent(eventId, wanted?.id);
+    else selectProfile((wanted ?? profiles[0]).id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, didInitialPick, profiles]);
+
+  /** An event's page links here with ?event=<id>: fill in both kinds of sign with its details. */
+  async function startFromEvent(eventId: string, packId?: string) {
+    try {
+      const [found, venues] = await Promise.all([fetchEvent(eventId), fetchVenues()]);
+      const place = eventPlace(found, venues);
+      const date = eventDateText(found);
+      const logoKey = found.clientLogoKey ?? "";
+      setEvent(found);
+      setPackEventName(found.name);
+      setPackEventDate(date);
+      setPackClientKey(logoKey);
+      setAdhocEventName(found.name);
+      setAdhocEventDate(date);
+      setAdhocClientKey(logoKey);
+      if (place) {
+        setAdhocVenueKey(place.venue.logoKey ?? "");
+        setAdhocVenueLine(place.venue.name.slice(0, limits.MAX_SIGNAGE_VENUE_LABEL_CHARS));
+        if (place.rooms.length === 1) setAdhocSubVenueLine(place.rooms[0].name.slice(0, limits.MAX_SIGNAGE_VENUE_LABEL_CHARS));
+      }
+      // Its first room's pack, or the venue's own. Never some other venue's: that would print the wrong signs.
+      const ids = place ? [...place.rooms.map((r) => `${place.venue.id}/${r.id}`), place.venue.id] : [];
+      const pack = packId ?? ids.find((id) => profiles.some((p) => p.id === id));
+      if (pack) selectProfile(pack);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load the event.");
+    }
+  }
 
   function selectProfile(id: string) {
     const p = profiles.find((x) => x.id === id);
@@ -952,6 +992,19 @@ export default function SignagePage() {
           </>
         }
       />
+
+      {event ? (
+        <div className="event-bar">
+          <CalendarDays size={14} aria-hidden />
+          <span>
+            Filled in from{" "}
+            <Link className="text-link" href={`/events/${encodeURIComponent(event.id)}`}>
+              {event.name}
+            </Link>
+            . Signs aren&apos;t saved: come back from the event to print them again.
+          </span>
+        </div>
+      ) : null}
 
       {/* Errors float bottom-right, as on the other tools, so they are seen wherever the page is scrolled. */}
       <Toasts>

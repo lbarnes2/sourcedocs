@@ -64,7 +64,8 @@ export function useLeaveGuard(dirty: boolean, message: string, options: LeaveGua
       if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
       const url = new URL(link.href, window.location.href);
       if (url.origin !== window.location.origin) return;
-      if (url.pathname === window.location.pathname && url.search === window.location.search) return;
+      // The same page keeps its state, even when its address says which document is open.
+      if (url.pathname === window.location.pathname) return;
       // Ahead of the link's own handler, so it doesn't navigate.
       e.preventDefault();
       e.stopPropagation();

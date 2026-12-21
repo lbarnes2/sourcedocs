@@ -1,4 +1,5 @@
 import { listBuffetMenusUsingLogoKey, replaceVenueLogoKeyInAllBuffetMenus } from "@/lib/buffetMenu/savedR2";
+import { listEvents, updateEvent } from "@/lib/events/store";
 import {
   listFloorplanLogoUsage,
   replaceClientLogoKeyInAllFloorplans,
@@ -29,6 +30,9 @@ export async function replaceClientLogoKeyAfterRename(oldKey: string, newKey: st
       await updateVenue(v.id, (venue) => ({ ...swap(venue), rooms: venue.rooms.map(swap) }));
     }
   }
+  for (const e of await listEvents()) {
+    if (e.clientLogoKey === oldKey) await updateEvent(e.id, (event) => ({ ...event, clientLogoKey: newKey }));
+  }
   await replaceClientLogoKeyInAllProjects(oldKey, newKey);
   await replaceClientLogoKeyInAllFloorplans(oldKey, newKey);
 }
@@ -37,11 +41,12 @@ export async function replaceClientLogoKeyAfterRename(oldKey: string, newKey: st
 export async function findLogoKeyReferences(key: string): Promise<string[]> {
   const refs: string[] = [];
   // Each kind of saved item is read side by side rather than one after another.
-  const [venues, projects, floorplans, buffetMenus] = await Promise.all([
+  const [venues, projects, floorplans, buffetMenus, events] = await Promise.all([
     listVenues(),
     listProjectLogoUsage(),
     listFloorplanLogoUsage(),
-    listBuffetMenusUsingLogoKey(key)
+    listBuffetMenusUsingLogoKey(key),
+    listEvents()
   ]);
   for (const v of venues) {
     if (v.logoKey === key || v.signage?.clientLogoKey === key) refs.push(`Venue “${v.name}”`);
@@ -56,5 +61,6 @@ export async function findLogoKeyReferences(key: string): Promise<string[]> {
     if (item.venueKey === key || item.clientKey === key) refs.push(`Floorplan “${item.name}”`);
   }
   for (const name of buffetMenus) refs.push(`Buffet menu “${name}”`);
+  for (const e of events) if (e.clientLogoKey === key) refs.push(`Event “${e.name}”`);
   return refs;
 }

@@ -20,6 +20,8 @@ import { MAX_BAR_FOOTER_NOTE_CHARS, MAX_BAR_HEADING_CHARS, MAX_BAR_SAVED_NAME_CH
 import type { AppSettings } from "@/types/appSettings";
 import type { BarMenuSavedFile, BarMenuSelection, BarProductBank, PrintableBarMenu } from "@/types/barMenu";
 import { useLeaveGuard } from "@/app/components/useLeaveGuard";
+import { EventBar } from "@/app/events/EventBar";
+import { useEventLink } from "@/app/events/useEventLink";
 
 type BackgroundItem = { key: string; label: string; assetUrl: string };
 type SavedListItem = { id: string; name: string; savedAt: string; tierName: string };
@@ -284,6 +286,7 @@ export default function BarMenuPage() {
       setCleanSnapshot(snapshotOf(toSave, name));
       setChanges([]);
       setSavedNotice(`Saved ${new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`);
+      await eventLink.saved(data.id, name.trim() || UNTITLED);
       await refreshSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Save failed.");
@@ -311,6 +314,7 @@ export default function BarMenuPage() {
         footerNote: doc.footerNote,
         displayBackgroundKey: doc.displayBackgroundKey
       };
+      eventLink.setPending(null);
       setBank(latest);
       setSelection(loaded);
       setName(doc.name);
@@ -344,6 +348,7 @@ export default function BarMenuPage() {
 
   const newMenu = () => {
     if (dirty && !window.confirm("You have unsaved changes to this menu. Start a new one anyway?")) return;
+    eventLink.setPending(null);
     const fresh = emptySelection(b.tiers[0]?.id ?? "");
     setSelection(fresh);
     setName(UNTITLED);
@@ -352,6 +357,16 @@ export default function BarMenuPage() {
     setSavedNotice("");
     setCleanSnapshot(snapshotOf(fresh, UNTITLED));
   };
+
+  const eventLink = useEventLink("barMenu", savedId, {
+    // Loading the product bank resets the menu, so wait for it.
+    ready: bank !== null,
+    open,
+    start: (event) => {
+      setName(event.name);
+      setCleanSnapshot(snapshotOf(selection, event.name));
+    }
+  });
 
   const togglePortion = (categoryId: string, portionId: string, on: boolean) =>
     setSelection((s) => {
@@ -397,6 +412,8 @@ export default function BarMenuPage() {
         }
       />
       {dirty || savedNotice ? <p className="text-muted header-note">{dirty ? "Unsaved changes." : `${savedNotice}.`}</p> : null}
+
+      <EventBar link={eventLink} docName={name.trim() || UNTITLED} details={() => (name.trim() === UNTITLED ? {} : { name })} />
 
       {savedOpen ? (
         <Modal title="Saved bar menus" onClose={() => setSavedOpen(false)}>

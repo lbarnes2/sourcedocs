@@ -44,6 +44,9 @@ import {
 import type { AppSettings } from "@/types/appSettings";
 import type { BuffetMenuItem, BuffetMenuSettings } from "@/types/buffetMenu";
 import { useLeaveGuard } from "@/app/components/useLeaveGuard";
+import { EventBar } from "@/app/events/EventBar";
+import { useEventLink } from "@/app/events/useEventLink";
+import { fetchVenue } from "@/lib/venues/client";
 
 type BackgroundItem = { key: string; label: string; assetUrl: string };
 
@@ -615,6 +618,7 @@ export default function BuffetMenuPage() {
       setSavedId(j.id);
       setCleanSnapshot(snapshotOf(store, savedName, venueLogoKey, displayBackgroundKey));
       setSavedNotice(`Saved ${new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`);
+      await eventLink.saved(j.id, savedName.trim() || "Untitled menu");
       await refreshSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Save failed.");
@@ -631,6 +635,7 @@ export default function BuffetMenuPage() {
       const res = await fetch(`/api/buffet-menu/saved/${encodeURIComponent(id)}`);
       if (!res.ok) throw new Error(await readResponseError(res, "Could not load."));
       const doc = (await res.json()) as import("@/types/buffetMenu").BuffetMenuSavedFile;
+      eventLink.setPending(null);
       setSavedName(doc.name);
       setSavedId(id);
       setVenueLogoKey(doc.venueLogoKey || "");
@@ -666,6 +671,7 @@ export default function BuffetMenuPage() {
 
   const newMenu = () => {
     if (dirty && !window.confirm("You have unsaved changes to this menu. Start a new one anyway?")) return;
+    eventLink.setPending(null);
     setSavedId(null);
     setStore(createEmptyMenuStore());
     setSavedName("Untitled menu");
@@ -674,6 +680,18 @@ export default function BuffetMenuPage() {
     setCleanSnapshot(snapshotOf(createEmptyMenuStore(), "Untitled menu", "", ""));
     setSavedNotice("");
   };
+
+  const eventLink = useEventLink("buffetMenu", savedId, {
+    open: loadSaved,
+    start: async (event) => {
+      // Named after the event, with its venue's logo.
+      const venue = event.venueId ? await fetchVenue(event.venueId).catch(() => null) : null;
+      const logoKey = venue?.logoKey ?? "";
+      setSavedName(event.name);
+      setVenueLogoKey(logoKey);
+      setCleanSnapshot(snapshotOf(createEmptyMenuStore(), event.name, logoKey, ""));
+    }
+  });
 
   const dirty = snapshotOf(store, savedName, venueLogoKey, displayBackgroundKey) !== cleanSnapshot;
   useEffect(() => {
@@ -737,6 +755,8 @@ export default function BuffetMenuPage() {
       {dirty || savedNotice ? (
         <p className="text-muted header-note">{dirty ? "Unsaved changes." : `${savedNotice}.`}</p>
       ) : null}
+
+      <EventBar link={eventLink} docName={savedName.trim() || "Untitled menu"} details={() => (savedName.trim() === "Untitled menu" ? {} : { name: savedName })} />
 
       {savedOpen ? (
         <Modal title="Saved menus" onClose={() => setSavedOpen(false)}>
