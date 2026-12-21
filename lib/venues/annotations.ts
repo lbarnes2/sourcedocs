@@ -344,6 +344,20 @@ function distanceToMark(a: PhotoAnnotation, p: Point, measure: MeasureText): num
   return Math.hypot(Math.max(b.x - p.x, 0, p.x - b.x - b.w), Math.max(b.y - p.y, 0, p.y - b.y - b.h));
 }
 
+/** Whether `p` is within `reach` of what's drawn (not just inside a circle or box). */
+function touches(a: PhotoAnnotation, p: Point, reach: number, sizes: ReturnType<typeof annotationSizes>, measure: MeasureText): boolean {
+  const half = a.type === "text" || a.type === "symbol" ? 0 : (a.thick ? sizes.thickStroke : sizes.stroke) / 2;
+  return distanceToMark(a, p, measure) <= reach + half;
+}
+
+/** Every mark an eraser touches going from one point to the next, however far apart a quick swipe leaves them. */
+export function annotationsAlong(list: PhotoAnnotation[], from: Point, to: Point, reach: number, photo: Photo, measure: MeasureText): PhotoAnnotation[] {
+  const sizes = annotationSizes(photo);
+  const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / Math.max(reach, 1)));
+  const path = Array.from({ length: steps + 1 }, (_, i) => ({ x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps }));
+  return list.filter((a) => path.some((p) => touches(a, p, reach, sizes, measure)));
+}
+
 /**
  * The mark at a point, topmost first: one whose line is within `reach`, or failing that one whose inside
  * it is (the selected one first), so a mark drawn inside a circle can still be picked.
@@ -351,10 +365,7 @@ function distanceToMark(a: PhotoAnnotation, p: Point, measure: MeasureText): num
 export function annotationAt(list: PhotoAnnotation[], p: Point, reach: number, photo: Photo, measure: MeasureText, selectedId?: string | null): PhotoAnnotation | null {
   const sizes = annotationSizes(photo);
   const topFirst = [...list].reverse();
-  const near = topFirst.find((a) => {
-    const half = a.type === "text" || a.type === "symbol" ? 0 : ("thick" in a && a.thick ? sizes.thickStroke : sizes.stroke) / 2;
-    return distanceToMark(a, p, measure) <= reach + half;
-  });
+  const near = topFirst.find((a) => touches(a, p, reach, sizes, measure));
   if (near) return near;
   const inside = topFirst.filter((a) => {
     if (a.type !== "ellipse" && a.type !== "rect") return false;

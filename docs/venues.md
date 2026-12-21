@@ -36,6 +36,7 @@ Opening a photo lets you draw on it (`app/venues/PhotoAnnotator.tsx`): freehand,
 - Symbols are in `lib/venues/annotationSymbols.ts`. Don't rename or remove an id: photos already using it would lose that mark.
 - Photos print 30–36 mm tall however much is drawn on them, on purpose: a summary shouldn't become pages of photos. Marks are big by default instead, and labels and symbols have a smallest size.
 - Changes go to the page as they're made, so its unsaved-changes warnings cover them. **Done** saves the whole venue; **Cancel** puts the photo back.
+- The eraser takes away whole marks, not parts of them. One swipe undoes in one go.
 - Once an Apple Pencil touches the photo, fingers only move and zoom, so a palm leaves no marks. **Draw with finger** turns that off.
 
 ## Venue summary

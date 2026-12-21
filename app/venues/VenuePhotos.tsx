@@ -15,6 +15,7 @@ import { PhotoAnnotator } from "./PhotoAnnotator";
 export function VenuePhotos({
   photos,
   onChange,
+  onOpen,
   onAnnotated,
   max,
   disabled,
@@ -23,6 +24,8 @@ export function VenuePhotos({
 }: {
   photos: VenuePhoto[];
   onChange: (photos: VenuePhoto[]) => void;
+  /** A photo is about to fill the window: clear any message left over from before. */
+  onOpen: () => void;
   /** A photo was marked up and Done pressed: save now. The changes have already gone through `onChange`. */
   onAnnotated: () => Promise<void>;
   max: number;
@@ -66,6 +69,10 @@ export function VenuePhotos({
   }
 
   const set = (id: string, patch: Partial<VenuePhoto>) => onChange(photos.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  function open(id: string) {
+    onOpen();
+    setAnnotatingId(id);
+  }
   const busy = disabled || uploading != null;
   const annotating = photos.find((p) => p.id === annotatingId);
 
@@ -97,7 +104,7 @@ export function VenuePhotos({
                 disabled={disabled}
                 title="Open to look closer or draw on it"
                 aria-label={`Open photo ${i + 1} to annotate`}
-                onClick={() => setAnnotatingId(photo.id)}
+                onClick={() => open(photo.id)}
               >
                 <img src={venuePhotoUrl(photo.key)} alt={photo.caption ?? ""} loading="lazy" />
                 <AnnotationOverlay photo={photo} />
@@ -117,7 +124,7 @@ export function VenuePhotos({
                   title="Annotate"
                   aria-label={`Annotate photo ${i + 1}`}
                   disabled={disabled}
-                  onClick={() => setAnnotatingId(photo.id)}
+                  onClick={() => open(photo.id)}
                 >
                   <PenLine size={13} />
                 </button>

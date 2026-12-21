@@ -239,6 +239,11 @@ export default function VenueDetailPage() {
     }
   }
 
+  function clearMessages() {
+    setNotice("");
+    setError("");
+  }
+
   /** Done on a photo's annotations saves the venue, so they aren't lost if the tab is closed on a site visit. */
   async function saveAnnotations() {
     if (await save()) return;
@@ -649,6 +654,7 @@ export default function VenueDetailPage() {
             <VenuePhotos
               photos={draft.photos ?? []}
               onChange={(photos) => set({ photos })}
+              onOpen={clearMessages}
               onAnnotated={saveAnnotations}
               max={MAX_VENUE_PHOTOS}
               disabled={busy}
@@ -858,6 +864,7 @@ export default function VenueDetailPage() {
                         compact
                         photos={room.photos ?? []}
                         onChange={(photos) => setRoom(room.id, { photos })}
+                        onOpen={clearMessages}
                         onAnnotated={saveAnnotations}
                         max={MAX_ROOM_PHOTOS}
                         disabled={busy}

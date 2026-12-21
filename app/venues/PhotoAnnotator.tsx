@@ -1,6 +1,6 @@
 "use client";
 
-import { Circle, Minus, MousePointer2, MoveUpRight, PenLine, Plus, Redo2, Square, Sticker, Trash2, Type, Undo2 } from "lucide-react";
+import { Circle, Eraser, Minus, MousePointer2, MoveUpRight, PenLine, Plus, Redo2, Square, Sticker, Trash2, Type, Undo2 } from "lucide-react";
 import { type PointerEvent as ReactPointerEvent, createElement, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Modal } from "@/app/components/ui";
@@ -14,6 +14,7 @@ import {
   annotationBox,
   annotationHandles,
   annotationSizes,
+  annotationsAlong,
   boxBetween,
   constrain,
   contrastColor,
@@ -27,11 +28,12 @@ import { venuePhotoUrl } from "@/lib/venues/photoFile";
 import type { PhotoAnnotation, VenuePhoto } from "@/types";
 import { AnnotationMark, useMeasureText } from "./AnnotationLayer";
 
-type Tool = "select" | "pen" | "ellipse" | "rect" | "arrow" | "line" | "text" | "symbol";
+type Tool = "select" | "pen" | "erase" | "ellipse" | "rect" | "arrow" | "line" | "text" | "symbol";
 
 const TOOLS: Array<{ id: Tool; label: string; Icon: typeof Circle }> = [
   { id: "select", label: "Select", Icon: MousePointer2 },
   { id: "pen", label: "Draw", Icon: PenLine },
+  { id: "erase", label: "Erase", Icon: Eraser },
   { id: "ellipse", label: "Circle", Icon: Circle },
   { id: "rect", label: "Box", Icon: Square },
   { id: "arrow", label: "Arrow", Icon: MoveUpRight },
@@ -43,6 +45,7 @@ const TOOLS: Array<{ id: Tool; label: string; Icon: typeof Circle }> = [
 const HINTS: Record<Tool, string> = {
   select: "Tap a mark to move, resize or recolour it.",
   pen: "Draw on the photo.",
+  erase: "Swipe over marks to rub them out.",
   ellipse: "Drag around something to circle it.",
   rect: "Drag to draw a box.",
   arrow: "Drag towards what you're pointing at.",
@@ -55,6 +58,7 @@ type Gesture = { pointerId: number; from: Point; client: Point; moved: boolean }
   | { kind: "pen"; points: Point[] }
   | { kind: "shape"; type: "ellipse" | "rect" | "line" | "arrow" }
   | { kind: "label" }
+  | { kind: "erase"; last: Point; reach: number; ids: Set<string> }
   | { kind: "move"; original: PhotoAnnotation; wasSelected: boolean }
   | { kind: "resize"; original: PhotoAnnotation; handle: HandleId; grab: Point }
   | { kind: "pan"; view: View }
@@ -105,6 +109,8 @@ export function PhotoAnnotator({
   const [pencilOnly, setPencilOnly] = useState(remembered.pencilOnly);
   /** The mark being drawn, moved or resized, until the pointer lifts. */
   const [live, setLive] = useState<PhotoAnnotation | null>(null);
+  /** Marks the eraser has touched, gone for good when the pointer lifts. */
+  const [erased, setErased] = useState<ReadonlySet<string>>(new Set());
   const [ghost, setGhost] = useState<{ symbol: AnnotationSymbolId; x: number; y: number } | null>(null);
   const [stage, setStage] = useState({ w: 0, h: 0 });
   const [view, setView] = useState<View>({ zoom: 1, x: photo.width / 2, y: photo.height / 2 });
@@ -289,6 +295,15 @@ export function PhotoAnnotator({
   function dropGesture() {
     gesture.current = null;
     setLiveMark(null);
+    setErased(new Set());
+  }
+
+  function eraseTo(g: Extract<Gesture, { kind: "erase" }>, p: Point) {
+    const touched = annotationsAlong(list, g.last, p, g.reach, photo, measure);
+    g.last = p;
+    if (!touched.some((a) => !g.ids.has(a.id))) return;
+    for (const a of touched) g.ids.add(a.id);
+    setErased(new Set(g.ids));
   }
 
   function shapeBetween(type: "ellipse" | "rect" | "line" | "arrow", from: Point, to: Point, id: string): PhotoAnnotation {
@@ -352,6 +367,14 @@ export function PhotoAnnotator({
         : { ...start, kind: "pan", view: seen };
       return;
     }
+    if (tool === "erase") {
+      const last = toPhoto(client);
+      const g: Extract<Gesture, { kind: "erase" }> = { ...start, kind: "erase", last, reach: (e.pointerType === "touch" ? 14 : 8) / k, ids: new Set() };
+      gesture.current = g;
+      // Straight away, so a tap rubs out too.
+      eraseTo(g, last);
+      return;
+    }
     if (full) return;
     if (tool === "pen") {
       gesture.current = { ...start, kind: "pen", points: [start.from] };
@@ -381,7 +404,7 @@ export function PhotoAnnotator({
     if (!g.moved) {
       // A tap is never perfectly still.
       const slack = e.pointerType === "touch" ? 8 : 4;
-      if (g.kind !== "pen" && Math.hypot(client.x - g.client.x, client.y - g.client.y) < slack) return;
+      if (g.kind !== "pen" && g.kind !== "erase" && Math.hypot(client.x - g.client.x, client.y - g.client.y) < slack) return;
       g.moved = true;
     }
     if (g.kind === "pen") {
@@ -389,6 +412,8 @@ export function PhotoAnnotator({
       for (const ev of events.length ? events : [e.nativeEvent]) g.points.push(toPhoto({ x: ev.clientX, y: ev.clientY }, true));
       const mark = liveRef.current;
       if (mark?.type === "pen") setLiveMark({ ...mark, points: g.points.flatMap((p) => [p.x, p.y]) });
+    } else if (g.kind === "erase") {
+      eraseTo(g, toPhoto(client));
     } else if (g.kind === "shape") {
       const p = toPhoto(client, true);
       const to = e.shiftKey ? constrain(g.from, p, g.type === "line" || g.type === "arrow") : p;
@@ -416,6 +441,8 @@ export function PhotoAnnotator({
     dropGesture();
     if (g.kind === "pen" && mark?.type === "pen") {
       add({ ...mark, points: simplifyStroke(g.points, photo) });
+    } else if (g.kind === "erase") {
+      if (g.ids.size) commit(list.filter((a) => !g.ids.has(a.id)));
     } else if (g.kind === "shape") {
       const box = mark ? annotationBox(mark, measure) : null;
       if (mark && box && Math.max(box.w, box.h) >= sizes.smallest) add(mark);
@@ -683,7 +710,7 @@ export function PhotoAnnotator({
               <g transform={`translate(${offset.x} ${offset.y}) scale(${k})`}>
                 <image href={venuePhotoUrl(photo.key)} width={photo.width} height={photo.height} preserveAspectRatio="none" />
                 <g clipPath="url(#annotator-photo)">
-                  {shown.map((a) =>
+                  {shown.filter((a) => !erased.has(a.id)).map((a) =>
                     hasText(a) ? (
                       <AnnotationMark key={a.id} annotation={a} width={photo.width} height={photo.height} measure={measure} />
                     ) : (

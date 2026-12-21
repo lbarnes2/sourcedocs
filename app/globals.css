@@ -6006,6 +6006,11 @@ button.annotator-symbol {
   gap: 6px;
 }
 
+/* Clear of Cancel and Done. */
+body:has(.annotator) .toast-stack {
+  bottom: 84px;
+}
+
 .annotator-ghost {
   position: fixed;
   z-index: 1;
