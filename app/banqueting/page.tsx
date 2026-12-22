@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Papa from "papaparse";
-import { Download, FileSpreadsheet, FolderOpen, Plus, Save, Trash2, X } from "lucide-react";
+import { Download, FilePlus, FileSpreadsheet, FolderOpen, Plus, Save, Trash2, X } from "lucide-react";
 import { MenuCardEditor, emptyMenuCardLayout } from "@/app/banqueting/MenuCardEditor";
 import { PreviewPanel } from "@/app/banqueting/PreviewPanel";
 import { ReuploadReview } from "@/app/banqueting/ReuploadReview";
@@ -24,6 +24,10 @@ import {
 } from "@/app/components/ui";
 import { autoDetectMapping, canonicalColumns, getRequiredMappingIssues } from "@/lib/csv/mapping";
 import { excelFileToCsvText, isExcelFile } from "@/lib/csv/excelToCsv";
+import { readTextFile } from "@/lib/csv/readTextFile";
+import { toTitleCaseName } from "@/lib/event/titleCase";
+import { fileSlug } from "@/lib/fileNames";
+import { NumericInput } from "@/app/floorplans/NumericInput";
 import { normalizeDietary, validateGuests } from "@/lib/csv/validation";
 import {
   defaultFloorplanSettings,
@@ -109,13 +113,6 @@ const DOCUMENT_IMAGE_BASENAMES: Record<DocumentType, string> = {
   floorplan: "floorplan"
 };
 
-/** Whole-number input that tolerates an empty box while typing and stays inside the allowed range. */
-function clampInt(raw: string, min: number, max: number): number {
-  const value = Math.round(Number(raw));
-  if (!Number.isFinite(value)) return min;
-  return Math.max(min, Math.min(max, value));
-}
-
 function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -126,7 +123,7 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 }
 
 function exportBaseName(input: string): string {
-  return input.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "event-docs";
+  return fileSlug(input) || "event-docs";
 }
 
 function logoAssetUrl(kind: "client" | "venue", key: string): string {
@@ -227,6 +224,8 @@ export default function HomePage() {
   } | null>(null);
   /** Last-minute edits: show one table at a time (null = everyone). */
   const [tableFilter, setTableFilter] = useState<string | null>(null);
+  /** The guest whose row is being typed in: it stays in view when their table no longer matches the filter. */
+  const [editingGuestId, setEditingGuestId] = useState<string | null>(null);
   const [seatsPerTable, setSeatsPerTable] = useState<number | null>(null);
   const [issues, setIssues] = useState<Array<{ severity: string; message: string; code?: string }>>([]);
   const [error, setError] = useState("");
@@ -366,6 +365,8 @@ export default function HomePage() {
 
   useEffect(() => {
     const valid = new Set(uniqueEffectiveDishes);
+    // A ticked dish that's since been renamed or removed can't be merged.
+    setMenuMergePick((previous) => (previous.every((dish) => valid.has(dish)) ? previous : previous.filter((dish) => valid.has(dish))));
     setDishMenuDuplicateGroups((previous) => {
       const next = previous
         .map((group) => ({
@@ -549,8 +550,15 @@ export default function HomePage() {
     }
   }
 
-  async function deleteSelectedProject(id: string) {
-    if (!window.confirm("Delete this saved project from storage? This cannot be undone.")) return;
+  /** A fresh page is a fresh project: every setting goes back to its default. */
+  function startNewProject() {
+    if (dirty && !window.confirm("You have unsaved changes. Start a new project anyway?")) return;
+    leavingRef.current = true;
+    window.location.assign("/banqueting");
+  }
+
+  async function deleteSelectedProject(id: string, name: string) {
+    if (!window.confirm(`Delete the saved project “${name}”? This can't be undone.`)) return;
     setProjectBusy(true);
     setError("");
     try {
@@ -651,7 +659,7 @@ export default function HomePage() {
   async function handleGuestDataFile(file: File) {
     setError("");
     try {
-      const text = isExcelFile(file) ? await excelFileToCsvText(file) : await file.text();
+      const text = isExcelFile(file) ? await excelFileToCsvText(file) : await readTextFile(file);
       // Parse before touching state so a broken file doesn't half-replace the current one.
       const parsed = parseCsv(text);
       setHasAttemptedPreviewValidate(false);
@@ -737,7 +745,7 @@ export default function HomePage() {
 
   function addGuest() {
     // New guests join the table being viewed, or the last guest's table.
-    const table = tableFilter ?? guests[guests.length - 1]?.tableNumber ?? "";
+    const table = activeTableFilter ?? guests[guests.length - 1]?.tableNumber ?? "";
     setGuests((previous) => [
       ...previous,
       {
@@ -987,7 +995,11 @@ export default function HomePage() {
   function downloadKitchenCsv() {
     const model = buildEventModel(
       applyDishShortOverridesToGuests(
-        effectiveGuests.map((guest) => ({ ...guest, tableNumber: guest.tableNumber.trim(), name: guest.name.trim() })),
+        effectiveGuests.map((guest) => ({
+          ...guest,
+          tableNumber: guest.tableNumber.trim(),
+          name: normalizeGuestNamesToTitleCase ? toTitleCaseName(guest.name) : guest.name.trim()
+        })),
         dishNameOverrides
       )
     );
@@ -1097,9 +1109,12 @@ export default function HomePage() {
         clean.name.trim() !== projectLibraryName.trim())
   );
 
+  /** Leaving has already been agreed to, so the browser needn't ask as well. */
+  const leavingRef = useRef(false);
   useEffect(() => {
     if (!dirty) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (leavingRef.current) return;
       event.preventDefault();
       event.returnValue = "";
     };
@@ -1212,6 +1227,16 @@ export default function HomePage() {
               <FolderOpen size={15} aria-hidden />
               Open
             </button>
+            <button
+              type="button"
+              className="icon-btn icon-btn--bordered"
+              disabled={projectBusy}
+              onClick={startNewProject}
+              aria-label="New project"
+              title="New project"
+            >
+              <FilePlus size={16} />
+            </button>
           </>
         }
       />
@@ -1289,7 +1314,7 @@ export default function HomePage() {
                     className="icon-btn icon-btn--sm btn-danger"
                     aria-label={`Delete ${item.name}`}
                     disabled={projectBusy}
-                    onClick={() => void deleteSelectedProject(item.id)}
+                    onClick={() => void deleteSelectedProject(item.id, item.name)}
                   >
                     <Trash2 size={15} />
                   </button>
@@ -1564,16 +1589,15 @@ export default function HomePage() {
                   <div className="guest-edit-bar">
                     <label>
                       Seats per table
-                      <input
-                        type="number"
+                      <NumericInput
                         min={1}
                         max={500}
+                        integer
+                        allowEmpty
                         className="input-narrow"
                         placeholder="—"
-                        value={seatsPerTable ?? ""}
-                        onChange={(event) =>
-                          setSeatsPerTable(event.target.value ? clampInt(event.target.value, 1, 500) : null)
-                        }
+                        value={seatsPerTable}
+                        onCommit={setSeatsPerTable}
                       />
                       <span className="field-hint">
                         {seatsPerTable
@@ -1595,7 +1619,7 @@ export default function HomePage() {
                       ))}
                   </datalist>
                 </div>
-                <div className="table-wrap">
+                <div className="table-wrap guest-edit-table">
                   <table>
                     <thead>
                       <tr>
@@ -1609,10 +1633,16 @@ export default function HomePage() {
                     </thead>
                     <tbody>
                       {guests.map((guest, guestIndex) =>
-                        activeTableFilter !== null && guest.tableNumber.trim() !== activeTableFilter ? null : (
-                        <tr key={guest.id}>
+                        activeTableFilter !== null && guest.tableNumber.trim() !== activeTableFilter && guest.id !== editingGuestId ? null : (
+                        <tr
+                          key={guest.id}
+                          onFocus={() => setEditingGuestId(guest.id)}
+                          onBlur={(event) => {
+                            if (!event.currentTarget.contains(event.relatedTarget)) setEditingGuestId(null);
+                          }}
+                        >
                           {guestColumns.map((column) => (
-                            <td key={column.key}>
+                            <td key={column.key} className={`guest-cell--${column.key}`}>
                               <input
                                 value={guest[column.key]}
                                 list={column.key === "tableNumber" ? "guest-table-options" : undefined}
@@ -1769,16 +1799,16 @@ export default function HomePage() {
                     onChange={(value) => setTablePlan((previous) => ({ ...previous, tablesPerSheetMode: value }))}
                   />
                   {tablePlan.tablesPerSheetMode === "manual" ? (
-                    <input
-                      type="number"
+                    <NumericInput
+                      integer
                       min={1}
                       max={24}
                       className="input-narrow"
                       aria-label="Tables per sheet"
                       value={tablePlan.tablesPerSheet}
-                      onChange={(event) =>
-                        setTablePlan((previous) => ({ ...previous, tablesPerSheet: clampInt(event.target.value, 1, 24) }))
-                      }
+                      onCommit={(value) => {
+                        if (value != null) setTablePlan((previous) => ({ ...previous, tablesPerSheet: value }));
+                      }}
                     />
                   ) : null}
                 </div>
@@ -1826,20 +1856,17 @@ export default function HomePage() {
                     onChange={(value) => setTablePlanByPerson((previous) => ({ ...previous, tablesPerSheetMode: value }))}
                   />
                   {tablePlanByPerson.tablesPerSheetMode === "manual" ? (
-                    <input
-                      type="number"
+                    <NumericInput
+                      integer
                       min={1}
                       max={500}
                       className="input-narrow"
                       aria-label="Rows per page"
                       title="Guests per page. The page still holds only as many as fit."
                       value={tablePlanByPerson.tablesPerSheet}
-                      onChange={(event) =>
-                        setTablePlanByPerson((previous) => ({
-                          ...previous,
-                          tablesPerSheet: clampInt(event.target.value, 1, 500)
-                        }))
-                      }
+                      onCommit={(value) => {
+                        if (value != null) setTablePlanByPerson((previous) => ({ ...previous, tablesPerSheet: value }));
+                      }}
                     />
                   ) : null}
                 </div>
@@ -2207,7 +2234,7 @@ export default function HomePage() {
             checked={normalizeGuestNamesToTitleCase}
             onChange={setNormalizeGuestNamesToTitleCase}
             label="Convert guest names to title case"
-            hint="Handy for ALL CAPS lists. Leave off if names like McSomething must stay as typed."
+            hint="Handy for ALL CAPS lists. Names already in mixed case, like McDonald, stay as typed."
           />
           {singleFileBlocked ? (
             <Callout tone="warning">Single PDF needs exactly one document ticked.</Callout>

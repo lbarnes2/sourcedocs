@@ -7,6 +7,7 @@ import { applyDishShortOverridesToGuests } from "@/lib/dish/applyOverrides";
 import { resolveMenuLongNames } from "@/lib/dish/overrideConflicts";
 import { buildEventModel } from "@/lib/event/model";
 import { toTitleCaseName } from "@/lib/event/titleCase";
+import { fileSlug } from "@/lib/fileNames";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { logoDataUrlFromKey } from "@/lib/logos/logoDataUrl";
 import { getAppSettings } from "@/lib/appSettings/store";
@@ -70,14 +71,6 @@ const generateSchema = z.object({
     venueLogoKey: z.string().max(512).nullable().optional()
   })
 });
-
-function sanitizeFilename(input: string): string {
-  return input
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/(^-|-$)/g, "");
-}
 
 function contentDisposition(filename: string): string {
   return `attachment; filename="${filename}"`;
@@ -183,7 +176,7 @@ export async function POST(request: Request) {
       }
     });
     warnings.push(...(await findUndrawableText(model)));
-    const eventBase = sanitizeFilename(parsed.request.theme.eventName || "") || "event-docs";
+    const eventBase = fileSlug(parsed.request.theme.eventName || "") || "event-docs";
 
     const { contactPhone, contactWebsites } = await getAppSettings();
     const rendered = await Promise.all(

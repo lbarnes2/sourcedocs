@@ -104,15 +104,17 @@ export function buildKitchenSummary(model: EventModel): KitchenSummaryData {
   }).filter((course) => course.dishes.length > 0);
 
   // Group by the guest's full set of requirements: "Gluten free, Dairy free" needs a plate that is both.
-  const groups = new Map<string, { pax: number; dishes: Map<ServiceCourseKey, Map<string, number>>; tables: Set<string> }>();
+  const groups = new Map<string, { requirement: string; pax: number; dishes: Map<ServiceCourseKey, Map<string, number>>; tables: Set<string> }>();
   tablesInOrder(model).forEach(([table, guests]) => {
     guests.forEach((guest) => {
       if (!guest.dietaryNormalized.length) return;
       const requirement = guest.dietaryNormalized.join(", ");
-      let group = groups.get(requirement);
+      // "vegan" and "Vegan", or the same needs listed in another order, are one group (in its first wording).
+      const key = [...new Set(guest.dietaryNormalized.map((need) => need.trim().toLowerCase()))].sort().join(", ");
+      let group = groups.get(key);
       if (!group) {
-        group = { pax: 0, dishes: new Map(), tables: new Set() };
-        groups.set(requirement, group);
+        group = { requirement, pax: 0, dishes: new Map(), tables: new Set() };
+        groups.set(key, group);
       }
       group.pax += 1;
       group.tables.add(formatTableLabel(table));
@@ -125,16 +127,16 @@ export function buildKitchenSummary(model: EventModel): KitchenSummaryData {
       });
     });
   });
-  const dietaryGroups: KitchenDietaryGroup[] = Array.from(groups.entries())
-    .sort((a, b) => b[1].pax - a[1].pax || a[0].localeCompare(b[0]))
-    .map(([requirement, group]) => {
+  const dietaryGroups: KitchenDietaryGroup[] = Array.from(groups.values())
+    .sort((a, b) => b.pax - a.pax || a.requirement.localeCompare(b.requirement))
+    .map((group) => {
       const perCourse: KitchenDietaryGroup["courses"] = {};
       courses.forEach(({ course }) => {
         perCourse[course] = Array.from(group.dishes.get(course)?.entries() ?? [])
           .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
           .map(([dish, count]) => ({ dish, count }));
       });
-      return { requirement, pax: group.pax, courses: perCourse, tables: Array.from(group.tables) };
+      return { requirement: group.requirement, pax: group.pax, courses: perCourse, tables: Array.from(group.tables) };
     });
 
   return { columns, rows, totalGuests: model.guests.length, totalDietary, courses, dietaryGroups };

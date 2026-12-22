@@ -6,6 +6,8 @@
 export function isExcelFile(file: File): boolean {
   const lower = file.name.toLowerCase();
   if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) return true;
+  // Windows gives a .csv Excel's type when Excel is installed, but it's still plain text.
+  if (/\.(csv|txt|tsv)$/.test(lower)) return false;
   const t = file.type.toLowerCase();
   return (
     t === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||

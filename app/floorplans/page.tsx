@@ -129,6 +129,7 @@ import {
   type TableStyle
 } from "@/lib/floorplans/model";
 import { PAPER_SIZE_OPTIONS } from "@/lib/paperSizes";
+import { fileSlug } from "@/lib/fileNames";
 import { readResponseError } from "@/lib/http/readError";
 import { downloadBlob, downloadPdfBlobAsPngs } from "@/lib/pdf/pdfToPngExport";
 import type {
@@ -1543,7 +1544,7 @@ export default function FloorplansPage() {
       clearAutosave();
       return;
     }
-    if (!window.confirm("Delete this saved floorplan?")) return;
+    if (!window.confirm(`Delete the saved floorplan “${draft.name.trim() || UNTITLED}”? This can't be undone.`)) return;
     setBusy(true);
     setError("");
     try {
@@ -1649,11 +1650,7 @@ export default function FloorplansPage() {
       const blob = await renderPdfBlob();
       // Name the file after the plan so downloads for different events are told apart.
       const doc = draftRef.current;
-      const slug = (doc.metadata.title || doc.name || "")
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/(^-|-$)/g, "");
+      const slug = fileSlug(doc.metadata.title || doc.name || "");
       const base = slug && slug !== "untitled-floorplan" ? `${slug}-floorplan` : "floorplan";
       if (outputFormat === "png") await downloadPdfBlobAsPngs(blob, base);
       else downloadBlob(blob, `${base}.pdf`);

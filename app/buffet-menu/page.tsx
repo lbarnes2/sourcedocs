@@ -17,6 +17,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, FilePlus, FolderOpen, GripVertical, Plus, Save, Trash2, X } from "lucide-react";
 import { catSortableId, parseSortableId } from "@/app/buffet-menu/dndTypes";
+import { fileSlug } from "@/lib/fileNames";
 import { readResponseError } from "@/lib/http/readError";
 import { downloadBlob } from "@/lib/pdf/pdfToPngExport";
 import { LogoPicker } from "@/app/components/LogoPicker";
@@ -67,10 +68,6 @@ const NOT_VEGAN: AllergenId[] = [...NOT_VEGETARIAN, "milk", "eggs"];
 function dietConflicts(item: BuffetMenuItem): string[] {
   const clash = item.vegan ? NOT_VEGAN : item.vegetarian ? NOT_VEGETARIAN : [];
   return ALLERGENS.filter((a) => clash.includes(a.id) && item.allergens[a.id]).map((a) => a.shortLabel);
-}
-
-function fileSlug(name: string): string {
-  return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 }
 
 function snapshotOf(store: BuffetMenuStore, name: string, venueLogoKey: string, displayBackgroundKey: string): string {
@@ -542,6 +539,8 @@ export default function BuffetMenuPage() {
   };
 
   const removeItem = (itemId: string) => {
+    const title = store.items[itemId]?.title.trim();
+    if (title && !window.confirm(`Remove ${title} from this menu?`)) return;
     setStore((s) => {
       const nextO = { ...s.orderMap };
       for (const k of Object.keys(nextO)) {
@@ -588,7 +587,8 @@ export default function BuffetMenuPage() {
       });
       if (!res.ok) throw new Error(await readResponseError(res, "Generation failed."));
       // Prefix the menu's name so downloads for different menus don't overwrite each other.
-      const prefix = savedName.trim() && savedName.trim() !== "Untitled menu" ? `${fileSlug(savedName)}-` : "";
+      const slug = savedName.trim() !== "Untitled menu" ? fileSlug(savedName) : "";
+      const prefix = slug ? `${slug}-` : "";
       downloadBlob(await res.blob(), `${prefix}${BUFFET_DOWNLOAD_FILE_NAMES[exportMode]}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Download failed.");
@@ -644,6 +644,7 @@ export default function BuffetMenuPage() {
       setStore(loaded);
       setCleanSnapshot(snapshotOf(loaded, doc.name, doc.venueLogoKey || "", doc.displayBackgroundKey || ""));
       setSavedNotice("");
+      setSavedOpen(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Load failed.");
     } finally {
@@ -651,8 +652,8 @@ export default function BuffetMenuPage() {
     }
   };
 
-  const deleteSaved = async (id: string) => {
-    if (!window.confirm("Delete this saved menu?")) return;
+  const deleteSaved = async (id: string, name: string) => {
+    if (!window.confirm(`Delete the saved menu “${name}”? This can't be undone.`)) return;
     setError("");
     try {
       const res = await fetch(`/api/buffet-menu/saved/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -780,23 +781,17 @@ export default function BuffetMenuPage() {
                       type="button"
                       className="list-item-title"
                       disabled={busy}
-                      onClick={() => {
-                        void loadSaved(s.id);
-                        setSavedOpen(false);
-                      }}
+                      onClick={() => void loadSaved(s.id)}
                     >
                       {s.name}
                     </button>
-                    <span className="list-item-meta">{new Date(s.savedAt).toLocaleString()}</span>
+                    <span className="list-item-meta">{new Date(s.savedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</span>
                   </div>
                   <button
                     type="button"
                     className="btn-sm"
                     disabled={busy}
-                    onClick={() => {
-                      void loadSaved(s.id);
-                      setSavedOpen(false);
-                    }}
+                    onClick={() => void loadSaved(s.id)}
                   >
                     Open
                   </button>
@@ -804,7 +799,7 @@ export default function BuffetMenuPage() {
                     type="button"
                     className="icon-btn icon-btn--sm btn-danger"
                     aria-label={`Delete ${s.name}`}
-                    onClick={() => void deleteSaved(s.id)}
+                    onClick={() => void deleteSaved(s.id, s.name)}
                   >
                     <Trash2 size={15} />
                   </button>
@@ -893,7 +888,7 @@ export default function BuffetMenuPage() {
             value={displayBackgroundKey}
             onChange={setDisplayBackgroundKey}
             emptyOption={{
-              label: defaultBackground ? `Default (${defaultBackground.label})` : "Default",
+              label: defaultBackground ? `Default: ${defaultBackground.label}` : "Default",
               value: "",
               assetUrl: defaultBackground?.assetUrl
             }}
