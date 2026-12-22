@@ -349,6 +349,8 @@ export default function VenueDetailPage() {
   function deleteRoom(room: RoomDraft) {
     const stored = venue!.rooms.find((r) => r.id === room.id);
     const extras = [stored?.floorplan ? "floor plan" : "", stored?.signage ? "sign pack" : ""].filter(Boolean).join(" and ");
+    const typed = room.name.trim() || room.notes?.trim() || room.fields.some((f) => f.value.trim()) || room.photos?.length;
+    if (!stored && typed && !window.confirm(`Remove ${room.name.trim() || "this room"}? It hasn't been saved yet, so it can't be brought back.`)) return;
     if (stored && !window.confirm(`Remove ${room.name || "this room"}${extras ? ` and its ${extras}` : ""}? Plans already made from it keep their copy. It goes when you save.`)) return;
     set({ rooms: draft!.rooms.filter((r) => r.id !== room.id) });
   }

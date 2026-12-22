@@ -6,7 +6,7 @@ import { SpeedInsights } from "@vercel/speed-insights/next";
 import Link from "next/link";
 import { LogOut, Settings } from "lucide-react";
 import { usePathname } from "next/navigation";
-import { Fragment, type ReactNode, useEffect } from "react";
+import { Fragment, type ReactNode, useEffect, useRef } from "react";
 import { CurrentUserProvider, useCurrentUser, ViewOnlyNote } from "./CurrentUser";
 import { NAV_TOOLS } from "./navTools";
 
@@ -61,9 +61,21 @@ export function AppShell({ children }: { children: ReactNode }) {
 function ShellFrame({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const user = useCurrentUser();
+
+  // On a phone the sidebar is a strip that scrolls sideways: bring the current page's link into view.
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const strip = sidebarRef.current;
+    const link = strip?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!strip || !link || strip.scrollWidth <= strip.clientWidth) return;
+    const box = strip.getBoundingClientRect();
+    const at = link.getBoundingClientRect();
+    strip.scrollLeft += at.left + at.width / 2 - (box.left + box.width / 2);
+  }, [pathname]);
+
   return (
     <div className="shell">
-      <aside className="sidebar">
+      <aside className="sidebar" ref={sidebarRef}>
         <Link href="/" className="sidebar-brand">
           <span className="sidebar-brand-mark" aria-hidden>
             EC

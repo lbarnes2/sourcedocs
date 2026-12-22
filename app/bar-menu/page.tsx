@@ -17,6 +17,7 @@ import {
   snapshotBarMenu,
   unpricedProducts
 } from "@/lib/barMenu/menu";
+import { fileSlug } from "@/lib/fileNames";
 import { readResponseError } from "@/lib/http/readError";
 import { downloadBlob, renderPdfPageToPng } from "@/lib/pdf/pdfToPngExport";
 import { MAX_BAR_FOOTER_NOTE_CHARS, MAX_BAR_HEADING_CHARS, MAX_BAR_SAVED_NAME_CHARS } from "@/lib/validation/limits";
@@ -34,10 +35,6 @@ const PREVIEW_DEBOUNCE_MS = 600;
 
 function emptySelection(tierId = ""): BarMenuSelection {
   return { tierId, productIds: [], hiddenPortions: {}, heading: "", footerNote: "", displayBackgroundKey: null };
-}
-
-function fileSlug(name: string): string {
-  return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 }
 
 function readWarnings(response: Response): string[] {
@@ -254,7 +251,7 @@ export default function BarMenuPage() {
         body: generateBody(printable, selection)
       });
       if (!res.ok) throw new Error(await readResponseError(res, "Download failed."));
-      const slug = name.trim() && name.trim() !== UNTITLED ? fileSlug(name) : "bar-menu";
+      const slug = name.trim() && name.trim() !== UNTITLED ? fileSlug(name) || "bar-menu" : "bar-menu";
       downloadBlob(await res.blob(), `${slug || "bar-menu"}.pdf`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Download failed.");
@@ -335,7 +332,8 @@ export default function BarMenuPage() {
   };
 
   const remove = async (item: SavedListItem) => {
-    if (!window.confirm(`Delete the saved menu "${item.name}"?`)) return;
+    if (!window.confirm(`Delete the saved menu “${item.name}”? This can't be undone.`)) return;
+    setError("");
     try {
       const res = await fetch(`/api/bar-menu/saved/${encodeURIComponent(item.id)}`, { method: "DELETE" });
       if (!res.ok) throw new Error(await readResponseError(res, "Delete failed."));
@@ -508,7 +506,7 @@ export default function BarMenuPage() {
                 value={selection.displayBackgroundKey ?? ""}
                 onChange={(key) => update({ displayBackgroundKey: key || null })}
                 emptyOption={{
-                  label: defaultBackground ? `Default (${defaultBackground.label})` : "Default",
+                  label: defaultBackground ? `Default: ${defaultBackground.label}` : "Default",
                   value: "",
                   assetUrl: defaultBackground?.assetUrl
                 }}
@@ -621,6 +619,9 @@ export default function BarMenuPage() {
                 );
               })}
               {bank && !b.products.length ? <p className="text-muted" style={{ margin: 0 }}>No products yet.</p> : null}
+              {q && b.products.length && !b.products.some((p) => p.name.toLowerCase().includes(q)) ? (
+                <p className="text-muted" style={{ margin: 0 }}>No product matches “{query.trim()}”.</p>
+              ) : null}
             </div>
           </Section>
           </fieldset>

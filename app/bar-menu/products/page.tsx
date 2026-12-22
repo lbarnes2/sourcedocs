@@ -102,6 +102,13 @@ export default function BarProductBankPage() {
   const [stale, setStale] = useState<BarProductBank | null>(null);
   const [notice, setNotice] = useState("");
   const [query, setQuery] = useState("");
+  /** Products added or renamed during this search: they stay in view even when they don't match it. */
+  const [keepShown, setKeepShown] = useState<Set<string>>(() => new Set());
+  const keep = (id: string) => setKeepShown((ids) => (ids.has(id) ? ids : new Set(ids).add(id)));
+  const search = (text: string) => {
+    setQuery(text);
+    setKeepShown(new Set());
+  };
   /** "" = edit every tier side by side. */
   const [tierFilter, setTierFilter] = useState("");
 
@@ -138,11 +145,11 @@ export default function BarProductBankPage() {
   const productsByCategory = useMemo(() => {
     const map = new Map<string, BarProduct[]>();
     for (const product of draft.products) {
-      if (q && !product.name.toLowerCase().includes(q)) continue;
+      if (q && !product.name.toLowerCase().includes(q) && !keepShown.has(product.id)) continue;
       map.set(product.categoryId, [...(map.get(product.categoryId) ?? []), product]);
     }
     return map;
-  }, [draft.products, q]);
+  }, [draft.products, q, keepShown]);
 
   const save = async () => {
     if (!loaded) return;
@@ -264,8 +271,11 @@ export default function BarProductBankPage() {
       })
     }));
   };
-  const addProduct = (categoryId: string) =>
-    setDraft((d) => ({ ...d, products: [...d.products, { id: newBarId(), name: "", categoryId, prices: {} }] }));
+  const addProduct = (categoryId: string) => {
+    const id = newBarId();
+    keep(id);
+    setDraft((d) => ({ ...d, products: [...d.products, { id, name: "", categoryId, prices: {} }] }));
+  };
   /** Moves a product past its neighbour in the same category (bank order is print order). */
   const moveProduct = (product: BarProduct, delta: number) =>
     setDraft((d) => {
@@ -415,7 +425,7 @@ export default function BarProductBankPage() {
           <div className="row">
             <label className="bar-search">
               <Search size={14} aria-hidden />
-              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a product" aria-label="Find a product" />
+              <input value={query} onChange={(e) => search(e.target.value)} placeholder="Find a product" aria-label="Find a product" />
             </label>
             {draft.tiers.length > 1 ? (
               <select className="select-sm" value={tierFilter} onChange={(e) => setTierFilter(e.target.value)} aria-label="Tiers shown">
@@ -550,7 +560,10 @@ export default function BarProductBankPage() {
                                 placeholder="Product name"
                                 aria-label="Product name"
                                 autoFocus={!product.name}
-                                onChange={(e) => updateProduct(product.id, { name: e.target.value })}
+                                onChange={(e) => {
+                                  keep(product.id);
+                                  updateProduct(product.id, { name: e.target.value });
+                                }}
                               />
                             </td>
                             {category.portions.flatMap((portion) =>
@@ -600,6 +613,11 @@ export default function BarProductBankPage() {
               </div>
             );
           })}
+          {q && !productsByCategory.size ? (
+            <p className="text-muted" style={{ margin: 0 }}>
+              No product matches “{query.trim()}”.
+            </p>
+          ) : null}
           {!q ? (
             <button type="button" className="btn-dashed" onClick={addCategory}>
               <Plus size={15} aria-hidden /> Add category

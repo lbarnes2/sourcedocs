@@ -174,6 +174,7 @@ function NumberField({
   max,
   step,
   hint,
+  commitOnBlur,
   onChange
 }: {
   label: string;
@@ -182,6 +183,7 @@ function NumberField({
   max?: number;
   step?: number;
   hint?: ReactNode;
+  commitOnBlur?: boolean;
   onChange: (value: number) => void;
 }) {
   return (
@@ -191,6 +193,7 @@ function NumberField({
         max={max}
         step={step}
         decimals={1}
+        commitOnBlur={commitOnBlur}
         value={Number.isFinite(value) ? value : null}
         onCommit={(n) => {
           if (n != null) onChange(n);
@@ -879,6 +882,7 @@ function SeatingFields({
           max={MAX_SEATING_ROWS}
           step={1}
           value={block.rows}
+          commitOnBlur
           onChange={(v) => change((s) => ({ ...s, rows: Math.round(v) }), "rows")}
         />
         <NumberField
@@ -887,6 +891,7 @@ function SeatingFields({
           max={MAX_SEATS_PER_ROW}
           step={1}
           value={block.seatsPerRow}
+          commitOnBlur
           onChange={(v) =>
             change((s) => {
               const n = Math.round(v);
@@ -1269,6 +1274,7 @@ function RoomFields({
                 min={upm ? 0.1 : 1}
                 step={upm ? 0.1 : 1}
                 decimals={2}
+                commitOnBlur
                 disabled={room.locked}
                 aria-label={`Wall ${i + 1} length${upm ? " in metres" : ""}`}
                 value={upm ? len / upm : len}

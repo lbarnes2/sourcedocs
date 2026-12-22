@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { type ReportDirty, useReportDirty } from "./useReportDirty";
-import { ArrowDown, ArrowUp, ListPlus, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Section } from "@/app/components/ui";
 import {
   BUILTIN_ROOM_FIELD_LABELS,
@@ -95,11 +95,7 @@ export function VenueDetailSettings({
   return (
     <Section
       id="venue-details"
-      title={
-        <>
-          <ListPlus size={16} aria-hidden /> Suggested details
-        </>
-      }
+      title="Suggested details"
       description="The details the Venues page suggests when adding one to a venue or a room, in this order. They're only suggestions: anything can still be typed, and changing or removing one here doesn't change any venue. Labels already used on other venues are suggested after these."
     >
       <div className="stack">

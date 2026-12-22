@@ -28,6 +28,7 @@ import {
 import { writtenDate } from "@/lib/events/date";
 import { eventPlace } from "@/lib/events/place";
 import { eventWithNumber } from "@/lib/events/sort";
+import { downloadName } from "@/lib/fileNames";
 import { signageProfilesOf } from "@/lib/signage/venuePack";
 import { MAX_EVENT_NUMBER_CHARS, MAX_EVENT_RECORD_NAME_CHARS, MAX_SIGNAGE_EVENT_DATE_CHARS } from "@/lib/validation/limits";
 import { fetchVenues } from "@/lib/venues/client";
@@ -251,7 +252,7 @@ export default function EventPage() {
       const url = URL.createObjectURL(await res.blob());
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${draft?.name.trim().replace(/[^\w .()&-]+/g, "") || "Event"} - function sheet.pdf`;
+      a.download = `${downloadName(draft?.name ?? "", "Event")} - function sheet.pdf`;
       a.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (err) {
@@ -506,7 +507,7 @@ export default function EventPage() {
                 </p>
               ) : null}
               <div className="row row--between">
-                <span>One-off sign</span>
+                <strong className="field-label">One-off sign</strong>
                 <Link className="btn btn-sm" href={signsHref("&tab=single")}>
                   Make a sign
                 </Link>

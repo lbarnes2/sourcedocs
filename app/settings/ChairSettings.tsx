@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { type ReportDirty, useReportDirty } from "./useReportDirty";
-import { Armchair, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Section } from "@/app/components/ui";
 import { NumericInput } from "@/app/floorplans/NumericInput";
 import { DEFAULT_CHAIRS, MAX_CHAIR_TYPES, chairTypes, type ChairType } from "@/lib/floorplans/seating";
@@ -76,7 +76,7 @@ export function ChairSettings({
       id="chairs"
       title={
         <>
-          <Armchair size={16} aria-hidden /> Chair types <span className="badge">{items.length}</span>
+          Chair types <span className="badge">{items.length}</span>
         </>
       }
       description="The chairs the Floorplans seating tools offer. The default is what new seating blocks, single chairs, Auto layout and Fill an area start with; each block can still pick another or be resized."

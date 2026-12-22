@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ImagePlus, MapPinned, SquareDashed, Star, Trash2 } from "lucide-react";
+import { ImagePlus, SquareDashed, Star, Trash2 } from "lucide-react";
 import { Callout, Disclosure, Field, PageHeader, Section, Switch, Toasts } from "@/app/components/ui";
 import { useAccess } from "@/app/components/CurrentUser";
 import { useLeaveGuard } from "@/app/components/useLeaveGuard";
@@ -585,11 +585,7 @@ export default function SettingsPage() {
       </Section>
 
       <Section
-        title={
-          <>
-            <MapPinned size={16} aria-hidden /> MazeMap
-          </>
-        }
+        title="MazeMap"
         description="Bring room outlines in from your campus map. Once connected, a venue's map page can import rooms from it, already placed where they are in the building."
       >
         <div className="stack">

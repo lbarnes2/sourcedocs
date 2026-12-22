@@ -40,7 +40,16 @@ export function EventBar({ link, docName, details }: { link: EventLink; docName:
       </Callout>
     </Toasts>
   ) : null;
-  if (!events) return errors;
+  // The line's space is kept while the events load, so the page below doesn't jump as it arrives.
+  if (!events) {
+    return (
+      errors ?? (
+        <div className="event-bar" aria-hidden="true">
+          <span>&nbsp;</span>
+        </div>
+      )
+    );
+  }
 
   const partOf = docId ? events.filter((e) => e.links.some((l) => l.kind === kind && l.id === docId)) : [];
   const others = events.filter((e) => !partOf.includes(e) && e.id !== pending?.id && eventMatches(e, query));

@@ -96,29 +96,34 @@ class Sheet {
 
   heading(title: string) {
     const { bold } = this.fonts;
-    const t = this.text(title, bold);
+    const lines = wrap(this.text(title, bold).toUpperCase(), bold, 9.5, CONTENT_W);
+    const extra = (lines.length - 1) * 12;
     this.rows.push({
-      h: 16,
+      h: 16 + extra,
       gap: 12,
       keep: true,
       draw: (page, top) => {
-        page.drawText(t.toUpperCase(), { x: MARGIN_X, y: top - 11, size: 9.5, font: bold, color: C.accent });
-        page.drawLine({ start: { x: MARGIN_X, y: top - 15 }, end: { x: MARGIN_X + CONTENT_W, y: top - 15 }, thickness: 0.8, color: C.accent });
+        lines.forEach((l, n) => page.drawText(l, { x: MARGIN_X, y: top - 11 - n * 12, size: 9.5, font: bold, color: C.accent }));
+        page.drawLine({ start: { x: MARGIN_X, y: top - 15 - extra }, end: { x: MARGIN_X + CONTENT_W, y: top - 15 - extra }, thickness: 0.8, color: C.accent });
       }
     });
   }
 
   subheading(title: string, detail?: string) {
     const { bold, regular } = this.fonts;
-    const t = this.text(title, bold);
+    const size = BODY + 0.5;
+    const lines = wrap(this.text(title, bold), bold, size, CONTENT_W);
     const d = detail ? this.text(detail, regular) : "";
+    // The detail follows the title, or goes under it when there isn't room.
+    const lastW = bold.widthOfTextAtSize(lines[lines.length - 1], size) + 6;
+    const under = Boolean(d) && lastW + regular.widthOfTextAtSize(d, BODY) > CONTENT_W;
     this.rows.push({
-      h: LH + 4,
+      h: (lines.length + (under ? 1 : 0)) * LH + 4,
       gap: 6,
       keep: true,
       draw: (page, top) => {
-        page.drawText(t, { x: MARGIN_X, y: top - BODY - 1, size: BODY + 0.5, font: bold, color: C.ink });
-        if (d) page.drawText(d, { x: MARGIN_X + bold.widthOfTextAtSize(t, BODY + 0.5) + 6, y: top - BODY - 1, size: BODY, font: regular, color: C.muted });
+        lines.forEach((l, n) => page.drawText(l, { x: MARGIN_X, y: top - BODY - 1 - n * LH, size, font: bold, color: C.ink }));
+        if (d) page.drawText(d, { x: under ? MARGIN_X : MARGIN_X + lastW, y: top - BODY - 1 - (under ? lines.length : lines.length - 1) * LH, size: BODY, font: regular, color: C.muted });
       }
     });
   }
@@ -300,7 +305,7 @@ export async function renderFunctionSheetPdf(data: FunctionSheetData, printedAt 
     s.pairs(team.map((m) => [m.role || "Team", m.name]));
   }
 
-  const order = event.runningOrder.filter((i) => i.what || i.time || i.notes);
+  const order = event.runningOrder.filter((i) => i.what || i.time || i.endTime || i.notes);
   if (order.length) {
     s.heading("Running order");
     const where = order.some((i) => roomName(i.roomId));
@@ -375,6 +380,7 @@ export async function renderFunctionSheetPdf(data: FunctionSheetData, printedAt 
 
   for (const menu of data.buffetMenus) {
     s.heading(data.buffetMenus.length > 1 ? `Buffet menu: ${menu.name}` : "Buffet menu");
+    if (!menu.lines.length) s.paragraph("Nothing is on this menu.", { italic: true, muted: true });
     s.table(
       [
         { title: "Dish", w: 0 },
@@ -431,13 +437,21 @@ export async function renderFunctionSheetPdf(data: FunctionSheetData, printedAt 
 
   // First-page header: what and when, big enough to find on a clipboard.
   const titleFont = titleFontFor([event.name], fonts.title, fonts.bold);
-  const titleLines = wrap(fitTextToFont(event.name, titleFont), titleFont, 20, CONTENT_W).slice(0, 3);
+  const allTitleLines = wrap(fitTextToFont(event.name, titleFont), titleFont, 20, CONTENT_W);
+  const titleLines = allTitleLines.slice(0, 3);
+  if (allTitleLines.length > 3) {
+    let last = titleLines[2].replace(/[\s,.;:]+$/, "");
+    while (last.length > 1 && titleFont.widthOfTextAtSize(`${last}…`, 20) > CONTENT_W) last = last.slice(0, -1);
+    titleLines[2] = `${last}…`;
+  }
   const headerH = 14 + titleLines.length * 24 + 6;
   const printed = `Printed ${printedAt.toLocaleString("en-GB", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" })}`;
   const firstTop = PAGE_H - MARGIN_TOP - headerH - 6;
   const nextTop = PAGE_H - MARGIN_TOP - 18;
   const pages = paginate(s.rows, firstTop, nextTop);
-  const running = fitTextToFont(`${event.name} · Function sheet`, fonts.bold);
+  const runningTail = " · Function sheet";
+  const nameLines = wrap(fitTextToFont(event.name, fonts.bold), fonts.bold, 8, CONTENT_W - fonts.bold.widthOfTextAtSize(`…${runningTail}`, 8));
+  const running = `${nameLines[0]}${nameLines.length > 1 ? "…" : ""}${runningTail}`;
 
   pages.forEach((placed, i) => {
     const page = pdf.addPage([PAGE_W, PAGE_H]);

@@ -37,7 +37,7 @@ export function SignBackgroundPicker({
         value={value}
         onChange={onChange}
         emptyOption={{
-          label: defaultPoster ? `Default (${defaultPoster.label})` : "Default (coloured border)",
+          label: defaultPoster ? `Default: ${defaultPoster.label}` : "Default: coloured border",
           value: "",
           assetUrl: defaultPoster?.assetUrl
         }}

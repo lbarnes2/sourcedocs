@@ -31,6 +31,8 @@ export interface AutoLayoutOptions {
   style?: TableStyle;
   /** Add a one-sided "Top table" above the grid. */
   topTable?: boolean;
+  /** The guest list's own spelling of the top table's number, so its guests are matched to it. */
+  topNumber?: string;
   /** Standard round table size for round and cabaret styles. */
   roundSize?: RoundTableSize;
   /** Plan scale; table sizes follow it so a table is the same real-world size at any scale. */
@@ -90,7 +92,7 @@ export function buildTablesFromAutoLayout(
       };
     });
 
-  if (options.topTable && tables.length) {
+  if (options.topTable && (tables.length || options.topNumber)) {
     const topSeats = Math.max(6, Math.min(16, autoLayout.columns * 2));
     const base = recommendedRectSize(topSeats, true);
     const size = { width: base.width * k, height: base.height * k };
@@ -98,7 +100,7 @@ export function buildTablesFromAutoLayout(
     tables.unshift({
       id: "table-top",
       type: "table",
-      tableNumber: "Top",
+      tableNumber: options.topNumber ?? "Top",
       label: "Top table",
       shape: "rect",
       seats: topSeats,

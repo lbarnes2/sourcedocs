@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { logged } from "@/lib/audit/logged";
 import { z } from "zod";
+import { headerFileName } from "@/lib/fileNames";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { loadLogoBytesFromKey } from "@/lib/signage/loadLogoBytes";
 import { isR2Configured } from "@/lib/storage/r2";
@@ -33,7 +34,7 @@ export const POST = logged(async (request: Request, context: Ctx) => {
       logo,
       loadPhoto: async (key) => (await getVenuePhoto(key))?.bytes ?? null
     });
-    const filename = `${venue.name.replace(/[^\w .()&-]+/g, "").trim() || "Venue"} - venue summary.pdf`;
+    const filename = `${headerFileName(venue.name, "Venue")} - venue summary.pdf`;
     return new NextResponse(Buffer.from(bytes), {
       status: 200,
       headers: {
