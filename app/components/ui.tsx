@@ -336,6 +336,8 @@ export function Modal({
   const onEscapeRef = useRef(onEscape);
   onEscapeRef.current = onEscape;
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  /** Selecting text can end with the pointer outside the dialog: only a press that began outside closes it. */
+  const pressedOutside = useRef(false);
   useEffect(() => {
     const id = Symbol("modal");
     modalStack.push(id);
@@ -394,8 +396,11 @@ export function Modal({
     <div
       className={`modal-backdrop${size === "full" ? " modal-backdrop--full" : ""}`}
       role="presentation"
+      onPointerDown={(e) => {
+        pressedOutside.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && pressedOutside.current) onClose();
       }}
     >
       <div

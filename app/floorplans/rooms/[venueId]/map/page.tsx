@@ -485,6 +485,12 @@ export default function VenueMapPage() {
       });
       if (!res.ok) throw new Error(await readResponseError(res, "Could not save the map."));
       const saved = ((await res.json()) as { venue: Venue }).venue;
+      // Undo steps from before a rename hold no name for the room, meaning "as saved": give them the old one,
+      // so undoing past the save still takes the rename back.
+      const before = Object.fromEntries(Object.keys(payload.names).map((id) => [id, venue.rooms.find((r) => r.id === id)!.name]));
+      const withOldNames = (s: MapState) => ({ ...s, names: { ...before, ...s.names } });
+      pastRef.current = pastRef.current.map(withOldNames);
+      futureRef.current = futureRef.current.map(withOldNames);
       setVenue(saved);
       const settings = venueMapSettings(saved);
       setState({ floors: settings.floors, wallThicknessM: settings.wallThicknessM, placements: placementsOf(saved, settings.floors), names: {} });
@@ -526,7 +532,7 @@ export default function VenueMapPage() {
       [
         n ? `Added ${n} room${n === 1 ? "" : "s"} from MazeMap, placed as they are in the building.` : "No new rooms added.",
         existing.length ? `${existing.length > 1 ? `${existing.slice(0, -1).join(", ")} and ${existing[existing.length - 1]}` : existing[0]} went into the room${existing.length === 1 ? "" : "s"} of the same name you already had.` : "",
-        result.skipped ? `${result.skipped} were already here.` : "",
+        result.skipped ? `${result.skipped} ${result.skipped === 1 ? "was" : "were"} already here.` : "",
         result.unusable.length ? `Left out (too small or no proper outline): ${result.unusable.join(", ")}.` : "",
         n ? "Add doors and windows in each room's floor plan." : ""
       ]
@@ -881,10 +887,10 @@ export default function VenueMapPage() {
                 {single ? (
                   <div className="form-grid">
                     <Field label="From the left (m)">
-                      <NumericInput value={metres(single.x)} decimals={2} onCommit={(v) => v != null && setPosition(single.id, "x", v)} />
+                      <NumericInput key={single.id} value={metres(single.x)} decimals={2} onCommit={(v) => v != null && setPosition(single.id, "x", v)} />
                     </Field>
                     <Field label="From the top (m)">
-                      <NumericInput value={metres(single.y)} decimals={2} onCommit={(v) => v != null && setPosition(single.id, "y", v)} />
+                      <NumericInput key={single.id} value={metres(single.y)} decimals={2} onCommit={(v) => v != null && setPosition(single.id, "y", v)} />
                     </Field>
                   </div>
                 ) : null}
@@ -918,7 +924,7 @@ export default function VenueMapPage() {
             <>
               <Section
                 title="Floors"
-                description="Rooms line up with rooms on the same floor. Lowest floor first."
+                description="Rooms line up with rooms on the same floor. The top floor is at the top."
                 actions={
                   <button type="button" className="btn-sm" onClick={addFloor} disabled={!state}>
                     <Plus size={14} aria-hidden /> Add floor

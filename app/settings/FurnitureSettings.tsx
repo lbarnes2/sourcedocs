@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { type ReportDirty, useReportDirty } from "./useReportDirty";
-import { Plus, RotateCcw, Sofa, Trash2 } from "lucide-react";
+import { Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Section } from "@/app/components/ui";
 import { NumericInput } from "@/app/floorplans/NumericInput";
 import {
@@ -124,7 +124,7 @@ export function FurnitureSettings({
       id="furniture"
       title={
         <>
-          <Sofa size={16} aria-hidden /> Floorplan furniture <span className="badge">{items.length}</span>
+          Floorplan furniture <span className="badge">{items.length}</span>
         </>
       }
       description="What the Floorplans Tables and Furniture menus offer, at real-world size. Standard rounds, cabaret tables, the top table, seating, entrances and keep-clear zones are built in."

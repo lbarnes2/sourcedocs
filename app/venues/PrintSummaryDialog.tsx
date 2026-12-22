@@ -3,6 +3,7 @@
 import { Download } from "lucide-react";
 import { useState } from "react";
 import { Callout, Modal, Switch } from "@/app/components/ui";
+import { downloadName } from "@/lib/fileNames";
 import { readResponseError } from "@/lib/http/readError";
 import type { Venue } from "@/types";
 
@@ -68,7 +69,7 @@ export function PrintSummaryDialog({
       const url = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${saved.name.replace(/[\\/:*?"<>|]+/g, "").trim() || "Venue"} - venue summary.pdf`;
+      a.download = `${downloadName(saved.name, "Venue")} - venue summary.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();

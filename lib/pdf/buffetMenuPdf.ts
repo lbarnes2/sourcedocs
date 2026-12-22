@@ -13,6 +13,7 @@ import {
   subtypeCellLabels
 } from "@/lib/buffetMenu/allergens";
 import { allItemsInOrderForLabels, flattenForDisplayMenu, type DisplayLine } from "@/lib/buffetMenu/flattenMenu";
+import { dropUndrawableEmoji, fitTextToFont } from "@/lib/pdf/fontText";
 import { drawLucideIconStroke, lucideCheck, lucideSquare, lucideSquareCheck } from "@/lib/pdf/lucidePdfDraw";
 import type { BuffetLabelSize, BuffetMenuItem, BuffetMenuState } from "@/types/buffetMenu";
 
@@ -84,7 +85,7 @@ async function loadLightForDisplayMenu(doc: PDFDocument, regular: PDFFont): Prom
 }
 
 function wrapWords(text: string, font: PDFFont, fontSize: number, maxWidth: number): string[] {
-  const t = text.replace(/\s+/g, " ").trim();
+  const t = fitTextToFont(dropUndrawableEmoji(text, [font]), font).replace(/\s+/g, " ").trim();
   if (!t) return [""];
   const words = t.split(" ");
   const lines: string[] = [];
@@ -472,8 +473,8 @@ export async function renderBuffetAllergenMatrixPdf(
     return wrapWords(raw, body, size, nameColW - namePadX * 2);
   };
 
-  /* Guest notes ("Gluten: barley malt extract in the gravy") sit under the dish name in a smaller size. */
-  const maxNoteLines = 3;
+  /* Guest notes ("Gluten: barley malt extract in the gravy") sit under the dish name in a smaller size.
+     Always printed in full, however many lines: half an allergen note is worse than none. */
   const noteSizeFor = (s: number) => s * 0.8;
   const noteLineStep = (s: number) => noteSizeFor(s) * 1.18;
   const noteLinesFor = (it: BuffetMenuItem, size: number) =>
@@ -482,7 +483,7 @@ export async function renderBuffetAllergenMatrixPdf(
       return note
         ? wrapWords(`${ALLERGENS_BY_ID[id].shortLabel}: ${note}`, body, noteSizeFor(size), nameColW - namePadX * 2)
         : [];
-    }).slice(0, maxNoteLines);
+    });
 
   /* Cereal / nut names under the tick, e.g. "Wheat, Barley" or "GF Oats". */
   const subSizeFor = (s: number) => Math.max(4.2, Math.min(CELL_LABEL_MAX_PT, s * 0.68));

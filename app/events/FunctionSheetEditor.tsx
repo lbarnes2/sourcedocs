@@ -24,8 +24,13 @@ export function eventDays(date: string, endDate: string): string[] {
   return days;
 }
 
+/** Times before this belong to the end of the evening (carriages at 00:30), not the start of the day. */
+const DAY_STARTS = "04:00";
 /** Day (lines for any day first, as they print), then start time; lines with no time go last in their day. */
-const orderKey = (i: RunningOrderItem) => `${i.day ?? "0000"}|${i.time ?? i.endTime ?? "99:99"}`;
+const orderKey = (i: RunningOrderItem) => {
+  const time = i.time ?? i.endTime;
+  return `${i.day ?? "0000"}|${!time ? "3" : `${time < DAY_STARTS ? "2" : "1"}${time}`}`;
+};
 export const isInTimeOrder = (items: RunningOrderItem[]) => items.every((item, n) => n === 0 || orderKey(items[n - 1]) <= orderKey(item));
 const sortByTime = (items: RunningOrderItem[]) => [...items].sort((a, b) => orderKey(a).localeCompare(orderKey(b)));
 

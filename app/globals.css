@@ -1392,6 +1392,8 @@ button.logo-trigger {
 
 .logo-trigger-thumb {
   display: inline-grid;
+  /* A set row height, or a tall picture (a poster) grows past the box and only its top shows. */
+  grid-template: 100% / 100%;
   place-items: center;
   width: 34px;
   height: 34px;
@@ -2252,7 +2254,9 @@ select.slot-paper {
    Small control variants
    ========================================================================== */
 input.header-input:not([type]) {
+  flex: 1 1 150px;
   width: 220px;
+  max-width: 220px;
 }
 
 .header-note {
@@ -3897,9 +3901,10 @@ button.list-item-title {
     width: 100%;
   }
 
-  input.header-input {
+  input.header-input:not([type]) {
     flex: 1 1 100%;
     width: auto;
+    max-width: none;
   }
 }
 
@@ -4386,6 +4391,18 @@ input.allergen-detail-note {
   font-size: 13px;
 }
 
+.guest-edit-table {
+  margin-top: 12px;
+}
+
+.guest-edit-table .guest-cell--name {
+  min-width: 170px;
+}
+
+.guest-edit-table .guest-cell--tableNumber {
+  min-width: 76px;
+}
+
 td.guest-row-actions {
   width: 1%;
   white-space: nowrap;
@@ -4694,6 +4711,16 @@ a.btn:hover {
 .venue-card-main {
   min-height: 0;
   align-items: flex-start;
+}
+
+/* Venue names wrap rather than being cut off: there's no picture beside them to make room for. */
+.venue-card-main .room-card-text {
+  padding-right: 0;
+}
+
+.venue-card-main .room-card-text strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .venue-card-line {
@@ -5322,7 +5349,7 @@ input.bar-price-input--invalid,
 }
 
 .map-floor-count {
-  margin: 0 6px;
+  margin: 0 2px;
   white-space: nowrap;
 }
 

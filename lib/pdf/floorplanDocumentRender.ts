@@ -545,7 +545,9 @@ export async function renderFloorplanDocumentPdf(
         const customLabel = item.label?.trim();
         let label = customLabel || `Table ${item.tableNumber}`;
         const showCount = print.guestCounts && guestCount != null;
-        const innerW = tableShape(item) === "round" ? box.w * scale : Math.min(box.w, box.h * 2.6) * scale;
+        // The label stays level, so on a table turned on its side it runs along the depth (as on the canvas).
+        const sideways = Math.abs(Math.sin((box.rotation * Math.PI) / 180)) > 0.7;
+        const innerW = tableShape(item) === "round" ? box.w * scale : (sideways ? box.h : Math.min(box.w, box.h * 2.6)) * scale;
         const mainMax = Math.min(15, Math.max(8, innerW / 6.5));
         const maxLabelW = (innerW - 5) * 0.95;
         // At small print scales "Table 12" can't fit legibly; the number alone still can.
@@ -848,13 +850,13 @@ export async function renderFloorplanDocumentPdf(
       const totals = planTotals(docInput.objects, guests);
       const parts: string[] = [];
       if (totals.tables || !totals.blocks) {
-        parts.push(`${totals.tables} table${totals.tables === 1 ? "" : "s"}`, `${totals.seats} seats`);
+        parts.push(`${totals.tables} table${totals.tables === 1 ? "" : "s"}`, `${totals.seats} seat${totals.seats === 1 ? "" : "s"}`);
       }
       if (totals.blocks) parts.push(`${totals.theatreSeats} theatre seat${totals.theatreSeats === 1 ? "" : "s"}`);
       if (totals.wheelchairSpaces) {
         parts.push(`${totals.wheelchairSpaces} wheelchair space${totals.wheelchairSpaces === 1 ? "" : "s"}`);
       }
-      if (totals.guests != null) parts.push(`${totals.guests} guests`);
+      if (totals.guests != null) parts.push(`${totals.guests} guest${totals.guests === 1 ? "" : "s"}`);
       const spaces = roomSpaces(docInput.objects, docInput.canvas.unitsPerMetre);
       const rooms =
         spaces.length > 1 && spaces.some((sp) => sp.seats)
