@@ -4,10 +4,16 @@ import "./historyGuard";
 import { Analytics } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import Link from "next/link";
-import { Settings } from "lucide-react";
+import { LogOut, Settings } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { Fragment, type ReactNode, useEffect } from "react";
+import { CurrentUserProvider, useCurrentUser } from "./CurrentUser";
 import { NAV_TOOLS } from "./navTools";
+
+async function signOut() {
+  await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
+  window.location.assign("/login");
+}
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -30,7 +36,18 @@ export function AppShell({ children }: { children: ReactNode }) {
   // (their scripts would ask a TV that can't sign in for the app's password, and would count a
   // screen left on all day as visits).
   if (pathname?.startsWith("/screen/")) return <>{children}</>;
+  if (pathname === "/login") return <>{children}</>;
 
+  return (
+    <CurrentUserProvider>
+      <ShellFrame>{children}</ShellFrame>
+    </CurrentUserProvider>
+  );
+}
+
+function ShellFrame({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const user = useCurrentUser();
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -83,6 +100,21 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Settings size={18} className="sidebar-link-icon" aria-hidden />
             <span>Settings</span>
           </Link>
+          {user ? (
+            <Link
+              href="/account"
+              className={pathname === "/account" ? "sidebar-user sidebar-user--active" : "sidebar-user"}
+              aria-current={pathname === "/account" ? "page" : undefined}
+              title={`${user.email}: account and password`}
+            >
+              <span className="sidebar-user-name">{user.name}</span>
+              <span className="sidebar-user-role">{user.role}</span>
+            </Link>
+          ) : null}
+          <button type="button" className="sidebar-link" onClick={() => void signOut()}>
+            <LogOut size={18} className="sidebar-link-icon" aria-hidden />
+            <span>Sign out</span>
+          </button>
         </nav>
       </aside>
       <div className="shell-main">{children}</div>

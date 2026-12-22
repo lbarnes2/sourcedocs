@@ -90,6 +90,34 @@ sign templates and settings are saved as JSON under `data/` on the server. Only 
 
 ## Sign-in
 
-The app has no accounts. To keep a hosted copy private, either put it behind your host's access
-protection, or set `APP_USERNAME` and `APP_PASSWORD` (see `.env.example`): every page and API then asks
-for that username and password, except digital signage screen links (see above).
+Every page and API route needs a signed-in account, except the sign-in page and digital signage
+screen links (see above), which TVs open without signing in. Accounts live in R2 at `auth/users.json`
+(or `data/users.json` when R2 is not configured), with passwords hashed using scrypt. Each account
+belongs to an organisation; there is only one for now.
+
+Roles:
+
+- **Viewer**: view everything, open saved items and print PDFs
+- **Editor**: everything a viewer can do, plus save, change and delete events, venues, documents, logos, screens and templates
+- **Admin**: everything, including Settings and managing accounts
+
+Setup:
+
+1. Set `AUTH_SECRET` (at least 32 random characters, e.g. `openssl rand -base64 48`) in `.env.local` and in the Vercel project settings. Changing it signs everyone out.
+2. Create the first admin from your machine:
+
+   ```bash
+   npm run create-admin -- you@example.com "Your Name"
+   ```
+
+   Running it again for an existing email resets that account's password and makes it an admin, which is the way back in if every admin is locked out. With R2 configured in `.env.local`, this writes to the same bucket the live site uses.
+
+Admins add and manage everyone else under **Settings → Users**. A new account, or a password reset, gets a temporary password that's shown once; the user must replace it when they first sign in. Admins can change roles, deactivate, reactivate or delete accounts, but not their own, and there is always at least one active admin. Anyone can change their own password from their name in the sidebar.
+
+Sessions last 12 hours. Five wrong passwords lock an account for 15 minutes (a password reset clears it), and twenty failed sign-ins from one network address in 15 minutes block that address for the rest of the 15 minutes, whichever accounts were tried. Addresses are stored only as a keyed hash. The address comes from `x-real-ip` / `x-forwarded-for`, which Vercel sets itself; on another host, make sure the proxy overwrites them. Every request checks the live account, so a role change or deactivation takes effect within about 30 seconds.
+
+Changing your password, an admin resetting it, or deactivating an account signs that account out on every device. Anyone can also choose **Sign out of other devices** on their account page.
+
+Admins can see an activity log under **Settings → Activity**: sign-ins (and failed ones), every change, prints, and opened guest lists, with who, when and from which address. Entries are kept for 90 days, in R2 under `audit/` (or `data/audit/`).
+
+Every page is sent with security headers (a content security policy that only allows this site, no framing by other sites, HSTS in production); they're set in `next.config.ts`. Role rules are in `lib/auth/permissions.ts`: a new API route is editor-only for changes unless listed there.
