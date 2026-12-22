@@ -65,6 +65,16 @@ function circleBox(c: Circle, b: Box, gap: number): boolean {
   return Math.hypot(local.x - nx, local.y - ny) < c.r + gap - TOLERANCE;
 }
 
+/** Whether a point is inside a box, or closer to it than `gap`. */
+function pointNearBox(p: Point, b: Box, gap: number): boolean {
+  const local = rotate({ x: p.x - b.cx, y: p.y - b.cy }, -b.rotation);
+  const ox = Math.abs(local.x) - b.hw;
+  const oy = Math.abs(local.y) - b.hh;
+  // Below zero inside: how far in from the nearest side.
+  const distance = ox < 0 && oy < 0 ? Math.max(ox, oy) : Math.hypot(Math.max(0, ox), Math.max(0, oy));
+  return distance < gap - TOLERANCE;
+}
+
 function boxCorners(b: Box): Point[] {
   return [
     [-1, -1],
@@ -251,7 +261,7 @@ export function seatsOutsideRoom(block: FloorplanSeatingObject, room: FloorplanR
     const outside =
       corners.some((p) => !pointInPolygon(p, walls)) ||
       // A corner of the room poking into the chair (an inside corner of an L).
-      walls.some((w) => shapesHit({ kind: "circle", x: w.x, y: w.y, r: 0.01 }, chair, gap)) ||
+      walls.some((w) => pointNearBox(w, chair, gap)) ||
       // The floor a door swings through.
       swings.some((sw) => shapesHit(chair, sw, 0)) ||
       (gap > 0 &&
@@ -277,7 +287,7 @@ export function objectOutsidePolygon(obj: FloorplanCanvasObject, polygon: Point[
     return (
       corners.some((p) => !pointInPolygon(p, polygon) || nearEdge(p, 0)) ||
       // A corner of the polygon poking into the box (an inside corner of an L-shaped room).
-      polygon.some((w) => shapesHit({ kind: "circle", x: w.x, y: w.y, r: 0.01 }, sh, gap))
+      polygon.some((w) => pointNearBox(w, sh, gap))
     );
   });
 }
@@ -311,7 +321,10 @@ function segmentsCross(a: Point, b: Point, c: Point, d: Point): boolean {
 
 /** Whether a shape lies across one of a polygon's edges (or within `gap` of one). */
 function shapeOnEdges(sh: Shape, polygon: Point[], gap: number): boolean {
-  const edges = polygon.map((a, i) => [a, polygon[(i + 1) % polygon.length]] as const);
+  return shapeOnSegments(sh, polygon.map((a, i) => [a, polygon[(i + 1) % polygon.length]] as const), gap);
+}
+
+function shapeOnSegments(sh: Shape, edges: ReadonlyArray<readonly [Point, Point]>, gap: number): boolean {
   if (sh.kind === "circle") return edges.some(([a, b]) => segmentDistance({ x: sh.x, y: sh.y }, a, b) < sh.r + gap - TOLERANCE);
   const corners = boxCorners(sh);
   const sides = corners.map((p, i) => [p, corners[(i + 1) % 4]] as const);
@@ -332,22 +345,43 @@ export function objectOnWalls(obj: FloorplanCanvasObject, room: FloorplanRoomObj
   return objectShapes(obj).some((sh) => shapeOnEdges(sh, walls, gap));
 }
 
+/**
+ * Whether a table (with its chairs) or any chair in a seating block stands across one of `lines` (runs of
+ * wall between the doorways). Going over by less than `slack` doesn't count.
+ */
+export function furnishingAcrossLines(obj: FloorplanCanvasObject, lines: Point[][], slack: number): boolean {
+  const segments = lines.flatMap((line) => line.slice(1).map((b, i) => [line[i], b] as const));
+  const shapes: Shape[] = obj.type === "seating" ? seatingSeats(obj).map((seat) => chairBox(obj, seat)) : objectShapes(obj);
+  return shapes.some((sh) =>
+    shapeOnSegments(
+      sh.kind === "circle"
+        ? { ...sh, r: Math.max(0, sh.r - slack) }
+        : { ...sh, hw: Math.max(0, sh.hw - slack), hh: Math.max(0, sh.hh - slack) },
+      segments,
+      0
+    )
+  );
+}
+
+function chairBox(block: FloorplanSeatingObject, seat: { x: number; y: number; angle: number }): Box {
+  const rotation = block.rotation ?? 0;
+  const c = rotate({ x: seat.x, y: seat.y }, rotation);
+  return {
+    kind: "box",
+    cx: block.x + c.x,
+    cy: block.y + c.y,
+    hw: block.chairWidth / 2,
+    hh: block.chairDepth / 2,
+    rotation: rotation + seat.angle
+  };
+}
+
 /** Chairs in a seating block that stand across a room's walls (or within `gap` of them): "row:seat" keys. */
 export function seatsOnWalls(block: FloorplanSeatingObject, room: FloorplanRoomObject, gap: number): string[] {
   const walls = roomWorldPoints(room);
-  const rotation = block.rotation ?? 0;
   const out: string[] = [];
   for (const seat of seatingSeats(block)) {
-    const c = rotate({ x: seat.x, y: seat.y }, rotation);
-    const chair: Box = {
-      kind: "box",
-      cx: block.x + c.x,
-      cy: block.y + c.y,
-      hw: block.chairWidth / 2,
-      hh: block.chairDepth / 2,
-      rotation: rotation + seat.angle
-    };
-    if (shapeOnEdges(chair, walls, gap)) out.push(seatKey(seat.row, seat.seat));
+    if (shapeOnEdges(chairBox(block, seat), walls, gap)) out.push(seatKey(seat.row, seat.seat));
   }
   return out;
 }

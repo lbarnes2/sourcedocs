@@ -2391,7 +2391,7 @@ export async function renderKitchenSummaryPdf(model: EventModel, theme: ThemeSet
       10
     );
     page.drawText(heading.text, { x: margin, y: y - 14, font: titleFont, size: heading.size, color: inkOnWhite(theme.primaryColor, "#012f43") });
-    const meta = [theme.eventDate?.trim(), `${data.totalGuests} guests`, `${data.rows.length} tables`, `${data.totalDietary} dietary`]
+    const meta = [theme.eventDate?.trim(), `${data.totalGuests} guest${data.totalGuests === 1 ? "" : "s"}`, `${data.rows.length} table${data.rows.length === 1 ? "" : "s"}`, `${data.totalDietary} dietary`]
       .filter(Boolean)
       .join("  ·  ");
     const metaW = font.widthOfTextAtSize(meta, 9.5);
@@ -2536,7 +2536,7 @@ function drawKitchenOverview(args: {
         10
       );
       page.drawText(heading.text, { x: margin, y: height - margin - 14, font: titleFont, size: heading.size, color: inkOnWhite(theme.primaryColor, "#012f43") });
-      const meta = [theme.eventDate?.trim(), `${data.totalGuests} guests`, `${data.rows.length} tables`, `${data.totalDietary} dietary`]
+      const meta = [theme.eventDate?.trim(), `${data.totalGuests} guest${data.totalGuests === 1 ? "" : "s"}`, `${data.rows.length} table${data.rows.length === 1 ? "" : "s"}`, `${data.totalDietary} dietary`]
         .filter(Boolean)
         .join("  ·  ");
       page.drawText(meta, { x: width - margin - font.widthOfTextAtSize(meta, 9.5), y: height - margin - 12, font, size: 9.5, color: muted });

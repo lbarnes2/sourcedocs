@@ -1337,6 +1337,11 @@ export default function FloorplansPage() {
       for (let n = 1; numbers.length < tableCount; n += 1) if (!taken.has(String(n))) numbers.push(String(n));
     }
     // Grow the grid rather than silently dropping the tables that don't fit.
+    // One top table: a kept one stands, and a guest list's own "Top" is seated at the one being added.
+    const isTop = (n: string) => n.trim().toLowerCase() === "top";
+    const topTable = withTopTable && ![...taken].some(isTop);
+    const topNumber = numbers.find(isTop);
+    if (topTable) numbers = numbers.filter((n) => !isTop(n));
     const grow = growGridToFit(numbers.length, draft.autoLayout.rows, draft.autoLayout.columns);
     const autoLayout = grow ? { ...draft.autoLayout, ...grow } : draft.autoLayout;
     const keptIds = new Set(kept.map((t) => t.id));
@@ -1345,7 +1350,8 @@ export default function FloorplansPage() {
       seats: seatsPerTable,
       roundSize,
       style: tableStyle,
-      topTable: withTopTable,
+      topTable,
+      topNumber,
       unitsPerMetre
     });
     commit((doc) => ({
@@ -1953,10 +1959,10 @@ export default function FloorplansPage() {
     );
   }
   const totalsText = [
-    totals.tables || !totals.blocks ? `${totals.tables} table${totals.tables === 1 ? "" : "s"} · ${totals.seats} seats` : "",
-    totals.blocks ? `${totals.theatreSeats} theatre seats` : "",
+    totals.tables || !totals.blocks ? `${totals.tables} table${totals.tables === 1 ? "" : "s"} · ${totals.seats} seat${totals.seats === 1 ? "" : "s"}` : "",
+    totals.blocks ? `${totals.theatreSeats} theatre seat${totals.theatreSeats === 1 ? "" : "s"}` : "",
     totals.wheelchairSpaces ? `${totals.wheelchairSpaces} wheelchair space${totals.wheelchairSpaces === 1 ? "" : "s"}` : "",
-    totals.guests != null ? `${totals.guests} guests` : ""
+    totals.guests != null ? `${totals.guests} guest${totals.guests === 1 ? "" : "s"}` : ""
   ]
     .filter(Boolean)
     .join(" · ");
@@ -2371,7 +2377,7 @@ export default function FloorplansPage() {
                 {tableGuests ? (
                   <Switch
                     label="Use table numbers from guest list"
-                    hint={`${Object.keys(tableGuests).length} tables in the linked event.`}
+                    hint={`${guestTableNumbers.length} table${guestTableNumbers.length === 1 ? "" : "s"} in the linked event.`}
                     checked={useGuestNumbers}
                     onChange={(on) => setAuto({ useGuestNumbers: on })}
                   />
@@ -2446,7 +2452,7 @@ export default function FloorplansPage() {
             {guestsLoading ? <p className="field-hint" style={{ margin: 0 }}>Loading guests…</p> : null}
             {tableGuests ? (
               <p className="field-hint" style={{ margin: 0 }}>
-                {guestRecords?.length ?? 0} guests across {Object.keys(tableGuests).length} tables.
+                {guestRecords?.length ?? 0} guest{guestRecords?.length === 1 ? "" : "s"} across {guestTableNumbers.length} table{guestTableNumbers.length === 1 ? "" : "s"}.
               </p>
             ) : null}
             {tableGuests && hasTables ? (
@@ -3135,6 +3141,7 @@ fillPrompt ? { polygons: [areaPolygon(fillPrompt.area)] } : canvasHighlight
         <aside className="editor-side">
           {primary ? (
             <Inspector
+              key={primary.id}
               chairs={chairs}
               primary={primary}
               selectionCount={validSelected.length}

@@ -115,6 +115,19 @@ function wrap(text: string, font: PDFFont, size: number, width: number): string[
   return out;
 }
 
+/** What's left of `text` after the first `taken` lines `wrap` makes of it, with its own line breaks kept. */
+function notesAfter(text: string, taken: number, font: PDFFont, size: number, width: number): string {
+  const paras = text.replace(/\r\n?/g, "\n").split("\n");
+  while (paras.length > 1 && !paras[0].trim()) paras.shift();
+  let left = taken;
+  for (let i = 0; i < paras.length; i += 1) {
+    const lines = wrap(paras[i], font, size, width);
+    if (left < lines.length) return [lines.slice(left).join(" "), ...paras.slice(i + 1)].join("\n").trim();
+    left -= lines.length;
+  }
+  return "";
+}
+
 /** One line, cut short with an ellipsis if it doesn't fit. */
 function ellipsize(text: string, font: PDFFont, size: number, width: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
@@ -577,7 +590,7 @@ function roomRows(venue: Venue, room: VenueRoom, plan: RoomPlan | null, photos: 
       rows.forEach((r) => (used += r.h + (r.gapBefore ?? 0)));
       beside.push(...rows.map((r) => ({ ...r, h: r.h + (r.gapBefore ?? 0) })));
       // What's left of the notes runs on below, at full width.
-      restNotes = take < lines.length ? lines.slice(take).join(" ") : "";
+      restNotes = take < lines.length ? notesAfter(notes, take, fonts.regular, BODY, noteTextWidth(leftW)) : "";
     }
     if (!beside.length) {
       beside.push({

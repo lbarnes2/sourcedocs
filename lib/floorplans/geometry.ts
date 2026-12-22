@@ -409,13 +409,8 @@ export function printLayout(paperSize: PaperSize, orientation: PaperOrientation,
   };
 }
 
-export const MIN_PRINT_SCALE = 0.2;
 export const MAX_PRINT_SCALE = 8;
 
-/**
- * How the printer fits a set of objects into the page body: a uniform scale, and the rectangle of
- * canvas space that ends up inside the frame (the objects are centred in it).
- */
 /** Printed points per canvas unit for a true 1:`ratio` print, or null when no scale is set. */
 export function fixedPointsPerUnit(ratio: number | null | undefined, unitsPerMetre: number | null | undefined): number | null {
   if (!ratio || ratio <= 0 || !unitsPerMetre || unitsPerMetre <= 0) return null;
@@ -430,6 +425,11 @@ export function ratioForScale(pointsPerUnit: number, unitsPerMetre: number): num
 
 export const FIXED_SCALE_OPTIONS = [20, 50, 100, 200, 500] as const;
 
+/**
+ * How the printer fits a set of objects into the page body: a uniform scale, and the rectangle of
+ * canvas space that ends up inside the frame (the objects are centred in it). A very big plan prints as
+ * small as it needs to: a smallest scale here would cut its edges off.
+ */
 export function printFit(
   bounds: Bounds | null,
   layout: Pick<PrintLayout, "contentWidth" | "contentHeight">,
@@ -442,7 +442,7 @@ export function printFit(
   const sh = Math.max(1, (bounds?.maxY ?? 1) - minY);
   const fit = Math.min(layout.contentWidth / sw, layout.contentHeight / sh);
   const fixedFits = fixedScale != null && fixedScale <= fit + 1e-9;
-  const scale = fixedFits ? fixedScale : Math.max(MIN_PRINT_SCALE, Math.min(MAX_PRINT_SCALE, fit));
+  const scale = fixedFits ? fixedScale : Math.min(MAX_PRINT_SCALE, fit);
   const fw = layout.contentWidth / scale;
   const fh = layout.contentHeight / scale;
   const fx = minX - (fw - sw) / 2;

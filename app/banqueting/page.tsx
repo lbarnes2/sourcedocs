@@ -567,6 +567,10 @@ export default function HomePage() {
       if (currentProjectId === id) {
         setCurrentProjectId(null);
         setSavedAt(null);
+        // What's on screen is now the only copy, so it counts as unsaved.
+        cleanUntilRef.current = 0;
+        if (cleanRef.current) cleanRef.current = { ...cleanRef.current, settings: "" };
+        setCleanTick((tick) => tick + 1);
       }
       await refreshProjectList();
     } catch (err) {
@@ -1552,7 +1556,7 @@ export default function HomePage() {
               </Disclosure>
             ) : null}
             {guests.length > 0 ? (
-              <Disclosure label={`Last-minute edits (${guests.length} guests)`}>
+              <Disclosure label={`Last-minute edits (${guests.length} guest${guests.length === 1 ? "" : "s"})`}>
                 <div className="stack stack--sm">
                   <div className="headcount" role="group" aria-label="Guests per table">
                     <button
@@ -1576,7 +1580,7 @@ export default function HomePage() {
                             !table
                               ? "Guests with no table"
                               : over
-                                ? `${count} guests for ${seatsPerTable} seats`
+                                ? `${count} guest${count === 1 ? "" : "s"} for ${seatsPerTable} seat${seatsPerTable === 1 ? "" : "s"}`
                                 : `Show only ${formatTableLabel(table)}`
                           }
                           onClick={() => setTableFilter(on ? null : table)}

@@ -328,7 +328,8 @@ export default function BarMenuPage() {
   };
 
   const remove = async (item: SavedListItem) => {
-    if (!window.confirm(`Delete the saved menu "${item.name}"?`)) return;
+    if (!window.confirm(`Delete the saved menu “${item.name}”? This can't be undone.`)) return;
+    setError("");
     try {
       const res = await fetch(`/api/bar-menu/saved/${encodeURIComponent(item.id)}`, { method: "DELETE" });
       if (!res.ok) throw new Error(await readResponseError(res, "Delete failed."));

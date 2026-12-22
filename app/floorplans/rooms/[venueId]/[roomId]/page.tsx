@@ -13,6 +13,7 @@ import { allPresets } from "@/app/floorplans/presets";
 import { useFloorplanLibrary } from "@/app/floorplans/useFloorplanLibrary";
 import { furnitureSizeText } from "@/lib/floorplans/furniture";
 import { objectsPrintBounds, type Point } from "@/lib/floorplans/geometry";
+import { movingObjects } from "@/lib/floorplans/moveTogether";
 import { polygonArea, roomFromWorldPoints, roomLocalBounds, snapAngle } from "@/lib/floorplans/room";
 import { ROOM_TEMPLATE_UNITS_PER_METRE, isFixtureType, roomNamesOf, templateContentFromPlan } from "@/lib/floorplans/roomTemplates";
 import { parseMetres, prepareTraceImage, traceImageUrl } from "@/lib/floorplans/traceImageFile";
@@ -281,6 +282,11 @@ export default function RoomTemplateEditorPage() {
     if (!primary) return;
     const ids = new Set(validSelected.filter((id) => objectsRef.current.find((o) => o.id === id)?.type === primary.type));
     commitObjects((list) => list.map((o) => (ids.has(o.id) ? fn(o) : o)), key ? `${key}:${primary.id}` : undefined);
+    // Renamed with the room selected: the template's name is the same name.
+    if (primary.type === "room" && ids.size === 1) {
+      const renamed = objectsRef.current.find((o): o is FloorplanRoomObject => o.id === primary.id && o.type === "room");
+      if (renamed && renamed.name !== primary.name) setName(renamed.name ?? "");
+    }
   }
 
   function reorderSelected(where: "front" | "back") {
@@ -523,7 +529,9 @@ export default function RoomTemplateEditorPage() {
       const step = event.shiftKey ? GRID : 1;
       const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
       const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0;
-      const ids = new Set(validSelected);
+      // As a drag does: the room takes its fixtures with it.
+      const ids = new Set(movingObjects(validSelected, objectsRef.current).keys());
+      if (!ids.size) return;
       commitObjects((list) => list.map((o) => (ids.has(o.id) ? ({ ...o, x: o.x + dx, y: o.y + dy } as FloorplanCanvasObject) : o)), "nudge");
       return;
     }
@@ -821,6 +829,7 @@ export default function RoomTemplateEditorPage() {
         <aside className="editor-side">
           {primary ? (
             <Inspector
+              key={primary.id}
               primary={primary}
               selectionCount={validSelected.length}
               tableGuests={null}
@@ -861,7 +870,7 @@ export default function RoomTemplateEditorPage() {
                 </Field>
                 <p className="field-hint" style={{ margin: 0 }}>
                   {room
-                    ? `${room.openings?.length ?? 0} door${room.openings?.length === 1 ? "" : "s"} and windows · ${fixtureCount} fixture${fixtureCount === 1 ? "" : "s"}. Select the room to add doors and windows.`
+                    ? `${room.openings?.length ?? 0} ${room.openings?.length === 1 ? "door or window" : "doors and windows"} · ${fixtureCount} fixture${fixtureCount === 1 ? "" : "s"}. Select the room to add doors and windows.`
                     : "Draw the walls first. Pillars, bars, stages and keep-clear zones go in from the Room menu."}
                   {template ? ` Version ${template.version}.` : ""}
                 </p>

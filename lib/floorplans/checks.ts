@@ -1,8 +1,9 @@
 import type { FloorplanCanvasObject, FloorplanTableObject } from "@/types";
-import { objectBox, tableSeatCount } from "@/lib/floorplans/geometry";
-import { isFloorAreaFor, isFurnishing, isObstacle, objectOnOutline, prepare, preparedCollide } from "@/lib/floorplans/collision";
+import { DEFAULT_UNITS_PER_METRE, objectBox, tableSeatCount } from "@/lib/floorplans/geometry";
+import { furnishingAcrossLines, isFloorAreaFor, isFurnishing, isObstacle, objectOnOutline, prepare, preparedCollide } from "@/lib/floorplans/collision";
 import { pointInPolygon } from "@/lib/floorplans/room";
-import { doorLinks } from "@/lib/floorplans/spaces";
+import { wallRuns } from "@/lib/floorplans/openings";
+import { borrowedOpenings, doorLinks, linkKey, openPartitions, withBorrowedOpenings } from "@/lib/floorplans/spaces";
 import { seatingSeatCount, seatingWheelchairCount } from "@/lib/floorplans/seating";
 import { guestCountFor, naturalTableCompare, tableKey, type TableGuestMap } from "@/lib/floorplans/guests";
 
@@ -104,7 +105,7 @@ export function buildPlanIssues(
           issues.push({
             id: `over-${key}`,
             severity: "error",
-            message: `Table ${key} has ${count} guests for ${seats} seats.`,
+            message: `Table ${key} has ${count} guest${count === 1 ? "" : "s"} for ${seats} seat${seats === 1 ? "" : "s"}.`,
             objectIds: [list[0].id]
           });
         } else if (count === 0) {
@@ -177,7 +178,8 @@ export function buildPlanIssues(
     }
 
     // A closed partition is a wall on the day: seats standing across one would be split by it.
-    const closed = doorLinks(objects, unitsPerMetre).filter((l) => l.partition && !l.open);
+    const links = doorLinks(objects, unitsPerMetre);
+    const closed = links.filter((l) => l.partition && !l.open);
     const across = new Set<string>();
     for (const l of closed) {
       // The wall gap between the two rooms' walls along the partition (a line where the walls meet).
@@ -197,6 +199,30 @@ export function buildPlanIssues(
         severity: "warning",
         message: `${n} ${furnishingNoun(furnishings, across)} stand${n === 1 ? "s" : ""} across a closed partition. Open it, or move ${n === 1 ? "it" : "them"} into one room.`,
         objectIds: Array.from(across)
+      });
+    }
+
+    // Walls, less the doorways, openings and open partitions furniture can stand in.
+    const open = openPartitions(links);
+    const borrowed = borrowedOpenings(links);
+    const wallLines = objects.flatMap((o) => {
+      if (o.type !== "room") return [];
+      const openings = (o.openings ?? []).filter((w) => w.kind !== "window" && (w.kind !== "partition" || open.has(linkKey(o.id, w.id))));
+      const { closed: whole, runs } = wallRuns(withBorrowedOpenings({ ...o, openings }, borrowed, open));
+      return whole ? runs.map((run) => [...run, run[0]]) : runs;
+    });
+    // Chairs pushed right up to a wall are fine.
+    const slack = 0.05 * (unitsPerMetre ?? DEFAULT_UNITS_PER_METRE);
+    const onWall = new Set(
+      wallLines.length ? furnishings.filter((f) => !across.has(f.id) && furnishingAcrossLines(f, wallLines, slack)).map((f) => f.id) : []
+    );
+    if (onWall.size) {
+      const n = onWall.size;
+      issues.push({
+        id: "across-wall",
+        severity: "warning",
+        message: `${n} ${furnishingNoun(furnishings, onWall)} stand${n === 1 ? "s" : ""} across a wall.`,
+        objectIds: Array.from(onWall)
       });
     }
   }

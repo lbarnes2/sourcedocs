@@ -942,6 +942,8 @@ export function FloorplanCanvas(props: Props) {
         startView: latest.current.view
       };
       setMarquee(null);
+      setGuides([]);
+      setSnapGuides([]);
       event.stopPropagation();
     }
   }
@@ -1063,7 +1065,7 @@ export function FloorplanCanvas(props: Props) {
     const dims = box.round && box.w === box.h ? `Ø ${fmt(box.w)} m` : `${fmt(box.w)} × ${fmt(box.h)} m`;
     const text =
       single.type === "seating"
-        ? `${seatingSeatCount(single)} seats · ${dims}`
+        ? `${seatingSeatCount(single)} seat${seatingSeatCount(single) === 1 ? "" : "s"} · ${dims}`
         : single.type === "room"
           ? `${dims} · ${(polygonArea(single.points) / (unitsPerMetre * unitsPerMetre)).toFixed(0)} m²`
           : dims;
@@ -1283,7 +1285,7 @@ export function FloorplanCanvas(props: Props) {
           key={obj.id}
           {...common}
           className={`${common.className} fp-obj--seating${editing ? " fp-obj--editing" : ""}`}
-          aria-label={`${name || "Seating block"}, ${count} seats`}
+          aria-label={`${name || "Seating block"}, ${count} seat${count === 1 ? "" : "s"}`}
           style={wrapper}
           onDoubleClick={(event) => {
             event.stopPropagation();
@@ -1609,7 +1611,9 @@ export function FloorplanCanvas(props: Props) {
         <label className="fp-wall-pop-len">
           <span>Length</span>
           <NumericInput
+            key={`${room.id}-${wall}`}
             autoFocus
+            commitOnBlur
             min={upm ? 0.1 : 1}
             decimals={2}
             aria-label={`Wall ${wall + 1} length${upm ? " in metres" : ""}`}

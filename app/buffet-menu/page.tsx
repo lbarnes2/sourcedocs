@@ -14,7 +14,7 @@ import {
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, FilePlus, FolderOpen, GripVertical, Plus, Save, Trash2, X } from "lucide-react";
 import { catSortableId, parseSortableId } from "@/app/buffet-menu/dndTypes";
 import { fileSlug } from "@/lib/fileNames";
@@ -156,6 +156,7 @@ function SortableCategoryBlock({
   id,
   title,
   itemCount,
+  autoFocus,
   onTitle,
   onRemove,
   children
@@ -163,6 +164,7 @@ function SortableCategoryBlock({
   id: string;
   title: string;
   itemCount: number;
+  autoFocus: boolean;
   onTitle: (v: string) => void;
   onRemove: () => void;
   children: React.ReactNode;
@@ -180,6 +182,8 @@ function SortableCategoryBlock({
           value={title}
           onChange={(e) => onTitle(e.target.value)}
           placeholder="Category name"
+          autoFocus={autoFocus}
+          onFocus={autoFocus ? (e) => e.target.select() : undefined}
           aria-label="Category name"
         />
         <span className="badge">{itemCount}</span>
@@ -293,11 +297,13 @@ function AllergenDetailEditor({
 function SortableItemRow({
   itemId,
   item,
+  autoFocus,
   onChange,
   onRemove
 }: {
   itemId: string;
   item: BuffetMenuItem;
+  autoFocus: boolean;
   onChange: (next: BuffetMenuItem) => void;
   onRemove: () => void;
 }) {
@@ -316,6 +322,7 @@ function SortableItemRow({
             value={item.title}
             onChange={(e) => onChange({ ...item, title: e.target.value })}
             placeholder="Dish name"
+            autoFocus={autoFocus}
             aria-label="Dish name"
           />
           <label className="chip chip--diet" title="Vegetarian">
@@ -496,8 +503,15 @@ export default function BuffetMenuPage() {
     setStore((s) => applyItemDragEnd(s, parsed.value, String(over.id)));
   };
 
+  /** The dish or category just added, so its name is ready to type into; forgotten once it's on the page. */
+  const justAddedRef = useRef<string | null>(null);
+  useEffect(() => {
+    justAddedRef.current = null;
+  });
+
   const addCategory = () => {
     const cat = newCategory();
+    justAddedRef.current = cat.id;
     setStore((s) => ({
       ...s,
       categories: [...s.categories, cat],
@@ -531,6 +545,7 @@ export default function BuffetMenuPage() {
     const it = newItem(
       containerId === BUFFET_UNCAT_CONTAINER ? { categoryId: null } : { categoryId: containerId }
     );
+    justAddedRef.current = it.id;
     setStore((s) => ({
       ...s,
       items: { ...s.items, [it.id]: it },
@@ -717,7 +732,7 @@ export default function BuffetMenuPage() {
     ids.map((id) => {
       const it = store.items[id];
       if (!it) return null;
-      return <SortableItemRow key={id} itemId={id} item={it} onChange={updateItem} onRemove={() => removeItem(id)} />;
+      return <SortableItemRow autoFocus={justAddedRef.current === id} key={id} itemId={id} item={it} onChange={updateItem} onRemove={() => removeItem(id)} />;
     });
 
   return (
@@ -844,6 +859,7 @@ export default function BuffetMenuPage() {
                     id={c.id}
                     title={c.title}
                     itemCount={ids.length}
+                    autoFocus={justAddedRef.current === c.id}
                     onTitle={(t) =>
                       setStore((s) => ({ ...s, categories: s.categories.map((x) => (x.id === c.id ? { ...x, title: t } : x)) }))
                     }
