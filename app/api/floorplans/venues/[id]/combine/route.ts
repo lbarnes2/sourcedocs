@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { z } from "zod";
 import { CombineError, combineRooms } from "@/lib/floorplans/combineRooms";
 import { errorMessage } from "@/lib/http/errorMessage";
@@ -14,7 +15,7 @@ const bodySchema = z.object({
 });
 
 /** Combine adjoining rooms on the venue map into one room with one outline. Returns the venue and the room's id. */
-export async function POST(request: Request, context: Ctx) {
+export const POST = logged(async (request: Request, context: Ctx) => {
   const { id } = await context.params;
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: errorMessage(parsed.error, "Pick the rooms to combine.") }, { status: 400 });
@@ -39,4 +40,4 @@ export async function POST(request: Request, context: Ctx) {
     const message = error instanceof CombineError ? error.message : errorMessage(error, "Couldn't combine the rooms.");
     return NextResponse.json({ error: message }, { status: 400 });
   }
-}
+});

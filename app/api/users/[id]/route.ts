@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { authorize } from "@/lib/auth/currentUser";
 import { deleteManagedUser, updateManagedUser } from "@/lib/auth/manageUsers";
 import { UserRuleError } from "@/lib/auth/userStore";
@@ -7,7 +8,7 @@ import { updateUserBodySchema } from "@/lib/validation/userSchemas";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-export async function PATCH(request: Request, context: Ctx) {
+export const PATCH = logged(async (request: Request, context: Ctx) => {
   const auth = await authorize(request);
   if (auth instanceof Response) return auth;
   const { id } = await context.params;
@@ -21,9 +22,9 @@ export async function PATCH(request: Request, context: Ctx) {
     const status = error instanceof UserRuleError ? 409 : 500;
     return NextResponse.json({ error: errorMessage(error, "Failed to update user.") }, { status });
   }
-}
+});
 
-export async function DELETE(request: Request, context: Ctx) {
+export const DELETE = logged(async (request: Request, context: Ctx) => {
   const auth = await authorize(request);
   if (auth instanceof Response) return auth;
   const { id } = await context.params;
@@ -34,4 +35,4 @@ export async function DELETE(request: Request, context: Ctx) {
     const status = error instanceof UserRuleError ? 409 : 500;
     return NextResponse.json({ error: errorMessage(error, "Failed to delete user.") }, { status });
   }
-}
+});

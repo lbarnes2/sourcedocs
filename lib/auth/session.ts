@@ -5,7 +5,12 @@
 import { isRole, type Role } from "@/lib/auth/roles";
 
 export const SESSION_COOKIE = "ec_session";
+/** A session ends this long after it was last used: it's renewed while someone is working (see /api/auth/me). */
 export const SESSION_MAX_AGE_SECONDS = 12 * 60 * 60;
+/** However busy it is, a session ends this long after signing in, so a copied cookie can't be kept alive for ever. */
+const SESSION_LIMIT_SECONDS = 7 * 24 * 60 * 60;
+/** Renewed once this much of it has gone. */
+const RENEW_AFTER_SECONDS = 30 * 60;
 
 export interface SessionPayload {
   uid: string;
@@ -15,6 +20,8 @@ export interface SessionPayload {
   mcp: boolean;
   /** The account's sessionVersion when this cookie was issued. */
   sv: number;
+  /** When this sign-in began, seconds since epoch. Kept when the cookie is renewed. */
+  since: number;
   /** Expiry, seconds since epoch. */
   exp: number;
 }
@@ -61,8 +68,19 @@ function fromBase64Url(text: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-export async function signSession(payload: Omit<SessionPayload, "exp">): Promise<string> {
-  const full: SessionPayload = { ...payload, exp: Math.floor(Date.now() / 1000) + SESSION_MAX_AGE_SECONDS };
+function expiryFor(since: number): number {
+  return Math.min(Math.floor(Date.now() / 1000) + SESSION_MAX_AGE_SECONDS, since + SESSION_LIMIT_SECONDS);
+}
+
+/** True when renewing the cookie now would keep the session going usefully longer. */
+export function sessionNeedsRenewal(session: SessionPayload): boolean {
+  return expiryFor(session.since) - session.exp >= RENEW_AFTER_SECONDS;
+}
+
+/** `since` is left out for a new sign-in. */
+export async function signSession(payload: Omit<SessionPayload, "exp" | "since"> & { since?: number }): Promise<string> {
+  const since = payload.since ?? Math.floor(Date.now() / 1000);
+  const full: SessionPayload = { ...payload, since, exp: expiryFor(since) };
   const body = toBase64Url(encoder.encode(JSON.stringify(full)));
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey(), encoder.encode(body)));
   return `${body}.${toBase64Url(sig)}`;
@@ -86,6 +104,7 @@ export async function verifySession(token: string | undefined | null): Promise<S
     if (typeof parsed.uid !== "string" || typeof parsed.name !== "string" || !isRole(parsed.role)) return null;
     if (typeof parsed.mcp !== "boolean") return null;
     if (typeof parsed.sv !== "number") return null;
+    if (typeof parsed.since !== "number") return null;
     if (typeof parsed.exp !== "number" || parsed.exp * 1000 <= Date.now()) return null;
     return parsed as SessionPayload;
   } catch {

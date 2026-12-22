@@ -42,7 +42,7 @@ function objectsOf(template: FloorplanRoomTemplate): FloorplanCanvasObject[] {
 
 /** Edit one room template: its walls, doors and windows, and the fixtures that stay with the room. */
 export default function RoomTemplateEditorPage() {
-  const { canEdit } = useAccess();
+  const { canEdit, viewOnly } = useAccess();
   const params = useParams<{ venueId: string; roomId: string }>();
   const router = useRouter();
   const library = useFloorplanLibrary();
@@ -224,13 +224,13 @@ export default function RoomTemplateEditorPage() {
 
   // Leaving with unsaved changes asks first.
   useEffect(() => {
-    if (!dirty || !canEdit) return;
+    if (!dirty || viewOnly) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirty, canEdit]);
+  }, [dirty, viewOnly]);
 
   /* ---------- editing ---------- */
 

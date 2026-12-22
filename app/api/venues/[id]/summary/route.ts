@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { z } from "zod";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { loadLogoBytesFromKey } from "@/lib/signage/loadLogoBytes";
@@ -17,7 +18,7 @@ const bodySchema = z.object({
 });
 
 /** The venue summary PDF: the venue as saved, with the rooms asked for (in that order). */
-export async function POST(request: Request, context: Ctx) {
+export const POST = logged(async (request: Request, context: Ctx) => {
   try {
     const { id } = await context.params;
     const parsed = bodySchema.safeParse(await request.json().catch(() => null));
@@ -43,4 +44,4 @@ export async function POST(request: Request, context: Ctx) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Couldn't make the venue summary.") }, { status: 400 });
   }
-}
+});

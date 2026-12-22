@@ -3,6 +3,8 @@
  * Every change (anything but GET) is logged. Reads are logged only where they open personal data.
  */
 
+import type { ActivityEntry } from "@/lib/audit/activity";
+
 type Rule = { pattern: RegExp; method: string; action: string };
 
 /** First match wins. `*` matches any method. */
@@ -20,6 +22,7 @@ const RULES: Rule[] = [
   { pattern: /^\/api\/events\/[^/]+\/links$/, method: "POST", action: "Added a document to an event" },
   { pattern: /^\/api\/events\/[^/]+\/links$/, method: "DELETE", action: "Removed a document from an event" },
 
+  { pattern: /^\/api\/events\/[^/]+\/function-sheet$/, method: "GET", action: "Printed a function sheet (guest list)" },
   { pattern: /^\/api\/projects\/[^/]+$/, method: "GET", action: "Opened a banqueting project (guest list)" },
   { pattern: /^\/api\/projects$/, method: "POST", action: "Saved a banqueting project" },
   { pattern: /^\/api\/projects\/[^/]+$/, method: "DELETE", action: "Deleted a banqueting project" },
@@ -73,14 +76,19 @@ const RULES: Rule[] = [
 
 /**
  * PDF previews re-render as people type, so prints are logged at most once per person, path and
- * PRINT_REPEAT_MS on each server instance.
+ * PRINT_REPEAT_MS on each server instance. A half-typed sign that can't be drawn yet isn't a print.
  */
 const PRINT_PATHS = /\/generate$|^\/api\/signage\/general$|\/summary$/;
 const PRINT_REPEAT_MS = 10 * 60_000;
 const lastPrint = new Map<string, number>();
 
 /** The log line for this request, or null when it isn't logged. */
-export function describeRequest(method: string, pathname: string, userId: string): string | null {
+export function describeRequest(
+  method: string,
+  pathname: string,
+  userId: string,
+  outcome: ActivityEntry["outcome"]
+): string | null {
   const m = method.toUpperCase();
   if (m === "HEAD" || m === "OPTIONS") return null;
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
@@ -89,6 +97,7 @@ export function describeRequest(method: string, pathname: string, userId: string
   if (m === "GET") return rule && rule.method === "GET" ? rule.action : null;
 
   if (m === "POST" && PRINT_PATHS.test(path)) {
+    if (outcome === "failed") return null;
     const key = `${userId} ${path}`;
     const now = Date.now();
     if ((lastPrint.get(key) ?? 0) > now - PRINT_REPEAT_MS) return null;

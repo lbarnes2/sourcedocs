@@ -24,14 +24,15 @@ export function toCurrentUser(user: StoredUser): CurrentUser {
   };
 }
 
-/** Signs `user` in on `response` (or refreshes their cookie after a change). */
-export async function setSessionCookie(response: NextResponse, user: StoredUser): Promise<void> {
+/** Signs `user` in on `response`, or with `session` renews that one, brought up to date with the account. */
+export async function setSessionCookie(response: NextResponse, user: StoredUser, session?: SessionPayload): Promise<void> {
   const token = await signSession({
     uid: user.id,
     name: user.name,
     role: user.role,
     mcp: user.mustChangePassword,
-    sv: user.sessionVersion
+    sv: user.sessionVersion,
+    since: session?.since
   });
   response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
 }

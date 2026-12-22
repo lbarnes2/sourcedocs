@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { z } from "zod";
 import { getAppSettings } from "@/lib/appSettings/store";
 import { withMazemapRooms, type MazemapImportResult } from "@/lib/floorplans/mazemapRooms";
@@ -16,7 +17,7 @@ const bodySchema = z.object({
 });
 
 /** Bring rooms in from the connected MazeMap: each becomes a room with a floor plan, placed on the venue map. */
-export async function POST(request: Request, context: Ctx) {
+export const POST = logged(async (request: Request, context: Ctx) => {
   const { id } = await context.params;
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: errorMessage(parsed.error, "Pick some rooms.") }, { status: 400 });
@@ -49,4 +50,4 @@ export async function POST(request: Request, context: Ctx) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Couldn't add the rooms.") }, { status: 400 });
   }
-}
+});

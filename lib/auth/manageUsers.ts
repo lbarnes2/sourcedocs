@@ -5,7 +5,8 @@ import type { Role } from "@/lib/auth/roles";
 import { assertActiveAdminRemains, mutateUsers, UserRuleError } from "@/lib/auth/userStore";
 import type { ManagedUser, StoredUser } from "@/types/auth";
 
-export function toManagedUser(user: StoredUser): ManagedUser {
+/** `locked` comes from the sign-in throttle, not the account (see lockedAccountIds). */
+export function toManagedUser(user: StoredUser, locked = false): ManagedUser {
   return {
     id: user.id,
     email: user.email,
@@ -13,7 +14,7 @@ export function toManagedUser(user: StoredUser): ManagedUser {
     role: user.role,
     active: user.active,
     mustChangePassword: user.mustChangePassword,
-    locked: Boolean(user.lockedUntil && Date.parse(user.lockedUntil) > Date.now()),
+    locked,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt
   };
@@ -42,9 +43,7 @@ export async function createUser(input: {
       passwordHash,
       active: true,
       mustChangePassword: true,
-      failedLogins: 0,
       sessionVersion: 0,
-      lockedUntil: null,
       createdAt: now,
       updatedAt: now
     };
@@ -80,8 +79,6 @@ export async function updateManagedUser(
       Object.assign(next, {
         passwordHash,
         mustChangePassword: true,
-        failedLogins: 0,
-        lockedUntil: null,
         sessionVersion: next.sessionVersion + 1
       });
     }

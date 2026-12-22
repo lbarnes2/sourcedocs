@@ -12,9 +12,7 @@ export const storedUserSchema = z.object({
   passwordHash: z.string().min(1),
   active: z.boolean(),
   mustChangePassword: z.boolean().default(false),
-  failedLogins: z.number().int().min(0).default(0),
   sessionVersion: z.number().int().min(0).default(0),
-  lockedUntil: z.string().nullable().default(null),
   createdAt: z.string().min(1),
   updatedAt: z.string().min(1)
 });

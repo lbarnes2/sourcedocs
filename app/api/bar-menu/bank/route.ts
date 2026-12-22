@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { StaleBankError, getBarProductBank, saveBarProductBank } from "@/lib/barMenu/store";
 import { isR2Configured } from "@/lib/storage/r2";
@@ -12,7 +13,7 @@ export async function GET() {
   }
 }
 
-export async function PUT(request: Request) {
+export const PUT = logged(async (request: Request) => {
   let body: unknown;
   try {
     body = await request.json();
@@ -32,4 +33,4 @@ export async function PUT(request: Request) {
     }
     return NextResponse.json({ error: errorMessage(error, "Could not save the product bank.") }, { status: 500 });
   }
-}
+});

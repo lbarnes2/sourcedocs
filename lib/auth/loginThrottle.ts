@@ -1,16 +1,22 @@
 /**
- * Failed sign-ins per network address, across every account. The per-account lockout stops guessing
- * one password; this stops one address trying a common password against every account.
+ * Limits on password guessing: per account, and per network address across every account (which stops
+ * one address trying a common password against everyone).
  *
- * Addresses are stored only as a keyed hash (HMAC with AUTH_SECRET), never as the address itself.
- * Kept in R2 (or data/ locally) so every server instance sees the same counts.
+ * Each try leaves a marker *before* the password is checked, and a correct password takes it away. The
+ * markers are separate objects, counted after ours is stored, so tries sent at the same moment can't slip
+ * past the limit: whichever is stored last sees all the others. (One shared counter would lose counts, and
+ * R2 only takes about one write a second to the same object.)
+ *
+ * Accounts and addresses appear only as a keyed hash (HMAC with AUTH_SECRET). Kept in R2, or data/ locally,
+ * so every server instance sees the same tries.
  */
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { isR2Configured, r2GetObjectUtf8, r2PutObjectUtf8 } from "@/lib/storage/r2";
+import { isR2Configured, r2DeleteObject, r2ListObjectKeys, r2PutObjectUtf8 } from "@/lib/storage/r2";
 
-const MAX_FAILURES = 20;
+const MAX_ACCOUNT_FAILURES = 5;
+const MAX_ADDRESS_FAILURES = 20;
 const WINDOW_MS = 15 * 60_000;
 const R2_PREFIX = "auth/login-throttle/";
 const FS_DIR = path.join(process.cwd(), "data", "login-throttle");
@@ -23,59 +29,97 @@ export function clientAddress(request: Request): string {
   return forwarded || "unknown";
 }
 
-function addressKey(address: string): string {
+function scopeKey(kind: "address" | "account" | "email", value: string): string {
   const secret = process.env.AUTH_SECRET ?? "";
-  return createHmac("sha256", secret).update(`login-throttle:${address}`).digest("hex").slice(0, 40);
+  return createHmac("sha256", secret).update(`login-throttle:${kind}:${value}`).digest("hex").slice(0, 40);
 }
 
-async function readFailures(key: string): Promise<number[]> {
-  let raw: string | null = null;
-  if (isR2Configured()) {
-    raw = await r2GetObjectUtf8(`${R2_PREFIX}${key}.json`);
-  } else {
-    raw = await fs.readFile(path.join(FS_DIR, `${key}.json`), "utf8").catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    });
-  }
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw) as { failures?: unknown };
-    const cutoff = Date.now() - WINDOW_MS;
-    return Array.isArray(parsed.failures)
-      ? parsed.failures.filter((t): t is number => typeof t === "number" && t > cutoff)
-      : [];
-  } catch {
-    return [];
-  }
+/** Tied to the password itself, so setting a new one (a reset, or create-admin) clears the lockout. */
+function accountScope(account: { id: string; passwordHash: string }): string {
+  return scopeKey("account", `${account.id}:${account.passwordHash}`);
 }
 
-async function writeFailures(key: string, failures: number[]): Promise<void> {
-  const body = JSON.stringify({ failures });
-  if (isR2Configured()) {
-    await r2PutObjectUtf8(`${R2_PREFIX}${key}.json`, body);
-    return;
-  }
-  await fs.mkdir(FS_DIR, { recursive: true });
-  await fs.writeFile(path.join(FS_DIR, `${key}.json`), body, "utf8");
+/* ---------- markers: "<scope>/<time>-<random>" ---------- */
+
+async function putMarker(marker: string): Promise<void> {
+  if (isR2Configured()) return r2PutObjectUtf8(`${R2_PREFIX}${marker}`, "1");
+  const file = path.join(FS_DIR, marker);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, "1", "utf8");
 }
 
-/** Minutes until this address may try again, or 0 when it may sign in now. */
-export async function addressBlockedMinutes(address: string): Promise<number> {
-  const failures = await readFailures(addressKey(address));
-  if (failures.length < MAX_FAILURES) return 0;
-  const oldest = Math.min(...failures);
-  return Math.max(1, Math.ceil((oldest + WINDOW_MS - Date.now()) / 60_000));
+async function deleteMarkers(markers: string[]): Promise<void> {
+  await Promise.all(
+    markers.map((m) => (isR2Configured() ? r2DeleteObject(`${R2_PREFIX}${m}`) : fs.rm(path.join(FS_DIR, m), { force: true })))
+  );
 }
 
-/** Counts a failed sign-in against this address. Never throws: a counting hiccup mustn't break sign-in. */
-export async function recordAddressFailure(address: string): Promise<void> {
-  try {
-    const key = addressKey(address);
-    const failures = await readFailures(key);
-    /* Keep the list short: only the most recent MAX_FAILURES matter. */
-    await writeFailures(key, [...failures, Date.now()].slice(-MAX_FAILURES));
-  } catch (error) {
-    console.error("Sign-in throttle: couldn't record a failure", error);
+async function listScope(scope: string): Promise<string[]> {
+  if (isR2Configured()) return (await r2ListObjectKeys(`${R2_PREFIX}${scope}/`)).map((k) => k.slice(R2_PREFIX.length));
+  const names = await fs.readdir(path.join(FS_DIR, scope)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [] as string[];
+    throw error;
+  });
+  return names.map((name) => `${scope}/${name}`);
+}
+
+const markerTime = (marker: string) => Number(marker.split("/")[1]?.split("-")[0]);
+
+/** This scope's markers from the last WINDOW_MS, oldest first. Older ones are cleared away. */
+async function recentMarkers(scope: string): Promise<string[]> {
+  const cutoff = Date.now() - WINDOW_MS;
+  const all = await listScope(scope);
+  const recent = all.filter((m) => markerTime(m) > cutoff);
+  if (recent.length < all.length) {
+    await deleteMarkers(all.filter((m) => !recent.includes(m))).catch(() => undefined);
   }
+  return recent.sort((a, b) => markerTime(a) - markerTime(b));
+}
+
+/* ---------- tries ---------- */
+
+export interface PasswordTry {
+  /** Minutes until another try is allowed; 0 when this one may go ahead. */
+  blockedMinutes: number;
+  /** The password was right: forget this try, and the earlier wrong ones against the account. */
+  succeeded: () => Promise<void>;
+}
+
+async function startTry(scope: string, max: number, clearEarlier: boolean): Promise<PasswordTry> {
+  const mine = `${scope}/${Date.now()}-${randomBytes(6).toString("hex")}`;
+  await putMarker(mine);
+  const recent = await recentMarkers(scope);
+  if (recent.length > max) {
+    /* A refused try doesn't count, or trying again would keep the lock going for ever. */
+    await deleteMarkers([mine]);
+    const oldest = markerTime(recent[0]);
+    return {
+      blockedMinutes: Math.max(1, Math.ceil((oldest + WINDOW_MS - Date.now()) / 60_000)),
+      succeeded: async () => undefined
+    };
+  }
+  return { blockedMinutes: 0, succeeded: () => deleteMarkers(clearEarlier ? [...new Set([...recent, mine])] : [mine]) };
+}
+
+/** Call before checking any password. Counts against the address until `succeeded`. */
+export function startAddressTry(address: string): Promise<PasswordTry> {
+  return startTry(scopeKey("address", address), MAX_ADDRESS_FAILURES, false);
+}
+
+/** Call before checking an account's password. */
+export function startAccountTry(account: { id: string; passwordHash: string }): Promise<PasswordTry> {
+  return startTry(accountScope(account), MAX_ACCOUNT_FAILURES, true);
+}
+
+/** The same work for an email with no account, so the answer (and how long it takes) gives nothing away. */
+export function startUnknownEmailTry(email: string): Promise<PasswordTry> {
+  return startTry(scopeKey("email", email), MAX_ACCOUNT_FAILURES, true);
+}
+
+/** Which of these accounts are locked now, by id. */
+export async function lockedAccountIds(accounts: Array<{ id: string; passwordHash: string }>): Promise<Set<string>> {
+  const locked = await Promise.all(
+    accounts.map(async (a) => ((await recentMarkers(accountScope(a))).length >= MAX_ACCOUNT_FAILURES ? a.id : null))
+  );
+  return new Set(locked.filter((id): id is string => id !== null));
 }

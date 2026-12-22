@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { currentSavedBy } from "@/lib/auth/savedBy";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { defaultThemeSettings } from "@/lib/defaults";
@@ -18,7 +19,7 @@ export async function GET() {
   }
 }
 
-export async function PUT(request: Request) {
+export const PUT = logged(async (request: Request) => {
   let body: unknown;
   try {
     body = await request.json();
@@ -65,5 +66,5 @@ export async function PUT(request: Request) {
     const message = errorMessage(error, "Save failed.");
     return NextResponse.json({ error: message }, { status: 400 });
   }
-}
+});
 

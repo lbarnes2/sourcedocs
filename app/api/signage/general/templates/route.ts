@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { listGeneralSignTemplates, saveGeneralSignTemplates } from "@/lib/signage/generalTemplateStore";
 import * as limits from "@/lib/validation/limits";
@@ -9,7 +10,7 @@ export async function GET() {
 }
 
 /** Create or update one template (matched by id); new templates go to the end of the list. */
-export async function POST(request: Request) {
+export const POST = logged(async (request: Request) => {
   try {
     const template = generalSignTemplateSchema.parse(await request.json());
     const templates = await listGeneralSignTemplates();
@@ -27,10 +28,10 @@ export async function POST(request: Request) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Failed to save template.") }, { status: 400 });
   }
-}
+});
 
 /** Replace the whole list — used for reordering, renaming, and restoring built-ins. */
-export async function PUT(request: Request) {
+export const PUT = logged(async (request: Request) => {
   try {
     const body = (await request.json()) as { templates?: unknown };
     const templates = generalSignTemplateListSchema.parse(body.templates);
@@ -39,9 +40,9 @@ export async function PUT(request: Request) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Failed to save templates.") }, { status: 400 });
   }
-}
+});
 
-export async function DELETE(request: Request) {
+export const DELETE = logged(async (request: Request) => {
   const id = new URL(request.url).searchParams.get("id");
   if (!id) return NextResponse.json({ error: "id query param required" }, { status: 400 });
   try {
@@ -51,4 +52,4 @@ export async function DELETE(request: Request) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Failed to delete template.") }, { status: 400 });
   }
-}
+});

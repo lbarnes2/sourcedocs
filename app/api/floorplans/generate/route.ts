@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { z } from "zod";
 import { floorplanDocumentSchema } from "@/lib/validation/floorplanSchemas";
@@ -10,7 +11,7 @@ const bodySchema = z.object({
   floorplan: floorplanDocumentSchema
 });
 
-export async function POST(request: Request) {
+export const POST = logged(async (request: Request) => {
   try {
     const raw = await request.json();
     const parsed = bodySchema.parse(raw);
@@ -28,4 +29,4 @@ export async function POST(request: Request) {
     const message = errorMessage(error, "Failed to generate floorplan PDF.");
     return NextResponse.json({ error: message }, { status: 400 });
   }
-}
+});

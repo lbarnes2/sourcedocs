@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { getAppSettings, updateAppSettings } from "@/lib/appSettings/store";
 import { settingsForBrowser, settingsFromBrowser } from "@/lib/mazemap/link";
@@ -25,7 +26,7 @@ class StaleSettingsError extends Error {
  * Saves only the settings in `changes`, leaving the rest as they are now. `base` is each one as the page
  * last saw it: if any has been changed since, nothing is saved and the current settings come back (409).
  */
-export async function PATCH(request: Request) {
+export const PATCH = logged(async (request: Request) => {
   let body: unknown;
   try {
     body = await request.json();
@@ -58,4 +59,4 @@ export async function PATCH(request: Request) {
     }
     return NextResponse.json({ error: errorMessage(error, "Could not save settings.") }, { status: 500 });
   }
-}
+});

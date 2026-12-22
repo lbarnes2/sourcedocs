@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { EventNotFoundError, deleteEvent, getEvent, updateEvent } from "@/lib/events/store";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { eventUpdateSchema } from "@/lib/validation/eventSchemas";
@@ -16,7 +17,7 @@ export async function GET(_request: Request, context: Ctx) {
 }
 
 /** Saves the details that were sent and leaves the rest, and the links, as stored. */
-export async function PATCH(request: Request, context: Ctx) {
+export const PATCH = logged(async (request: Request, context: Ctx) => {
   const { id } = await context.params;
   const body: unknown = await request.json().catch(() => null);
   const parsed = eventUpdateSchema.safeParse(body);
@@ -30,14 +31,14 @@ export async function PATCH(request: Request, context: Ctx) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Failed to save the event.") }, { status: error instanceof EventNotFoundError ? 404 : 400 });
   }
-}
+});
 
 /** Deletes the event only: the documents it links to are kept. */
-export async function DELETE(_request: Request, context: Ctx) {
+export const DELETE = logged(async (_request: Request, context: Ctx) => {
   try {
     await deleteEvent((await context.params).id);
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Failed to delete the event.") }, { status: 400 });
   }
-}
+});

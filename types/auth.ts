@@ -11,11 +11,8 @@ export interface StoredUser {
   passwordHash: string;
   active: boolean;
   mustChangePassword: boolean;
-  failedLogins: number;
   /** Sessions signed with an older number are refused: bumped to sign the account out everywhere. */
   sessionVersion: number;
-  /** ISO time; logins are refused until then. */
-  lockedUntil: string | null;
   createdAt: string;
   updatedAt: string;
 }

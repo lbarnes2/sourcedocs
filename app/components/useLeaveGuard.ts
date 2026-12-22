@@ -32,8 +32,8 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  */
 export function useLeaveGuard(dirtyIn: boolean, message: string, options: LeaveGuardOptions = {}) {
   /* Viewers can't save, so there's nothing to warn them about losing. */
-  const { canEdit } = useAccess();
-  const dirty = dirtyIn && canEdit;
+  const { viewOnly } = useAccess();
+  const dirty = dirtyIn && !viewOnly;
   const router = useRouter();
   const latest = useRef({ dirty, message, ...options });
   latest.current = { dirty, message, ...options };

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { z } from "zod";
 import { PAPER_SIZE_VALUES, paperSizeFileSuffix } from "@/lib/paperSizes";
@@ -96,7 +97,7 @@ async function resolveLogo(
   return null;
 }
 
-export async function POST(request: Request) {
+export const POST = logged(async (request: Request) => {
   try {
     const json = await request.json();
     const body = generateSchema.parse(json);
@@ -213,7 +214,7 @@ export async function POST(request: Request) {
     const message = errorMessage(error, "Generation failed.");
     return NextResponse.json({ error: message }, { status: 400 });
   }
-}
+});
 
 function sanitizeFilename(name: string): string {
   const slug = name.normalize("NFKD").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-");

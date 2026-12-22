@@ -25,12 +25,15 @@ function deny(request: NextRequest, status: 401 | 403, error: string): NextRespo
 function isCrossSiteWrite(request: NextRequest): boolean {
   const method = request.method.toUpperCase();
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
+  /* Browsers send this over HTTPS and on localhost, and pages can't fake it. */
   const fetchSite = request.headers.get("sec-fetch-site");
-  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") return true;
+  if (fetchSite) return fetchSite !== "same-origin" && fetchSite !== "none";
   const origin = request.headers.get("origin");
   if (!origin) return false;
   try {
-    return new URL(origin).host !== request.nextUrl.host;
+    /* The address the browser used. Not nextUrl.host: Next's own server calls itself localhost there,
+       even when it was opened by IP address (an iPad on the same Wi-Fi, say). */
+    return new URL(origin).host !== request.headers.get("host");
   } catch {
     return true;
   }
@@ -86,24 +89,25 @@ export async function middleware(request: NextRequest, event: NextFetchEvent) {
     if (isApi(pathname)) return NextResponse.json({ error: "Please change your password first." }, { status: 403 });
     return NextResponse.redirect(new URL("/account", request.url));
   }
-  const allowed = hasRole(user.role, requiredRole(pathname, request.method));
-  const action = describeRequest(request.method, pathname, user.id);
-  if (action) {
-    /* Logged after the response is on its way, so the log never slows anyone down. */
-    event.waitUntil(
-      recordActivity({
-        orgId: user.orgId,
-        userId: user.id,
-        who: user.name,
-        action,
-        method: request.method.toUpperCase(),
-        path: pathname,
-        address: clientAddress(request),
-        outcome: allowed ? "ok" : "denied"
-      })
-    );
+  if (!hasRole(user.role, requiredRole(pathname, request.method))) {
+    /* What is allowed through is logged by its route, which knows how it turned out (lib/audit/logged.ts). */
+    const action = describeRequest(request.method, pathname, user.id, "denied");
+    if (action) {
+      event.waitUntil(
+        recordActivity({
+          orgId: user.orgId,
+          userId: user.id,
+          who: user.name,
+          action,
+          method: request.method.toUpperCase(),
+          path: pathname,
+          address: clientAddress(request),
+          outcome: "denied"
+        })
+      );
+    }
+    return deny(request, 403, "Your account does not have permission to do this.");
   }
-  if (!allowed) return deny(request, 403, "Your account does not have permission to do this.");
   return NextResponse.next();
 }
 

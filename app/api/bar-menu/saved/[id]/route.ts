@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { deleteSavedBarMenu, getSavedBarMenu } from "@/lib/barMenu/store";
 
@@ -15,7 +16,7 @@ export async function GET(_request: Request, context: Ctx) {
   }
 }
 
-export async function DELETE(_request: Request, context: Ctx) {
+export const DELETE = logged(async (_request: Request, context: Ctx) => {
   const { id } = await context.params;
   try {
     await deleteSavedBarMenu(id);
@@ -23,4 +24,4 @@ export async function DELETE(_request: Request, context: Ctx) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Delete failed.") }, { status: 400 });
   }
-}
+});

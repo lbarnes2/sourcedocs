@@ -10,8 +10,21 @@ import { Fragment, type ReactNode, useEffect } from "react";
 import { CurrentUserProvider, useCurrentUser, ViewOnlyNote } from "./CurrentUser";
 import { NAV_TOOLS } from "./navTools";
 
+/** True when the page would ask before being closed: every page with unsaved changes listens for this. */
+function hasUnsavedChanges(): boolean {
+  return !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+}
+
+/** Asks about unsaved changes while still signed in, so staying to save them works. */
 async function signOut() {
-  await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
+  if (hasUnsavedChanges() && !window.confirm("You have unsaved changes. Sign out without saving them?")) return;
+  const done = await fetch("/api/auth/logout", { method: "POST" }).then((r) => r.ok, () => false);
+  if (!done) {
+    window.alert("Couldn't sign you out. Check your connection and try again.");
+    return;
+  }
+  /* Already asked: don't let the page ask again now that saving isn't possible. */
+  window.addEventListener("beforeunload", (e) => e.stopImmediatePropagation(), true);
   window.location.assign("/login");
 }
 

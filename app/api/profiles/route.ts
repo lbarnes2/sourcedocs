@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { z } from "zod";
 import { assertSafeProfileId } from "@/lib/profiles/profileId";
@@ -32,7 +33,7 @@ export async function GET() {
   return NextResponse.json({ profiles });
 }
 
-export async function POST(request: Request) {
+export const POST = logged(async (request: Request) => {
   try {
     const payload = await request.json();
     const parsed = profileSchema.parse(payload);
@@ -42,9 +43,9 @@ export async function POST(request: Request) {
     const message = errorMessage(error, "Failed to save profile");
     return NextResponse.json({ error: message }, { status: 400 });
   }
-}
+});
 
-export async function DELETE(request: Request) {
+export const DELETE = logged(async (request: Request) => {
   const url = new URL(request.url);
   const id = url.searchParams.get("id");
   if (!id) {
@@ -58,4 +59,4 @@ export async function DELETE(request: Request) {
     const message = errorMessage(error, "Failed to delete profile.");
     return NextResponse.json({ error: message }, { status: 400 });
   }
-}
+});

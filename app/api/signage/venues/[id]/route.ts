@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { venueSignagePackSchema } from "@/lib/validation/venueSchemas";
 import { updateVenue } from "@/lib/venues/store";
@@ -24,7 +25,7 @@ function withPack(venue: Venue, roomId: string | null, pack: VenueSignagePack | 
 }
 
 /** Set up or replace a sign pack: the venue's own, or a room's with `?room=<roomId>`. Returns the whole venue. */
-export async function PUT(request: Request, context: Ctx) {
+export const PUT = logged(async (request: Request, context: Ctx) => {
   const { id } = await context.params;
   const roomId = new URL(request.url).searchParams.get("room");
   const parsed = venueSignagePackSchema.safeParse(await request.json().catch(() => null));
@@ -36,10 +37,10 @@ export async function PUT(request: Request, context: Ctx) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Failed to save the sign pack.") }, { status: 400 });
   }
-}
+});
 
 /** Remove a sign pack (the venue's own, or a room's with `?room=<roomId>`); the venue and rooms stay. */
-export async function DELETE(request: Request, context: Ctx) {
+export const DELETE = logged(async (request: Request, context: Ctx) => {
   const { id } = await context.params;
   const roomId = new URL(request.url).searchParams.get("room");
   try {
@@ -47,4 +48,4 @@ export async function DELETE(request: Request, context: Ctx) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Failed to remove the sign pack.") }, { status: 400 });
   }
-}
+});

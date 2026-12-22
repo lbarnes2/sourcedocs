@@ -13,10 +13,15 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { z } from "zod";
 
 const R2_KEY = "auth/users.json";
 const FS_PATH = path.join(process.cwd(), "data", "users.json");
 const MIN_PASSWORD_LENGTH = 12;
+/** Must match storedUserSchema in lib/validation/userSchemas.ts: one account it rejects stops the app reading any. */
+const emailSchema = z.string().email();
+const nameSchema = z.string().trim().min(1).max(120);
+const MAX_WRITE_ATTEMPTS = 4;
 /** Must match DEFAULT_ORG_ID in lib/auth/organisations.ts. */
 const DEFAULT_ORG_ID = "default";
 
@@ -41,12 +46,15 @@ function r2() {
   return { client, bucket: R2_BUCKET_NAME };
 }
 
+/** The accounts file, with the ETag it had (null when there is no file yet, or it is a local one). */
 async function readUsers(store) {
   let raw = null;
+  let etag = null;
   if (store) {
     try {
       const out = await store.client.send(new GetObjectCommand({ Bucket: store.bucket, Key: R2_KEY }));
       raw = await out.Body.transformToString("utf8");
+      etag = out.ETag ?? null;
     } catch (error) {
       if (error?.name !== "NoSuchKey") throw error;
     }
@@ -57,19 +65,35 @@ async function readUsers(store) {
       if (error.code !== "ENOENT") throw error;
     }
   }
-  return raw ? JSON.parse(raw) : { version: 1, users: [] };
+  if (raw === "") throw new Error("The accounts file is blank. Restore it, or delete it to start again.");
+  return { file: raw === null ? { version: 1, users: [] } : JSON.parse(raw), etag };
 }
 
-async function writeUsers(store, file) {
+/** Returns false if the live copy changed since it was read. */
+async function writeUsers(store, file, etag) {
   const body = JSON.stringify(file, null, 2);
   if (store) {
-    await store.client.send(
-      new PutObjectCommand({ Bucket: store.bucket, Key: R2_KEY, Body: body, ContentType: "application/json; charset=utf-8" })
-    );
+    try {
+      await store.client.send(
+        new PutObjectCommand({
+          Bucket: store.bucket,
+          Key: R2_KEY,
+          Body: body,
+          ContentType: "application/json; charset=utf-8",
+          ...(etag ? { IfMatch: etag } : { IfNoneMatch: "*" })
+        })
+      );
+    } catch (error) {
+      if (error?.$metadata?.httpStatusCode === 412) return false;
+      throw error;
+    }
   } else {
     await fs.mkdir(path.dirname(FS_PATH), { recursive: true });
-    await fs.writeFile(FS_PATH, body, "utf8");
+    const temporary = `${FS_PATH}.${randomBytes(4).toString("hex")}.tmp`;
+    await fs.writeFile(temporary, body, "utf8");
+    await fs.rename(temporary, FS_PATH);
   }
+  return true;
 }
 
 /** One reader for all prompts. Typed characters are not echoed; piped input works too. */
@@ -88,12 +112,53 @@ function createPrompter() {
   };
 }
 
+/** Adds the admin to `file`, or resets the account already there. Returns true when there was one. */
+function applyAdmin(file, { email, name, passwordHash }) {
+  const now = new Date().toISOString();
+  const existing = file.users.find((u) => u.email === email);
+  if (existing) {
+    Object.assign(existing, {
+      orgId: existing.orgId ?? DEFAULT_ORG_ID,
+      name,
+      role: "admin",
+      passwordHash,
+      active: true,
+      mustChangePassword: false,
+      sessionVersion: (existing.sessionVersion ?? 0) + 1,
+      updatedAt: now
+    });
+    return true;
+  }
+  file.users.push({
+    id: randomUUID(),
+    orgId: DEFAULT_ORG_ID,
+    email,
+    name,
+    role: "admin",
+    passwordHash,
+    active: true,
+    mustChangePassword: false,
+    sessionVersion: 0,
+    createdAt: now,
+    updatedAt: now
+  });
+  return false;
+}
+
 async function main() {
   const [emailArg, ...nameParts] = process.argv.slice(2);
   const email = emailArg?.trim().toLowerCase();
   const name = nameParts.join(" ").trim();
-  if (!email || !email.includes("@") || !name) {
+  if (!email || !name) {
     console.error('Usage: npm run create-admin -- you@example.com "Your Name"');
+    process.exit(1);
+  }
+  if (!emailSchema.safeParse(email).success) {
+    console.error(`"${email}" isn't a valid email address.`);
+    process.exit(1);
+  }
+  if (!nameSchema.safeParse(name).success) {
+    console.error("The name must be 120 characters or fewer.");
     process.exit(1);
   }
 
@@ -110,43 +175,18 @@ async function main() {
   prompter.close();
 
   const store = r2();
-  const file = await readUsers(store);
-  const now = new Date().toISOString();
   const passwordHash = await hashPassword(password);
-  const existing = file.users.find((u) => u.email === email);
-  if (existing) {
-    Object.assign(existing, {
-      orgId: existing.orgId ?? DEFAULT_ORG_ID,
-      name,
-      role: "admin",
-      passwordHash,
-      active: true,
-      mustChangePassword: false,
-      failedLogins: 0,
-      lockedUntil: null,
-      sessionVersion: (existing.sessionVersion ?? 0) + 1,
-      updatedAt: now
-    });
-  } else {
-    file.users.push({
-      id: randomUUID(),
-      orgId: DEFAULT_ORG_ID,
-      email,
-      name,
-      role: "admin",
-      passwordHash,
-      active: true,
-      mustChangePassword: false,
-      failedLogins: 0,
-      sessionVersion: 0,
-      lockedUntil: null,
-      createdAt: now,
-      updatedAt: now
-    });
+  let updated = false;
+  let written = false;
+  /* If the live site changes an account meanwhile, read it again and make the change to that copy. */
+  for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS && !written; attempt++) {
+    const { file, etag } = await readUsers(store);
+    updated = applyAdmin(file, { email, name, passwordHash });
+    written = await writeUsers(store, file, etag);
   }
-  await writeUsers(store, file);
+  if (!written) throw new Error("Accounts kept changing at the same time. Nothing was saved: please try again.");
   const where = store ? `R2 bucket "${store.bucket}"` : FS_PATH;
-  console.log(`${existing ? "Updated" : "Created"} admin ${email} in ${where}.`);
+  console.log(`${updated ? "Updated" : "Created"} admin ${email} in ${where}.`);
 }
 
 main().catch((error) => {

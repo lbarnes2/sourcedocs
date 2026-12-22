@@ -1,6 +1,8 @@
+import { randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { isR2Configured, r2GetObjectUtf8WithEtag, r2PutObjectUtf8IfUnchanged } from "@/lib/storage/r2";
+import { withKeyLock } from "@/lib/storage/keyedLock";
 import { usersFileSchema } from "@/lib/validation/userSchemas";
 import type { StoredUser, UsersFile } from "@/types/auth";
 
@@ -10,7 +12,7 @@ const FS_PATH = path.join(process.cwd(), "data", "users.json");
 
 /** How long permission checks may reuse a read of the users file. */
 const CACHE_MS = 30_000;
-const MAX_WRITE_ATTEMPTS = 4;
+const MAX_WRITE_ATTEMPTS = 6;
 
 /** A rule broken by a requested change (e.g. removing the last admin). Its message is safe to show. */
 export class UserRuleError extends Error {}
@@ -24,8 +26,8 @@ interface Snapshot {
 let cache: { users: StoredUser[]; at: number } | null = null;
 
 function parse(raw: string | null): UsersFile {
-  if (!raw) return { version: 1, users: [] };
-  /* Fail loudly: silently treating a damaged file as "no users" would lock everyone out with no clue why. */
+  if (raw === null) return { version: 1, users: [] };
+  /* Fail loudly: treating a blank or damaged file as "no users" would let the next save wipe every account. */
   return usersFileSchema.parse(JSON.parse(raw));
 }
 
@@ -47,7 +49,10 @@ async function writeSnapshot(file: UsersFile, etag: string | null): Promise<bool
   const body = JSON.stringify(file, null, 2);
   if (isR2Configured()) return r2PutObjectUtf8IfUnchanged(R2_KEY, body, etag);
   await fs.mkdir(path.dirname(FS_PATH), { recursive: true });
-  await fs.writeFile(FS_PATH, body, "utf8");
+  /* Written beside it, then swapped in, so nobody ever reads a half-written file. */
+  const temporary = `${FS_PATH}.${randomBytes(4).toString("hex")}.tmp`;
+  await fs.writeFile(temporary, body, "utf8");
+  await fs.rename(temporary, FS_PATH);
   return true;
 }
 
@@ -83,20 +88,26 @@ export async function getUserByIdCached(
 
 /**
  * Read-modify-write of the whole users list. If another request changed the file in between,
- * re-reads and re-applies `change`, so concurrent edits are never silently lost.
+ * re-reads and re-applies `change`, so concurrent edits are never silently lost. Return `users: null`
+ * to leave the file alone.
  */
 export async function mutateUsers<T>(
-  change: (users: StoredUser[]) => { users: StoredUser[]; result: T }
+  change: (users: StoredUser[]) => { users: StoredUser[] | null; result: T }
 ): Promise<T> {
-  for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt++) {
-    const { file, etag } = await readSnapshot();
-    const { users, result } = change(file.users.map((u) => ({ ...u })));
-    if (await writeSnapshot({ ...file, users }, etag)) {
-      cache = { users, at: Date.now() };
-      return result;
+  /* One at a time in this process (local files have no ETag); the ETag covers other servers using R2. */
+  return withKeyLock("users", async () => {
+    for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt++) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, Math.random() * 200 * attempt));
+      const { file, etag } = await readSnapshot();
+      const { users, result } = change(file.users.map((u) => ({ ...u })));
+      if (!users) return result;
+      if (await writeSnapshot({ ...file, users }, etag)) {
+        cache = { users, at: Date.now() };
+        return result;
+      }
     }
-  }
-  throw new Error("Accounts were being changed at the same time. Please try again.");
+    throw new Error("Accounts were being changed at the same time. Please try again.");
+  });
 }
 
 /** Updates one user. Returns the updated user, or null if it no longer exists. */
@@ -106,7 +117,7 @@ export async function updateUser(
 ): Promise<StoredUser | null> {
   return mutateUsers((users) => {
     const index = users.findIndex((u) => u.id === id);
-    if (index < 0) return { users, result: null };
+    if (index < 0) return { users: null, result: null };
     users[index] = { ...change(users[index]), updatedAt: new Date().toISOString() };
     return { users, result: users[index] };
   });

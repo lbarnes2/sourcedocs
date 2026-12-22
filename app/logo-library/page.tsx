@@ -4,6 +4,7 @@ import { useAccess } from "@/app/components/CurrentUser";
 import { useCallback, useEffect, useState } from "react";
 import { ImagePlus, Pencil, Trash2, TriangleAlert } from "lucide-react";
 import { Callout, Field, Modal, PageHeader, Section, Toasts } from "@/app/components/ui";
+import { readResponseError } from "@/lib/http/readError";
 import { LOGO_UPLOAD_ACCEPT } from "@/lib/logos/logoUpload";
 
 type LogoKind = "venue" | "client";
@@ -12,6 +13,7 @@ type LogoItem = { key: string; label: string; assetUrl: string; printable?: bool
 async function parseApiResponse(
   response: Response
 ): Promise<{ error?: string; items?: LogoItem[]; configured?: boolean; key?: string; references?: string[] }> {
+  if (response.status === 401) return { error: await readResponseError(response, "") };
   return response.json().catch(() => ({}));
 }
 

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { z } from "zod";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { mergeRooms } from "@/lib/venues/merge";
@@ -9,7 +10,7 @@ type Ctx = { params: Promise<{ id: string }> };
 const bodySchema = z.object({ fromId: z.string().min(1).max(100), intoId: z.string().min(1).max(100) });
 
 /** Fold one of the venue's rooms into another. Returns the venue and the merged room's id. */
-export async function POST(request: Request, context: Ctx) {
+export const POST = logged(async (request: Request, context: Ctx) => {
   const { id } = await context.params;
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "Pick the two rooms to merge." }, { status: 400 });
@@ -24,4 +25,4 @@ export async function POST(request: Request, context: Ctx) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Couldn't merge the rooms.") }, { status: 400 });
   }
-}
+});

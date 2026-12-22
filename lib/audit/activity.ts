@@ -33,8 +33,8 @@ export interface ActivityEntry {
   method: string;
   path: string;
   address: string;
-  /** "denied" when the request was refused (e.g. a wrong password). */
-  outcome: "ok" | "denied";
+  /** "denied" when it was refused (e.g. a wrong password); "failed" when it was allowed but didn't work. */
+  outcome: "ok" | "denied" | "failed";
 }
 
 function day(iso: string): string {

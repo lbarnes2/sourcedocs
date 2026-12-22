@@ -80,6 +80,7 @@ export function ActivitySection({ onError }: { onError: (message: string) => voi
                     <td>
                       {e.action}
                       {e.outcome === "denied" ? <span className="badge badge--danger activity-denied">Refused</span> : null}
+                      {e.outcome === "failed" ? <span className="badge badge--warning activity-denied">Didn&apos;t work</span> : null}
                     </td>
                     <td className="text-muted text-sm">{e.address}</td>
                   </tr>

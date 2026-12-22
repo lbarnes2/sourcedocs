@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { isR2Configured } from "@/lib/storage/r2";
 import { deleteClientLogo, listClientLogos, renameClientLogo, saveClientLogoUpload } from "@/lib/logos/clientR2";
@@ -18,7 +19,7 @@ export async function GET() {
   return NextResponse.json({ configured: true, items });
 }
 
-export async function POST(request: Request) {
+export const POST = logged(async (request: Request) => {
   if (!isR2Configured()) {
     return NextResponse.json({ error: "R2 is not configured." }, { status: 503 });
   }
@@ -43,9 +44,9 @@ export async function POST(request: Request) {
     const message = errorMessage(error, "Upload failed.");
     return NextResponse.json({ error: message }, { status: 400 });
   }
-}
+});
 
-export async function PATCH(request: Request) {
+export const PATCH = logged(async (request: Request) => {
   if (!isR2Configured()) {
     return NextResponse.json({ error: "R2 is not configured." }, { status: 503 });
   }
@@ -66,9 +67,9 @@ export async function PATCH(request: Request) {
     const message = errorMessage(error, "Rename failed.");
     return NextResponse.json({ error: message }, { status: 400 });
   }
-}
+});
 
-export async function DELETE(request: Request) {
+export const DELETE = logged(async (request: Request) => {
   if (!isR2Configured()) {
     return NextResponse.json({ error: "R2 is not configured." }, { status: 503 });
   }
@@ -93,4 +94,4 @@ export async function DELETE(request: Request) {
     const message = errorMessage(error, "Delete failed.");
     return NextResponse.json({ error: message }, { status: 400 });
   }
-}
+});

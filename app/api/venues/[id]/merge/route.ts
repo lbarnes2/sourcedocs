@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { z } from "zod";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { venueIdSchema } from "@/lib/validation/venueSchemas";
@@ -30,7 +31,7 @@ const mergeSchema = z.object({
 });
 
 /** Merge another venue into this one, then delete it. Returns the merged venue. */
-export async function POST(request: Request, context: Ctx) {
+export const POST = logged(async (request: Request, context: Ctx) => {
   const { id } = await context.params;
   const parsed = mergeSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
@@ -58,4 +59,4 @@ export async function POST(request: Request, context: Ctx) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Failed to merge the venues.") }, { status: 400 });
   }
-}
+});

@@ -268,7 +268,7 @@ function formatTime(iso: string): string {
 }
 
 export default function FloorplansPage() {
-  const { canEdit } = useAccess();
+  const { canEdit, viewOnly } = useAccess();
   const [draft, setDraft] = useState<FloorplanDocument>(() => buildEmptyFloorplanDraft());
   const draftRef = useRef(draft);
   const pastRef = useRef<FloorplanDocument[]>([]);
@@ -1802,14 +1802,14 @@ export default function FloorplansPage() {
   );
 
   useEffect(() => {
-    if (!dirty || !canEdit) return;
+    if (!dirty || viewOnly) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirty, canEdit]);
+  }, [dirty, viewOnly]);
 
   // Keyboard shortcuts. The handler is re-bound each render so it always sees fresh state.
   const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => undefined);

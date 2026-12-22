@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import JSZip from "jszip";
 import { z } from "zod";
 import { parseCsv, normalizeAndValidate } from "@/lib/csv/normalize";
@@ -112,7 +113,7 @@ function documentFilename(doc: DocumentType): string {
   }
 }
 
-export async function POST(request: Request) {
+export const POST = logged(async (request: Request) => {
   try {
     const payload = await request.json();
     const mode = payload.mode;
@@ -236,4 +237,4 @@ export async function POST(request: Request) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Unexpected generation error") }, { status: 400 });
   }
-}
+});

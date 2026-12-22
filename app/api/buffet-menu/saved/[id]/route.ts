@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { BUFFET_MENU_PREFIX, deleteSavedBuffetMenu, getSavedBuffetMenu } from "@/lib/buffetMenu/savedR2";
 
@@ -20,7 +21,7 @@ export async function GET(_request: Request, context: Ctx) {
   }
 }
 
-export async function DELETE(_request: Request, context: Ctx) {
+export const DELETE = logged(async (_request: Request, context: Ctx) => {
   const { id } = await context.params;
   if (!id) {
     return NextResponse.json({ error: "Missing id." }, { status: 400 });
@@ -33,4 +34,4 @@ export async function DELETE(_request: Request, context: Ctx) {
     const message = errorMessage(error, "Delete failed.");
     return NextResponse.json({ error: message }, { status: 400 });
   }
-}
+});

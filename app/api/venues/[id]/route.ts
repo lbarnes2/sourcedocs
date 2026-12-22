@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { venueDetailsUpdateSchema } from "@/lib/validation/venueSchemas";
 import { deleteUnusedTraceImages } from "@/lib/floorplans/traceImages";
@@ -27,7 +28,7 @@ export async function GET(_request: Request, context: Ctx) {
  * a stored room the page didn't know about (added by another tool since it loaded) is kept, after the
  * others. With `base`, only what the page changed is saved. A new room with `copyOf` starts with a copy of that room's tool sections.
  */
-export async function PATCH(request: Request, context: Ctx) {
+export const PATCH = logged(async (request: Request, context: Ctx) => {
   const { id } = await context.params;
   const parsed = venueDetailsUpdateSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
@@ -84,9 +85,9 @@ export async function PATCH(request: Request, context: Ctx) {
     const message = errorMessage(error, "Failed to save the venue.");
     return NextResponse.json({ error: message }, { status: message === "Venue not found." ? 404 : 400 });
   }
-}
+});
 
-export async function DELETE(_request: Request, context: Ctx) {
+export const DELETE = logged(async (_request: Request, context: Ctx) => {
   try {
     const { id } = await context.params;
     const before = await getVenue(id);
@@ -98,4 +99,4 @@ export async function DELETE(_request: Request, context: Ctx) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Failed to delete the venue.") }, { status: 400 });
   }
-}
+});
