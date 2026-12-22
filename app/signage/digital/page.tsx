@@ -1,5 +1,6 @@
 "use client";
 
+import { useAccess } from "@/app/components/CurrentUser";
 import { Copy, ExternalLink, GalleryHorizontal, ImageUp, KeyRound, MonitorPlay, Pencil, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Callout, Disclosure, Field, Modal, PageHeader, Section, Segmented, Toasts } from "@/app/components/ui";
@@ -52,6 +53,7 @@ function ScreenThumb({ screen }: { screen: SignageScreenWithStatus }) {
 
 /** Signage › Digital signage: the TVs, their links, and what each one is showing. */
 export default function DigitalSignagePage() {
+  const { canEdit } = useAccess();
   const [screens, setScreens] = useState<SignageScreenWithStatus[] | null>(null);
   const [venues, setVenues] = useState<Venue[]>([]);
   const [venuesLoaded, setVenuesLoaded] = useState(false);
@@ -174,7 +176,7 @@ export default function DigitalSignagePage() {
     });
   }
 
-  const newScreenButton = (
+  const newScreenButton = !canEdit ? null : (
     <button
       type="button"
       className="btn-primary"
@@ -260,6 +262,7 @@ export default function DigitalSignagePage() {
                             <ExternalLink size={14} aria-hidden />
                           </a>
                         </div>
+                        {canEdit ? (
                         <div className="screen-card-actions">
                           <button type="button" className="btn-sm" disabled={busy} onClick={() => setEditingId(screen.id)}>
                             <GalleryHorizontal size={14} aria-hidden /> Slides{screen.slides.length ? ` (${screen.slides.length})` : ""}
@@ -313,6 +316,7 @@ export default function DigitalSignagePage() {
                             <Trash2 size={14} aria-hidden />
                           </button>
                         </div>
+                        ) : null}
                       </div>
                     </li>
                   );

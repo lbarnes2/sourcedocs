@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
+import { currentSavedBy } from "@/lib/auth/savedBy";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { listSavedBarMenus, putSavedBarMenu, safeBarMenuId } from "@/lib/barMenu/store";
 import { isR2Configured } from "@/lib/storage/r2";
@@ -31,6 +32,7 @@ export async function PUT(request: Request) {
     ...rest,
     schemaVersion: BAR_MENU_JSON_SCHEMA_VERSION,
     savedAt: new Date().toISOString(),
+    savedBy: await currentSavedBy(),
     name: name.trim() || "Untitled bar menu"
   };
   try {

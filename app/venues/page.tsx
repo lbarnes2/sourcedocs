@@ -1,5 +1,6 @@
 "use client";
 
+import { EditOnly } from "@/app/components/CurrentUser";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Building2, LayoutGrid, MapPin, Plus, Signpost } from "lucide-react";
@@ -57,9 +58,11 @@ export default function VenuesPage() {
         title="Venues"
         description="The places you work: address, contacts and notes, with each venue's rooms, sign pack and floor plans in one place."
         actions={
-          <button type="button" className="btn-primary" onClick={() => setNaming("")}>
-            <Plus size={15} aria-hidden /> New venue
-          </button>
+          <EditOnly>
+            <button type="button" className="btn-primary" onClick={() => setNaming("")}>
+              <Plus size={15} aria-hidden /> New venue
+            </button>
+          </EditOnly>
         }
       />
 
@@ -75,9 +78,11 @@ export default function VenuesPage() {
               <strong>No venues yet</strong>
               <div>Add a venue once, then use it for sign packs and floor plans. Every detail is optional apart from its name.</div>
             </div>
-            <button type="button" className="btn-primary" onClick={() => setNaming("")}>
-              <Plus size={16} aria-hidden /> New venue
-            </button>
+            <EditOnly>
+              <button type="button" className="btn-primary" onClick={() => setNaming("")}>
+                <Plus size={16} aria-hidden /> New venue
+              </button>
+            </EditOnly>
           </div>
         </Section>
       ) : (

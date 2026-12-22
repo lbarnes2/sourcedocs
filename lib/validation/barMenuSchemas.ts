@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { savedBySchema } from "@/lib/validation/userSchemas";
 import * as limits from "@/lib/validation/limits";
 import { BAR_MENU_JSON_SCHEMA_VERSION } from "@/types/barMenu";
 
@@ -68,6 +69,7 @@ export const barMenuSavedFileSchema = z.object({
   ...selectionFields,
   schemaVersion: z.literal(BAR_MENU_JSON_SCHEMA_VERSION),
   savedAt: z.string().min(1).max(80),
+  savedBy: savedBySchema.optional(),
   name: z.string().min(1).max(limits.MAX_BAR_SAVED_NAME_CHARS),
   tierName: name,
   snapshot: snapshotSchema

@@ -1,5 +1,6 @@
 "use client";
 
+import { EditOnly } from "@/app/components/CurrentUser";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CalendarDays, Plus } from "lucide-react";
@@ -91,9 +92,11 @@ export default function EventsPage() {
         title="Events"
         description="Keep an event's details, venue and documents together. Start here, or add documents you've already made."
         actions={
-          <button type="button" className="btn-primary" onClick={() => setAdding(BLANK)}>
-            <Plus size={15} aria-hidden /> New event
-          </button>
+          <EditOnly>
+            <button type="button" className="btn-primary" onClick={() => setAdding(BLANK)}>
+              <Plus size={15} aria-hidden /> New event
+            </button>
+          </EditOnly>
         }
       />
 
@@ -114,9 +117,11 @@ export default function EventsPage() {
                 saved, such as a floorplan, and choose Add to an event.
               </div>
             </div>
-            <button type="button" className="btn-primary" onClick={() => setAdding(BLANK)}>
-              <Plus size={16} aria-hidden /> New event
-            </button>
+            <EditOnly>
+              <button type="button" className="btn-primary" onClick={() => setAdding(BLANK)}>
+                <Plus size={16} aria-hidden /> New event
+              </button>
+            </EditOnly>
           </div>
         </Section>
       ) : (

@@ -1,5 +1,6 @@
 "use client";
 
+import { EditOnly, useAccess } from "@/app/components/CurrentUser";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowUp, ChevronLeft, ChevronRight, Copy, Plus, Save, Search, Trash2, X } from "lucide-react";
@@ -92,6 +93,7 @@ function PriceInput({
 }
 
 export default function BarProductBankPage() {
+  const { canEdit } = useAccess();
   const [loaded, setLoaded] = useState<BarProductBank | null>(null);
   const [draft, setDraft] = useState<Contents>(() => contentsOf(emptyBarBank()));
   const [storage, setStorage] = useState<"r2" | "local" | "">("");
@@ -318,13 +320,15 @@ export default function BarProductBankPage() {
             <Link className="btn" href="/bar-menu">
               <ArrowLeft size={15} aria-hidden /> Bar menus
             </Link>
-            <button type="button" className="btn-primary" onClick={() => void save()} disabled={busy || !dirty}>
-              <Save size={15} aria-hidden /> {busy ? "Saving…" : "Save bank"}
-            </button>
+            <EditOnly>
+              <button type="button" className="btn-primary" onClick={() => void save()} disabled={busy || !dirty}>
+                <Save size={15} aria-hidden /> {busy ? "Saving…" : "Save bank"}
+              </button>
+            </EditOnly>
           </>
         }
       />
-      {dirty || notice ? <p className="text-muted header-note">{dirty ? "Unsaved changes." : `${notice}.`}</p> : null}
+      {canEdit && (dirty || notice) ? <p className="text-muted header-note">{dirty ? "Unsaved changes." : `${notice}.`}</p> : null}
 
       {storage === "local" ? (
         <Callout tone="info">
@@ -351,7 +355,8 @@ export default function BarProductBankPage() {
         </Callout>
       ) : null}
 
-      {empty ? (
+      <fieldset className="fieldset-plain stack" disabled={!canEdit}>
+      {empty && canEdit ? (
         <Section title="Get started">
           <p className="text-muted" style={{ marginTop: 0 }}>
             Start with the usual bar categories (Draught, Beer &amp; Cider, Wine, Spirits, Mixers, Soft Drinks) and a
@@ -602,6 +607,7 @@ export default function BarProductBankPage() {
           ) : null}
         </div>
       </Section>
+      </fieldset>
 
       <Toasts>
         {error ? (

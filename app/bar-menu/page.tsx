@@ -1,5 +1,8 @@
 "use client";
 
+import { useAccess } from "@/app/components/CurrentUser";
+import type { SavedBy } from "@/types/auth";
+import { savedLabel } from "@/lib/format/savedLabel";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, FilePlus, FolderOpen, Package, Save, Search, Trash2 } from "lucide-react";
@@ -24,7 +27,7 @@ import { EventBar } from "@/app/events/EventBar";
 import { useEventLink } from "@/app/events/useEventLink";
 
 type BackgroundItem = { key: string; label: string; assetUrl: string };
-type SavedListItem = { id: string; name: string; savedAt: string; tierName: string };
+type SavedListItem = { id: string; name: string; savedAt: string; savedBy?: SavedBy; tierName: string };
 
 const UNTITLED = "Untitled bar menu";
 const PREVIEW_DEBOUNCE_MS = 600;
@@ -137,6 +140,7 @@ export default function BarMenuPage() {
   const [bank, setBank] = useState<BarProductBank | null>(null);
   const [selection, setSelection] = useState<BarMenuSelection>(() => emptySelection());
   const [name, setName] = useState(UNTITLED);
+  const { canEdit } = useAccess();
   const [savedId, setSavedId] = useState<string | null>(null);
   /** The menu as last saved or opened. Null while loading; "" once the saved copy is deleted, so it all counts as unsaved. */
   const [cleanSnapshot, setCleanSnapshot] = useState<string | null>(null);
@@ -388,30 +392,36 @@ export default function BarMenuPage() {
         description="Tick the products on this bar, pick a price tier and print a one-page A4 menu."
         actions={
           <>
-            <input
-              className="header-input"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={MAX_BAR_SAVED_NAME_CHARS}
-              aria-label="Menu name"
-              placeholder="Menu name"
-            />
-            <button type="button" onClick={() => void save()} disabled={busy || !bank}>
-              <Save size={15} aria-hidden /> Save
-            </button>
+            {canEdit ? (
+              <>
+                <input
+                  className="header-input"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  maxLength={MAX_BAR_SAVED_NAME_CHARS}
+                  aria-label="Menu name"
+                  placeholder="Menu name"
+                />
+                <button type="button" onClick={() => void save()} disabled={busy || !bank}>
+                  <Save size={15} aria-hidden /> Save
+                </button>
+              </>
+            ) : null}
             <button type="button" onClick={() => setSavedOpen(true)}>
               <FolderOpen size={15} aria-hidden /> Open
             </button>
-            <button type="button" className="icon-btn icon-btn--bordered" onClick={newMenu} disabled={busy} aria-label="New menu" title="New menu">
-              <FilePlus size={16} />
-            </button>
+            {canEdit ? (
+              <button type="button" className="icon-btn icon-btn--bordered" onClick={newMenu} disabled={busy} aria-label="New menu" title="New menu">
+                <FilePlus size={16} />
+              </button>
+            ) : null}
             <Link className="btn" href="/bar-menu/products">
               <Package size={15} aria-hidden /> Product bank
             </Link>
           </>
         }
       />
-      {dirty || savedNotice ? <p className="text-muted header-note">{dirty ? "Unsaved changes." : `${savedNotice}.`}</p> : null}
+      {canEdit && (dirty || savedNotice) ? <p className="text-muted header-note">{dirty ? "Unsaved changes." : `${savedNotice}.`}</p> : null}
 
       <EventBar link={eventLink} docName={name.trim() || UNTITLED} details={() => (name.trim() === UNTITLED ? {} : { name })} />
 
@@ -436,15 +446,17 @@ export default function BarMenuPage() {
                     </button>
                     <span className="list-item-meta">
                       {item.tierName ? `${item.tierName} · ` : ""}
-                      {new Date(item.savedAt).toLocaleString()}
+                      {savedLabel(item.savedAt, item.savedBy)}
                     </span>
                   </div>
                   <button type="button" className="btn-sm" disabled={busy} onClick={() => void open(item.id)}>
                     Open
                   </button>
-                  <button type="button" className="icon-btn icon-btn--sm btn-danger" aria-label={`Delete ${item.name}`} onClick={() => void remove(item)}>
-                    <Trash2 size={15} />
-                  </button>
+                  {canEdit ? (
+                    <button type="button" className="icon-btn icon-btn--sm btn-danger" aria-label={`Delete ${item.name}`} onClick={() => void remove(item)}>
+                      <Trash2 size={15} />
+                    </button>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -477,6 +489,7 @@ export default function BarMenuPage() {
             </Callout>
           ) : null}
 
+          <fieldset className="fieldset-plain stack" disabled={!canEdit}>
           <Section title="Menu settings">
             <div className="form-grid">
               <Field label="Price tier" hint={!tier && bank?.tiers.length ? "Choose the prices this bar charges." : undefined}>
@@ -610,6 +623,7 @@ export default function BarMenuPage() {
               {bank && !b.products.length ? <p className="text-muted" style={{ margin: 0 }}>No products yet.</p> : null}
             </div>
           </Section>
+          </fieldset>
 
           <Section title="Download" description="One A4 portrait page. The text is sized to fill the page and never runs onto a second one.">
             <div className="card-foot card-foot--inset card-foot--between">

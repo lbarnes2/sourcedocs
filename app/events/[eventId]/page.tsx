@@ -1,5 +1,8 @@
 "use client";
 
+import { EditOnly, useAccess } from "@/app/components/CurrentUser";
+import type { SavedBy } from "@/types/auth";
+import { savedLabel } from "@/lib/format/savedLabel";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { FileText, Plus, Save, Signpost, Trash2, X } from "lucide-react";
@@ -93,6 +96,9 @@ export default function EventPage() {
   const [busy, setBusy] = useState(false);
   const [linkBusy, setLinkBusy] = useState(false);
   const [printing, setPrinting] = useState(false);
+  /** When it was last saved, and by whom. */
+  const { canEdit } = useAccess();
+  const [stamp, setStamp] = useState<{ at: string; by?: SavedBy } | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -102,6 +108,7 @@ export default function EventPage() {
         setSaved(draftOf(event));
         setDraft(draftOf(event));
         setLinks(event.links);
+        setStamp({ at: event.updatedAt, by: event.updatedBy });
       })
       .catch((err: unknown) => live && setLoadError(messageOf(err, "Could not load the event.")));
     fetchVenues()
@@ -142,7 +149,9 @@ export default function EventPage() {
     setNotice("");
     const sent = draft;
     try {
-      const next = draftOf(await saveEventDetails(eventId, changesBetween(saved, sent)));
+      const stored = await saveEventDetails(eventId, changesBetween(saved, sent));
+      setStamp({ at: stored.updatedAt, by: stored.updatedBy });
+      const next = draftOf(stored);
       // Anything typed while it was saving stays, as an unsaved change.
       if (draftRef.current === sent) {
         setSaved(next);
@@ -269,18 +278,22 @@ export default function EventPage() {
           </p>
           <h1>{draft.name.trim() || "Unnamed event"}</h1>
           <p>{[draft.number.trim(), draft.dateText.trim() || written].filter(Boolean).join(" · ") || "No date yet"}</p>
+          {stamp && Date.parse(stamp.at) > 0 ? <p className="text-muted text-sm">Last saved {savedLabel(stamp.at, stamp.by)}</p> : null}
         </div>
         <div className="page-header-actions">
           {dirty ? <span className="text-muted">Unsaved changes</span> : notice ? <span className="text-muted">{notice}</span> : null}
-          <button type="button" className="btn-primary" disabled={busy || !dirty} onClick={() => void save()}>
-            <Save size={15} aria-hidden /> {busy ? "Saving…" : "Save event"}
-          </button>
+          <EditOnly>
+            <button type="button" className="btn-primary" disabled={busy || !dirty} onClick={() => void save()}>
+              <Save size={15} aria-hidden /> {busy ? "Saving…" : "Save event"}
+            </button>
+          </EditOnly>
         </div>
       </header>
 
       <div className="venue-layout">
         <div className="stack">
           <Section title="Details" description="Copied into documents you start from here. Only the name is required.">
+            <fieldset className="fieldset-plain" disabled={!canEdit}>
             <div className="form-grid">
               <Field label="Event name" className="span-all">
                 <input value={draft.name} maxLength={MAX_EVENT_RECORD_NAME_CHARS} onChange={(e) => set({ name: e.target.value })} />
@@ -326,6 +339,7 @@ export default function EventPage() {
                 <textarea rows={4} value={draft.notes} maxLength={10_000} onChange={(e) => set({ notes: e.target.value })} />
               </Field>
             </div>
+            </fieldset>
           </Section>
         </div>
 
@@ -340,6 +354,7 @@ export default function EventPage() {
               ) : null
             }
           >
+            <fieldset className="fieldset-plain" disabled={!canEdit}>
             <div className="form-grid">
               <Field label="Venue">
                 <select value={place?.venue.id ?? ""} disabled={!venues} onChange={(e) => set({ venueId: e.target.value, roomIds: [] })}>
@@ -387,6 +402,7 @@ export default function EventPage() {
                 </Field>
               ) : null}
             </div>
+            </fieldset>
             {venues && draft.venueId && !place ? (
               <Callout tone="warning">The venue chosen for this event has been deleted. Choose another.</Callout>
             ) : null}
@@ -401,6 +417,7 @@ export default function EventPage() {
                   <div key={kind} className="stack stack--sm">
                     <div className="row row--between">
                       <strong className="field-label">{plural}</strong>
+                      {canEdit ? (
                       <span className="row">
                         <button
                           type="button"
@@ -418,6 +435,7 @@ export default function EventPage() {
                           <Plus size={14} aria-hidden /> New
                         </Link>
                       </span>
+                      ) : null}
                     </div>
                     {mine.length ? (
                       <ul className="list">
@@ -439,10 +457,11 @@ export default function EventPage() {
                                   {gone
                                     ? "This has been deleted."
                                     : doc
-                                      ? `Saved ${new Date(doc.savedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`
+                                      ? `Saved ${savedLabel(doc.savedAt, doc.savedBy)}`
                                       : " "}
                                 </span>
                               </div>
+                              {canEdit ? (
                               <button
                                 type="button"
                                 className="icon-btn icon-btn--sm"
@@ -453,6 +472,7 @@ export default function EventPage() {
                               >
                                 <X size={14} />
                               </button>
+                              ) : null}
                             </li>
                           );
                         })}
@@ -506,13 +526,17 @@ export default function EventPage() {
             </button>
           }
         >
-          <FunctionSheetEditor value={draft} onChange={set} rooms={place?.rooms ?? []} days={eventDays(draft.date, draft.endDate)} />
+          <fieldset className="fieldset-plain" disabled={!canEdit}>
+            <FunctionSheetEditor value={draft} onChange={set} rooms={place?.rooms ?? []} days={eventDays(draft.date, draft.endDate)} />
+          </fieldset>
         </Section>
-        <div className="row row--end">
+        <EditOnly>
+          <div className="row row--end">
             <button type="button" className="btn-ghost btn-danger btn-sm" disabled={busy} onClick={() => void remove()}>
               <Trash2 size={14} aria-hidden /> Delete event
             </button>
           </div>
+        </EditOnly>
       </div>
 
       {picking ? (
@@ -543,7 +567,7 @@ export default function EventPage() {
                     <div className="list-item-main">
                       <span className="list-item-title">{doc.name}</span>
                       <span className="list-item-meta">
-                        Saved {new Date(doc.savedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+                        Saved {savedLabel(doc.savedAt, doc.savedBy)}
                       </span>
                     </div>
                     {isLinked(picking, doc.id) ? (

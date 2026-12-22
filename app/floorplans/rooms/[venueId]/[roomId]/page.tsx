@@ -1,5 +1,6 @@
 "use client";
 
+import { useAccess } from "@/app/components/CurrentUser";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Hand, ImagePlus, Maximize, MousePointer2, PencilRuler, Redo2, RulerDimensionLine, Save, Shapes, Square, Type, Undo2 } from "lucide-react";
@@ -41,6 +42,7 @@ function objectsOf(template: FloorplanRoomTemplate): FloorplanCanvasObject[] {
 
 /** Edit one room template: its walls, doors and windows, and the fixtures that stay with the room. */
 export default function RoomTemplateEditorPage() {
+  const { canEdit } = useAccess();
   const params = useParams<{ venueId: string; roomId: string }>();
   const router = useRouter();
   const library = useFloorplanLibrary();
@@ -222,13 +224,13 @@ export default function RoomTemplateEditorPage() {
 
   // Leaving with unsaved changes asks first.
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty || !canEdit) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirty]);
+  }, [dirty, canEdit]);
 
   /* ---------- editing ---------- */
 
@@ -478,7 +480,7 @@ export default function RoomTemplateEditorPage() {
     const key = event.key.toLowerCase();
     if (meta && key === "s") {
       event.preventDefault();
-      if (!saving) void save();
+      if (!saving && canEdit) void save();
       return;
     }
     if (scaling && event.key === "Escape") {
@@ -617,9 +619,11 @@ export default function RoomTemplateEditorPage() {
           <Link href={venueHref} className="btn">
             <ArrowLeft size={15} aria-hidden /> Back
           </Link>
-          <button type="button" className="btn-primary" disabled={saving || !venue} onClick={() => void save()} title="Save the room (⌘S)">
-            <Save size={15} aria-hidden /> {saving ? "Saving…" : dirty || isNew ? "Save room" : "Saved"}
-          </button>
+          {canEdit ? (
+            <button type="button" className="btn-primary" disabled={saving || !venue} onClick={() => void save()} title="Save the room (⌘S)">
+              <Save size={15} aria-hidden /> {saving ? "Saving…" : dirty || isNew ? "Save room" : "Saved"}
+            </button>
+          ) : null}
         </div>
       </header>
 

@@ -7,7 +7,7 @@ import Link from "next/link";
 import { LogOut, Settings } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { Fragment, type ReactNode, useEffect } from "react";
-import { CurrentUserProvider, useCurrentUser } from "./CurrentUser";
+import { CurrentUserProvider, useCurrentUser, ViewOnlyNote } from "./CurrentUser";
 import { NAV_TOOLS } from "./navTools";
 
 async function signOut() {
@@ -117,7 +117,10 @@ function ShellFrame({ children }: { children: ReactNode }) {
           </button>
         </nav>
       </aside>
-      <div className="shell-main">{children}</div>
+      <div className="shell-main">
+        {pathname === "/account" || pathname?.startsWith("/settings") ? null : <ViewOnlyNote />}
+        {children}
+      </div>
       <Analytics />
       <SpeedInsights />
     </div>

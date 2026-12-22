@@ -4,6 +4,7 @@
  */
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { currentSavedBy, readSavedBy } from "@/lib/auth/savedBy";
 import { assertSafeProfileId, isSafeProfileId } from "@/lib/profiles/profileId";
 import { withKeyLock } from "@/lib/storage/keyedLock";
 import { isR2Configured, r2DeleteObject, r2GetObjectUtf8, r2ListObjectKeys, r2PutObjectUtf8 } from "@/lib/storage/r2";
@@ -25,7 +26,8 @@ function parseEvent(id: string, raw: string): EventRecord {
   // Not skipped quietly: a save over an event that can't be read would lose what's in it.
   if (!parsed.success) throw new Error(`The stored event ${id} could not be read.`);
   const when = (v: unknown) => (typeof v === "string" ? v : new Date(0).toISOString());
-  return { ...parsed.data, id, createdAt: when(data.createdAt), updatedAt: when(data.updatedAt) };
+  const updatedBy = readSavedBy(data.updatedBy);
+  return { ...parsed.data, id, createdAt: when(data.createdAt), updatedAt: when(data.updatedAt), ...(updatedBy ? { updatedBy } : {}) };
 }
 
 export async function getEvent(id: string): Promise<EventRecord | null> {
@@ -44,7 +46,8 @@ export async function getEvent(id: string): Promise<EventRecord | null> {
 }
 
 async function writeEvent(event: EventRecord): Promise<EventRecord> {
-  const saved = { ...event, updatedAt: new Date().toISOString() };
+  const updatedBy = await currentSavedBy();
+  const saved: EventRecord = { ...event, updatedAt: new Date().toISOString(), ...(updatedBy ? { updatedBy } : {}) };
   const body = JSON.stringify(saved, null, 2);
   if (isR2Configured()) await r2PutObjectUtf8(`${PREFIX}${event.id}.json`, body);
   else {

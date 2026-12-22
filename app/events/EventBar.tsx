@@ -1,5 +1,6 @@
 "use client";
 
+import { useAccess } from "@/app/components/CurrentUser";
 import Link from "next/link";
 import { CalendarDays } from "lucide-react";
 import { useState } from "react";
@@ -22,6 +23,7 @@ export type EventFromDocument = Partial<EventDetails> & {
  * it to one or make an event from it. A document that isn't saved yet is added when it is.
  */
 export function EventBar({ link, docName, details }: { link: EventLink; docName: string; details: () => EventFromDocument }) {
+  const { canEdit } = useAccess();
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<"existing" | "new">("existing");
   const [draft, setDraft] = useState<NewEventDraft>({ name: "", number: "", date: "" });
@@ -128,9 +130,11 @@ export function EventBar({ link, docName, details }: { link: EventLink; docName:
                 ))
               : "Not part of an event."}
           </span>
-          <button type="button" className="text-button" onClick={show}>
-            {partOf.length ? "Add to another" : "Add to an event"}
-          </button>
+          {canEdit ? (
+            <button type="button" className="text-button" onClick={show}>
+              {partOf.length ? "Add to another" : "Add to an event"}
+            </button>
+          ) : null}
         </>
       )}
 

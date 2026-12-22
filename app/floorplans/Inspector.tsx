@@ -101,7 +101,7 @@ interface Props {
   openingId?: string | null;
   onOpeningId?: (id: string | null) => void;
   /** Where the selected room came from ("Hartwell House › The Orangery, version 3"), and saving it as a template. */
-  roomTemplate?: { source: string | null; onSave: () => void };
+  roomTemplate?: { source: string | null; onSave?: () => void };
   /** The selected room's group (rooms lined up from a venue map): the other rooms' names, locking and detaching. */
   roomGroup?: { names: string[]; locked: boolean; onLock: (locked: boolean) => void; onDetach: () => void };
   /** Doors: the rooms they can lead to, and the room each opens into on this plan (by opening id). */
@@ -1146,7 +1146,7 @@ function RoomFields({
   onFill?: () => void;
   openingId: string | null;
   onOpeningId?: (id: string | null) => void;
-  roomTemplate?: { source: string | null; onSave: () => void };
+  roomTemplate?: { source: string | null; onSave?: () => void };
   roomGroup?: { names: string[]; locked: boolean; onLock: (locked: boolean) => void; onDetach: () => void };
   /** Doors: the rooms they can lead to, and the room each opens into on this plan (by opening id). */
   doorways?: Doorways;
@@ -1216,9 +1216,11 @@ function RoomFields({
       {roomTemplate ? (
         <div className="fp-room-source">
           <span className="field-hint">{roomTemplate.source ? `From ${roomTemplate.source}` : "Not saved as a room template"}</span>
-          <button type="button" className="btn-sm" onClick={roomTemplate.onSave}>
-            <BookmarkPlus size={14} aria-hidden /> {roomTemplate.source ? "Save to template…" : "Save as room template…"}
-          </button>
+          {roomTemplate.onSave ? (
+            <button type="button" className="btn-sm" onClick={roomTemplate.onSave}>
+              <BookmarkPlus size={14} aria-hidden /> {roomTemplate.source ? "Save to template…" : "Save as room template…"}
+            </button>
+          ) : null}
         </div>
       ) : null}
       {roomGroup ? (

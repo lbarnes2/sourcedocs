@@ -118,6 +118,10 @@ Sessions last 12 hours. Five wrong passwords lock an account for 15 minutes (a p
 
 Changing your password, an admin resetting it, or deactivating an account signs that account out on every device. Anyone can also choose **Sign out of other devices** on their account page.
 
+Viewers see a "View only" note at the top of each tool. Save, delete, upload, template and screen buttons are hidden, and forms are locked. Saved buffet and bar menus open as saved, so viewers print them unchanged. Viewers can still make one-off documents and print them: banqueting documents from a guest list, signs, and floorplans (nothing they make is saved). The server checks the role on every change, so hiding buttons is only for clarity.
+
+Saved documents, events and venues record who last saved them. The Open lists and the event and venue pages show it as "Saved … by Name". Anything saved before accounts existed shows the time only.
+
 Admins can see an activity log under **Settings → Activity**: sign-ins (and failed ones), every change, prints, and opened guest lists, with who, when and from which address. Entries are kept for 90 days, in R2 under `audit/` (or `data/audit/`).
 
 Every page is sent with security headers (a content security policy that only allows this site, no framing by other sites, HSTS in production); they're set in `next.config.ts`. Role rules are in `lib/auth/permissions.ts`: a new API route is editor-only for changes unless listed there.

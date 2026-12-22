@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
+import { currentSavedBy } from "@/lib/auth/savedBy";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { defaultThemeSettings } from "@/lib/defaults";
 import { listFloorplans, saveFloorplan } from "@/lib/floorplans/store";
@@ -40,6 +41,7 @@ export async function PUT(request: Request) {
       id,
       name: data.name.trim(),
       savedAt,
+      savedBy: await currentSavedBy(),
       metadata: data.metadata,
       canvas: data.canvas,
       objects: data.objects,

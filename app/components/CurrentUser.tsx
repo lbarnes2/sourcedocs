@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { Eye } from "lucide-react";
 import { hasRole } from "@/lib/auth/roles";
 import type { CurrentUser } from "@/types/auth";
 
@@ -53,3 +54,23 @@ export function CurrentUserProvider({ children }: { children: ReactNode }) {
   return <CurrentUserContext.Provider value={user}>{children}</CurrentUserContext.Provider>;
 }
 
+/** Shows its children only to people who can save (editors and admins). Hidden while the account loads. */
+export function EditOnly({ children }: { children: ReactNode }) {
+  const { canEdit } = useAccess();
+  return canEdit ? <>{children}</> : null;
+}
+
+/** The strip at the top of every tool for viewers, so missing buttons don't look like a fault. */
+export function ViewOnlyNote() {
+  const { user, canEdit } = useAccess();
+  if (!user || canEdit) return null;
+  return (
+    <div className="view-only-note" role="note">
+      <Eye size={15} aria-hidden />
+      <span>
+        <strong>View only.</strong> You can open and print anything, but not save, change or delete. Ask an admin if you
+        need to edit.
+      </span>
+    </div>
+  );
+}

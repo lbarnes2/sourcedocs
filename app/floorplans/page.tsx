@@ -1,5 +1,7 @@
 "use client";
 
+import { useAccess } from "@/app/components/CurrentUser";
+import { savedLabel } from "@/lib/format/savedLabel";
 import { type ReactNode, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -266,6 +268,7 @@ function formatTime(iso: string): string {
 }
 
 export default function FloorplansPage() {
+  const { canEdit } = useAccess();
   const [draft, setDraft] = useState<FloorplanDocument>(() => buildEmptyFloorplanDraft());
   const draftRef = useRef(draft);
   const pastRef = useRef<FloorplanDocument[]>([]);
@@ -1799,14 +1802,14 @@ export default function FloorplansPage() {
   );
 
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty || !canEdit) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirty]);
+  }, [dirty, canEdit]);
 
   // Keyboard shortcuts. The handler is re-bound each render so it always sees fresh state.
   const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
@@ -1816,7 +1819,7 @@ export default function FloorplansPage() {
     const key = event.key.toLowerCase();
     if (meta && key === "s") {
       event.preventDefault();
-      if (!busy) void saveCurrent();
+      if (!busy && canEdit) void saveCurrent();
       return;
     }
     if (meta && key === "p") {
@@ -1998,20 +2001,24 @@ export default function FloorplansPage() {
         description="Lay out tables, shapes and labels, then print."
         actions={
           <>
-            {dirty ? <span className="text-muted">Unsaved changes</span> : null}
-            <input
-              className="header-input"
-              value={draft.name}
-              onChange={(e) => {
-                const name = e.target.value;
-                commit((doc) => ({ ...doc, name }), "name");
-              }}
-              aria-label="Floorplan name"
-              placeholder="Floorplan name"
-            />
-            <button type="button" onClick={() => void saveCurrent()} disabled={busy} title="Save (⌘S)">
-              <Save size={15} aria-hidden /> Save
-            </button>
+            {canEdit ? (
+              <>
+                {dirty ? <span className="text-muted">Unsaved changes</span> : null}
+                <input
+                  className="header-input"
+                  value={draft.name}
+                  onChange={(e) => {
+                    const name = e.target.value;
+                    commit((doc) => ({ ...doc, name }), "name");
+                  }}
+                  aria-label="Floorplan name"
+                  placeholder="Floorplan name"
+                />
+                <button type="button" onClick={() => void saveCurrent()} disabled={busy} title="Save (⌘S)">
+                  <Save size={15} aria-hidden /> Save
+                </button>
+              </>
+            ) : null}
             <button
               type="button"
               onClick={() => {
@@ -2058,10 +2065,12 @@ export default function FloorplansPage() {
               <MenuItem icon={<Building2 size={15} />} hint="Rooms you can start a plan from" onSelect={() => router.push("/venues")}>
                 Venues
               </MenuItem>
-              <MenuSeparator />
-              <MenuItem icon={<Trash2 size={15} />} danger disabled={busy} onSelect={() => void deleteCurrent()}>
-                {isSaved ? "Delete floorplan" : "Discard floorplan"}
-              </MenuItem>
+              {canEdit ? <MenuSeparator /> : null}
+              {canEdit ? (
+                <MenuItem icon={<Trash2 size={15} />} danger disabled={busy} onSelect={() => void deleteCurrent()}>
+                  {isSaved ? "Delete floorplan" : "Discard floorplan"}
+                </MenuItem>
+              ) : null}
             </MenuButton>
           </>
         }
@@ -2135,7 +2144,7 @@ export default function FloorplansPage() {
                           {item.name}
                         </button>
                         <span className="list-item-meta text-muted">
-                          {[item.title && item.title !== item.name ? item.title : null, `Saved ${formatTime(item.savedAt)}`]
+                          {[item.title && item.title !== item.name ? item.title : null, `Saved ${savedLabel(item.savedAt, item.savedBy)}`]
                             .filter(Boolean)
                             .join(" · ")}
                           {item.id === draft.id ? " · Open now" : ""}
@@ -2152,16 +2161,18 @@ export default function FloorplansPage() {
                       >
                         Open
                       </button>
-                      <button
-                        type="button"
-                        className="icon-btn icon-btn--sm btn-danger"
-                        disabled={busy}
-                        onClick={() => void deleteSaved(item)}
-                        aria-label={`Delete ${item.name}`}
-                        title="Delete"
-                      >
-                        <Trash2 size={15} />
-                      </button>
+                      {canEdit ? (
+                        <button
+                          type="button"
+                          className="icon-btn icon-btn--sm btn-danger"
+                          disabled={busy}
+                          onClick={() => void deleteSaved(item)}
+                          aria-label={`Delete ${item.name}`}
+                          title="Delete"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      ) : null}
                     </li>
                   ))}
                 </ul>
@@ -3152,7 +3163,9 @@ fillPrompt ? { polygons: [areaPolygon(fillPrompt.area)] } : canvasHighlight
               openingId={openingId}
               onOpeningId={setOpeningId}
               roomTemplate={
-                primary.type === "room" ? { source: roomSourceText(primary), onSave: () => openSaveTemplate(primary) } : undefined
+                primary.type === "room"
+                  ? { source: roomSourceText(primary), onSave: canEdit ? () => openSaveTemplate(primary) : undefined }
+                  : undefined
               }
               roomGroup={primary.type === "room" ? roomGroupFor(primary) : undefined}
               doorways={primary.type === "room" ? doorwaysFor(primary) : undefined}

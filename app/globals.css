@@ -6881,3 +6881,28 @@ fieldset:disabled .upload-button {
 .activity-denied {
   margin-left: 8px;
 }
+
+/* Viewers: a strip above each tool explaining why there are no save buttons. */
+.view-only-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 32px 0;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--info-soft);
+  color: var(--ink-2);
+  font-size: 0.88rem;
+}
+
+/* Viewers: the buffet menu is shown as saved, so its drag handles go. */
+.buffet-menu-lock:disabled .drag-handle {
+  display: none;
+}
+
+/* Viewers: a locked list of details shows the details only, with no add, suggest or remove buttons. */
+fieldset:disabled .venue-field-add,
+fieldset:disabled .venue-field-row > .icon-btn {
+  display: none;
+}

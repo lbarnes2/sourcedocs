@@ -1,3 +1,4 @@
+import type { SavedBy } from "./auth";
 /**
  * Venues and their rooms, shared by every tool.
  *
@@ -177,6 +178,8 @@ export interface VenueDetails {
 
 export interface Venue extends VenueDetails {
   updatedAt: string;
+  /** Who last saved it, from any tool. Absent on venues saved before accounts existed. */
+  updatedBy?: SavedBy;
   rooms: VenueRoom[];
   /** Signage tool: the venue's sign pack. Absent until one is set up. */
   signage?: VenueSignagePack;

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
+import { currentSavedBy } from "@/lib/auth/savedBy";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { listSavedBuffetMenus, putSavedBuffetMenu } from "@/lib/buffetMenu/savedR2";
 import { isR2Configured } from "@/lib/storage/r2";
@@ -36,6 +37,7 @@ export async function PUT(request: Request) {
   const doc: BuffetMenuSavedFile = {
     schemaVersion: BUFFET_MENU_JSON_SCHEMA_VERSION,
     savedAt,
+    savedBy: await currentSavedBy(),
     name: name.trim(),
     venueLogoKey: venueLogoKey !== undefined && venueLogoKey !== null ? venueLogoKey : null,
     displayBackgroundKey: displayBackgroundKey ?? null,

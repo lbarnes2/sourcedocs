@@ -1,5 +1,6 @@
 "use client";
 
+import { useAccess } from "@/app/components/CurrentUser";
 import { useCallback, useEffect, useState } from "react";
 import { ImagePlus, Pencil, Trash2, TriangleAlert } from "lucide-react";
 import { Callout, Field, Modal, PageHeader, Section, Toasts } from "@/app/components/ui";
@@ -15,6 +16,7 @@ async function parseApiResponse(
 }
 
 export default function LogoLibraryPage() {
+  const { canEdit } = useAccess();
   const [venueItems, setVenueItems] = useState<LogoItem[]>([]);
   const [clientItems, setClientItems] = useState<LogoItem[]>([]);
   const [configured, setConfigured] = useState(false);
@@ -117,7 +119,7 @@ export default function LogoLibraryPage() {
         }
         description={description}
         actions={
-          <label className={`upload-button${busy || !configured ? " upload-button--disabled" : ""}`}>
+          !canEdit ? null : <label className={`upload-button${busy || !configured ? " upload-button--disabled" : ""}`}>
             <input
               type="file"
               accept={LOGO_UPLOAD_ACCEPT}
@@ -152,6 +154,7 @@ export default function LogoLibraryPage() {
                     <TriangleAlert size={12} aria-hidden /> Can&apos;t print
                   </span>
                 ) : null}
+                {canEdit ? (
                 <div className="library-tile-actions">
                   <button
                     type="button"
@@ -174,6 +177,7 @@ export default function LogoLibraryPage() {
                     <Trash2 size={14} />
                   </button>
                 </div>
+                ) : null}
               </div>
             ))}
           </div>

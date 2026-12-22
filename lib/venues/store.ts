@@ -7,6 +7,7 @@
  */
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { currentSavedBy, readSavedBy } from "@/lib/auth/savedBy";
 import { assertSafeProfileId, isSafeProfileId } from "@/lib/profiles/profileId";
 import { normalizeSignagePack } from "@/lib/signage/venuePack";
 import { withKeyLock } from "@/lib/storage/keyedLock";
@@ -122,6 +123,11 @@ function normalizeRoom(raw: unknown): VenueRoom | null {
   };
 }
 
+function updatedByOf(value: unknown): { updatedBy?: Venue["updatedBy"] } {
+  const updatedBy = readSavedBy(value);
+  return updatedBy ? { updatedBy } : {};
+}
+
 /** A stored venue, tolerant of older or hand-edited files. */
 export function normalizeVenue(raw: unknown): Venue | null {
   if (!raw || typeof raw !== "object") return null;
@@ -140,6 +146,7 @@ export function normalizeVenue(raw: unknown): Venue | null {
     fields: normalizeFields(o.fields),
     ...photosOf(o.photos),
     updatedAt: typeof o.updatedAt === "string" ? o.updatedAt : new Date(0).toISOString(),
+    ...updatedByOf(o.updatedBy),
     rooms: (Array.isArray(o.rooms) ? o.rooms : []).map(normalizeRoom).filter((r): r is VenueRoom => r != null),
     ...(signage ? { signage } : {}),
     ...(floorplan ? { floorplan } : {})
@@ -227,7 +234,7 @@ export async function listVenues(): Promise<Venue[]> {
 }
 
 async function writeVenue(venue: Venue): Promise<Venue> {
-  const saved = { ...venue, updatedAt: new Date().toISOString() };
+  const saved: Venue = { ...venue, updatedAt: new Date().toISOString(), ...updatedByOf(await currentSavedBy()) };
   await writeRaw(venue.id, JSON.stringify(saved, null, 2));
   return saved;
 }

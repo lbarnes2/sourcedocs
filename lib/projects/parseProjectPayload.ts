@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { savedBySchema } from "@/lib/validation/userSchemas";
+import type { SavedBy } from "@/types/auth";
 import { defaultFloorplanSettings } from "@/lib/defaults";
 import type { EventProjectFile } from "@/types";
 import { validateDishOverrideShortNameUniqueness } from "@/lib/dish/overrideConflicts";
@@ -80,7 +82,7 @@ const savePayloadSchema = savePayloadBaseSchema.superRefine(refineDishOverrideUn
 
 export type ProjectSavePayload = z.infer<typeof savePayloadSchema>;
 
-export function buildEventProjectFileFromSavePayload(payload: unknown): EventProjectFile {
+export function buildEventProjectFileFromSavePayload(payload: unknown, savedBy?: SavedBy): EventProjectFile {
   const parsed = savePayloadSchema.parse(payload);
   const id = parsed.id && parsed.id.length ? parsed.id : randomUUID();
   const savedAt = new Date().toISOString();
@@ -89,6 +91,7 @@ export function buildEventProjectFileFromSavePayload(payload: unknown): EventPro
     id,
     name: parsed.name.trim(),
     savedAt,
+    ...(savedBy ? { savedBy } : {}),
     csvText: parsed.csvText,
     headers: parsed.headers,
     mapping: parsed.mapping,
@@ -121,7 +124,8 @@ const loadedFileSchema = savePayloadBaseSchema
     version: z.literal(1),
     id: projectIdSchema,
     name: z.string().min(1).max(500),
-    savedAt: z.string().min(1)
+    savedAt: z.string().min(1),
+    savedBy: savedBySchema.optional()
   })
   .superRefine(refineDishOverrideUniqueness);
 
@@ -149,6 +153,7 @@ export function parseStoredEventProjectFile(raw: unknown): EventProjectFile {
     id: parsed.id,
     name: parsed.name,
     savedAt: parsed.savedAt,
+    ...(parsed.savedBy ? { savedBy: parsed.savedBy } : {}),
     csvText: parsed.csvText,
     headers: parsed.headers,
     mapping: parsed.mapping,

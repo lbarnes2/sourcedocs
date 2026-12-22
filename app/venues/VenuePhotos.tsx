@@ -20,7 +20,8 @@ export function VenuePhotos({
   max,
   disabled,
   onError,
-  compact
+  compact,
+  readOnly
 }: {
   photos: VenuePhoto[];
   /** Given the photos as they are when it runs, so an upload finishing doesn't undo what was changed meanwhile. */
@@ -34,6 +35,8 @@ export function VenuePhotos({
   onError: (message: string) => void;
   /** Smaller thumbnails, for a room. */
   compact?: boolean;
+  /** For viewers: the photos open full size in a new tab, with nothing to add, draw on or remove. */
+  readOnly?: boolean;
 }) {
   const [uploading, setUploading] = useState<{ done: number; of: number } | null>(null);
   const [over, setOver] = useState(false);
@@ -74,6 +77,31 @@ export function VenuePhotos({
   const onThis = (e: DragEvent) => e.currentTarget.contains(e.target as Node);
   const busy = disabled || uploading != null;
   const annotating = photos.find((p) => p.id === annotatingId);
+
+  if (readOnly) {
+    if (!photos.length) return <p className="field-hint" style={{ margin: 0 }}>No photos.</p>;
+    return (
+      <div className={`venue-photos${compact ? " venue-photos--compact" : ""}`}>
+        <ul className="venue-photo-grid">
+          {photos.map((photo, i) => (
+            <li key={photo.id} className="venue-photo">
+              <a
+                className="venue-photo-img"
+                href={venuePhotoUrl(photo.key)}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Open photo ${i + 1} full size`}
+              >
+                <img src={venuePhotoUrl(photo.key)} alt={photo.caption ?? ""} loading="lazy" />
+                <AnnotationOverlay photo={photo} />
+              </a>
+              {photo.caption ? <span className="field-hint">{photo.caption}</span> : null}
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
 
   return (
     <div

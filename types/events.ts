@@ -1,3 +1,4 @@
+import type { SavedBy } from "./auth";
 /**
  * An event: a few shared details, where it is, and links to the documents made for it.
  *
@@ -76,4 +77,6 @@ export interface EventRecord extends EventDetails {
   links: EventDocumentLink[];
   createdAt: string;
   updatedAt: string;
+  /** Who last saved it. Absent on events saved before accounts existed. */
+  updatedBy?: SavedBy;
 }
