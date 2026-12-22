@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { publishToScreens } from "@/lib/screens/store";
 import { publishScreenFieldsSchema } from "@/lib/validation/screenSchemas";
@@ -7,7 +8,7 @@ import { publishScreenFieldsSchema } from "@/lib/validation/screenSchemas";
  * Show a picture on one or more screens. Multipart form: `file` (PNG or JPEG, already sized by the
  * browser), `screenIds` (JSON array), `mode` (`add` or `replace`), `title`, `width` and `height`.
  */
-export async function POST(request: Request) {
+export const POST = logged(async (request: Request) => {
   try {
     const form = await request.formData();
     const file = form.get("file");
@@ -34,4 +35,4 @@ export async function POST(request: Request) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Could not send to the screen.") }, { status: 400 });
   }
-}
+});

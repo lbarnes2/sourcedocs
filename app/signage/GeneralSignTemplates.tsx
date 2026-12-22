@@ -1,5 +1,6 @@
 "use client";
 
+import { useAccess } from "@/app/components/CurrentUser";
 import { useState } from "react";
 import { ArrowDown, ArrowUp, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import { SymbolGlyph } from "./SymbolPicker";
@@ -19,6 +20,7 @@ type Props = {
 
 /** "Start from" grid of saved templates, with an edit mode for renaming, reordering and deleting. */
 export function GeneralSignTemplates({ templates, selectedId, onSelect, onSaveList, busy }: Props) {
+  const { canEdit } = useAccess();
   const [editing, setEditing] = useState(false);
   const missingDefaults = DEFAULT_GENERAL_SIGN_TEMPLATES.filter((d) => !templates.some((t) => t.id === d.id));
 
@@ -53,7 +55,7 @@ export function GeneralSignTemplates({ templates, selectedId, onSelect, onSaveLi
           : "Pick a template, then change anything you like."
       }
       actions={
-        <button type="button" className="btn-ghost" onClick={() => setEditing((e) => !e)} disabled={busy && !editing}>
+        !canEdit ? null : <button type="button" className="btn-ghost" onClick={() => setEditing((e) => !e)} disabled={busy && !editing}>
           {editing ? "Done" : (
             <>
               <Pencil size={14} aria-hidden /> Edit templates

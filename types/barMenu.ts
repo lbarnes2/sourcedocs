@@ -1,3 +1,4 @@
+import type { SavedBy } from "./auth";
 /** A price list, e.g. "Student", "Standard" or "Corporate". Every product can have its own prices per tier. */
 export type BarPriceTier = {
   id: string;
@@ -63,6 +64,8 @@ export type BarMenuSelection = {
 export type BarMenuSavedFile = BarMenuSelection & {
   schemaVersion: typeof BAR_MENU_JSON_SCHEMA_VERSION;
   savedAt: string;
+  /** Absent on saves made before accounts existed. */
+  savedBy?: SavedBy;
   name: string;
   /** Tier name when saved, so a deleted tier can still be named in the alert. */
   tierName: string;

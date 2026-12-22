@@ -27,3 +27,6 @@ data/signage-screens.json
 data/screen-images/
 data/screen-seen/
 data/events/*.json
+data/users.json
+data/login-throttle/
+data/audit/

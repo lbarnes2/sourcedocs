@@ -1,4 +1,5 @@
 /** Browser-side helpers for events and the documents they link to. */
+import type { SavedBy } from "@/types/auth";
 import { readResponseError } from "@/lib/http/readError";
 import type { EventDetails, EventDocumentKind, EventDocumentLink, EventRecord } from "@/types";
 
@@ -79,6 +80,7 @@ export interface SavedDocument {
   id: string;
   name: string;
   savedAt: string;
+  savedBy?: SavedBy;
 }
 
 /** Every saved document of one kind, newest first. */
@@ -90,5 +92,5 @@ export async function fetchDocuments(kind: EventDocumentKind): Promise<SavedDocu
     barMenu: "/api/bar-menu/saved"
   }[kind];
   const data = await send<{ projects?: SavedDocument[]; items?: SavedDocument[] }>(url, `Could not list ${documentKind(kind).plural.toLowerCase()}.`);
-  return (data.projects ?? data.items ?? []).map(({ id, name, savedAt }) => ({ id, name, savedAt }));
+  return (data.projects ?? data.items ?? []).map(({ id, name, savedAt, savedBy }) => ({ id, name, savedAt, savedBy }));
 }

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { updateAppSettings } from "@/lib/appSettings/store";
 import {
@@ -16,7 +17,7 @@ export async function GET() {
   }
 }
 
-export async function POST(request: Request) {
+export const POST = logged(async (request: Request) => {
   try {
     const form = await request.formData();
     const file = form.get("file");
@@ -28,9 +29,9 @@ export async function POST(request: Request) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Upload failed.") }, { status: 400 });
   }
-}
+});
 
-export async function DELETE(request: Request) {
+export const DELETE = logged(async (request: Request) => {
   const key = new URL(request.url).searchParams.get("key");
   if (!key) {
     return NextResponse.json({ error: "Missing key query parameter." }, { status: 400 });
@@ -54,4 +55,4 @@ export async function DELETE(request: Request) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Delete failed.") }, { status: 400 });
   }
-}
+});

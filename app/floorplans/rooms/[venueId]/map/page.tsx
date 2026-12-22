@@ -1,5 +1,6 @@
 "use client";
 
+import { useAccess } from "@/app/components/CurrentUser";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowDown, ArrowLeft, ArrowUp, Combine, Hand, Layers, MapPinned, Maximize, MousePointer2, PencilRuler, Plus, Redo2, Save, Trash2, Undo2 } from "lucide-react";
@@ -66,6 +67,7 @@ const tidy = (v: number) => Math.round(v / (UPM * 0.1)) * (UPM * 0.1);
 
 /** Arrange a venue's rooms on its floors, so rooms that adjoin line up when they're brought into a plan. */
 export default function VenueMapPage() {
+  const { canEdit, viewOnly } = useAccess();
   const params = useParams<{ venueId: string }>();
   const venueId = params.venueId;
 
@@ -271,11 +273,11 @@ export default function VenueMapPage() {
 
   // Leaving with unsaved changes asks first.
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty || viewOnly) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirty]);
+  }, [dirty, viewOnly]);
 
   // The snap readout is for the drag in progress.
   useEffect(() => {
@@ -604,7 +606,7 @@ export default function VenueMapPage() {
     const key = event.key.toLowerCase();
     if (meta && key === "s") {
       event.preventDefault();
-      if (!saving) void save();
+      if (!saving && canEdit) void save();
       return;
     }
     if (isTypingTarget(event.target)) return;
@@ -733,14 +735,16 @@ export default function VenueMapPage() {
           <Link href={`/venues/${encodeURIComponent(venueId)}`} className="btn">
             <ArrowLeft size={15} aria-hidden /> Back
           </Link>
-          {mazemap ? (
+          {mazemap && canEdit ? (
             <button type="button" className="btn" disabled={!state} onClick={() => setImporting(true)}>
               <MapPinned size={15} aria-hidden /> Import from MazeMap
             </button>
           ) : null}
-          <button type="button" className="btn-primary" disabled={saving || !state} onClick={() => void save()} title="Save the map (⌘S)">
-            <Save size={15} aria-hidden /> {saving ? "Saving…" : dirty ? "Save map" : "Saved"}
-          </button>
+          {canEdit ? (
+            <button type="button" className="btn-primary" disabled={saving || !state} onClick={() => void save()} title="Save the map (⌘S)">
+              <Save size={15} aria-hidden /> {saving ? "Saving…" : dirty ? "Save map" : "Saved"}
+            </button>
+          ) : null}
         </div>
       </header>
 
@@ -899,12 +903,12 @@ export default function VenueMapPage() {
                   or use the arrow keys (Shift for 1 m steps).
                 </p>
                 <div className="map-actions">
-                  {single ? (
+                  {single && canEdit ? (
                     <Link className="btn btn-sm" href={roomHref(single.id)}>
                       Edit floor plan
                     </Link>
                   ) : null}
-                  {selectedRooms.length > 1 ? (
+                  {selectedRooms.length > 1 && canEdit ? (
                     <button
                       type="button"
                       className="btn-sm"

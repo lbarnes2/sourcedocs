@@ -1,5 +1,7 @@
 "use client";
 
+import { EditOnly, useAccess } from "@/app/components/CurrentUser";
+import { savedLabel } from "@/lib/format/savedLabel";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Camera, ChevronDown, ChevronsDownUp, ChevronsUpDown, Combine, Copy, FileText, GripVertical, LayoutGrid, ListPlus, Map as MapIcon, Merge, NotebookText, Plus, Printer, Save, Signpost, Trash2, TriangleAlert } from "lucide-react";
@@ -62,6 +64,7 @@ function shortText(text: string, max = 120): string {
 }
 
 export default function VenueDetailPage() {
+  const { canEdit } = useAccess();
   const { venueId } = useParams<{ venueId: string }>();
   const router = useRouter();
 
@@ -604,6 +607,9 @@ export default function VenueDetailPage() {
             </Link>
           </p>
           <h1>{draft.name.trim() || "Untitled venue"}</h1>
+          {venue && Date.parse(venue.updatedAt) > 0 ? (
+            <p className="text-muted text-sm">Last saved {savedLabel(venue.updatedAt, venue.updatedBy)}</p>
+          ) : null}
         </div>
         <div className="page-header-actions">
           <Link href="/venues" className="btn">
@@ -617,15 +623,18 @@ export default function VenueDetailPage() {
           >
             <FileText size={15} aria-hidden /> Print summary
           </button>
-          <button type="button" className="btn-primary" disabled={busy || !dirty} onClick={() => void save()}>
-            <Save size={15} aria-hidden /> {busy ? "Saving…" : dirty ? "Save venue" : "Saved"}
-          </button>
+          <EditOnly>
+            <button type="button" className="btn-primary" disabled={busy || !dirty} onClick={() => void save()}>
+              <Save size={15} aria-hidden /> {busy ? "Saving…" : dirty ? "Save venue" : "Saved"}
+            </button>
+          </EditOnly>
         </div>
       </header>
 
       <div className="venue-layout">
         <div className="stack">
           <Section title="Details" description="Nothing here is required apart from the name.">
+            <fieldset className="fieldset-plain" disabled={!canEdit}>
             <div className="form-grid">
               <Field label="Venue name" className="span-all">
                 <input value={draft.name} maxLength={200} onChange={(e) => set({ name: e.target.value })} />
@@ -654,10 +663,13 @@ export default function VenueDetailPage() {
                 <textarea rows={4} value={draft.notes ?? ""} maxLength={10000} onChange={(e) => set({ notes: e.target.value })} />
               </Field>
             </div>
+            </fieldset>
           </Section>
 
           <Section title="More details" description="Anything else worth keeping: fire alarm tests, where the defibrillator is, who to call.">
-            <VenueFieldsEditor fields={draft.fields} onChange={setFields} suggestions={venueSuggestions} />
+            <fieldset className="fieldset-plain" disabled={!canEdit}>
+              <VenueFieldsEditor fields={draft.fields} onChange={setFields} suggestions={venueSuggestions} />
+            </fieldset>
           </Section>
 
           <Section title="Photos" description="The entrance, reception, the loading bay: printed on the venue summary. Rooms have photos of their own.">
@@ -669,6 +681,7 @@ export default function VenueDetailPage() {
               max={MAX_VENUE_PHOTOS}
               disabled={busy}
               onError={setError}
+              readOnly={!canEdit}
             />
           </Section>
         </div>
@@ -698,9 +711,11 @@ export default function VenueDetailPage() {
                 >
                   <MapIcon size={14} aria-hidden /> Venue map
                 </button>
-                <button type="button" className="btn-sm" onClick={addRoom}>
-                  <Plus size={14} aria-hidden /> Add room
-                </button>
+                {canEdit ? (
+                  <button type="button" className="btn-sm" onClick={addRoom}>
+                    <Plus size={14} aria-hidden /> Add room
+                  </button>
+                ) : null}
               </>
             }
           >
@@ -729,7 +744,7 @@ export default function VenueDetailPage() {
                       <ChevronDown size={16} className={`card-chevron${isOpen ? " card-chevron--open" : ""}`} />
                     </button>
                   );
-                  const roomActions = (
+                  const roomActions = !canEdit ? null : (
                     <>
                       <button type="button" className="icon-btn icon-btn--sm" title="Duplicate room" aria-label={`Duplicate ${room.name || "room"}`} onClick={() => duplicateRoom(room)}>
                         <Copy size={14} />
@@ -818,6 +833,7 @@ export default function VenueDetailPage() {
                         {toggle}
                         <input
                           className="venue-room-name"
+                          readOnly={!canEdit}
                           value={room.name}
                           maxLength={200}
                           placeholder="Room name"
@@ -849,7 +865,7 @@ export default function VenueDetailPage() {
                             <LayoutGrid size={14} aria-hidden /> No floor plan yet
                           </span>
                         )}
-                        {!room.copyOf ? (
+                        {!room.copyOf && canEdit ? (
                           <button
                             type="button"
                             className="btn-sm venue-room-plan-btn"
@@ -861,15 +877,17 @@ export default function VenueDetailPage() {
                           </button>
                         ) : null}
                       </div>
-                      <Field label={<>Notes <span className="optional">(optional)</span></>}>
-                        <textarea rows={2} value={room.notes ?? ""} maxLength={5000} onChange={(e) => setRoom(room.id, { notes: e.target.value })} />
-                      </Field>
-                      <VenueFieldsEditor
-                        fields={room.fields}
-                        onChange={(fields) => setRoom(room.id, { fields })}
-                        suggestions={fieldLabelSuggestions(usedRoomLabels, labelLists.room, room.fields.map((f) => f.label))}
-                        addLabel="Add a room detail"
-                      />
+                      <fieldset className="fieldset-plain stack" disabled={!canEdit}>
+                        <Field label={<>Notes <span className="optional">(optional)</span></>}>
+                          <textarea rows={2} value={room.notes ?? ""} maxLength={5000} onChange={(e) => setRoom(room.id, { notes: e.target.value })} />
+                        </Field>
+                        <VenueFieldsEditor
+                          fields={room.fields}
+                          onChange={(fields) => setRoom(room.id, { fields })}
+                          suggestions={fieldLabelSuggestions(usedRoomLabels, labelLists.room, room.fields.map((f) => f.label))}
+                          addLabel="Add a room detail"
+                        />
+                      </fieldset>
                       <VenuePhotos
                         compact
                         photos={room.photos ?? []}
@@ -881,6 +899,7 @@ export default function VenueDetailPage() {
                         max={MAX_ROOM_PHOTOS}
                         disabled={busy}
                         onError={setError}
+                        readOnly={!canEdit}
                       />
                       <SignPackPanel
                         mover={packMover(room.id)}
@@ -895,6 +914,7 @@ export default function VenueDetailPage() {
                         clientLogos={clientLogos}
                         logosConfigured={logosConfigured}
                         busy={busy}
+                        canEdit={canEdit}
                       />
                     </li>
                   );
@@ -926,10 +946,12 @@ export default function VenueDetailPage() {
                 clientLogos={clientLogos}
                 logosConfigured={logosConfigured}
                 busy={busy}
+                canEdit={canEdit}
               />
             </div>
           </Section>
 
+          {canEdit ? (
           <div className="row row--end">
             <button
               type="button"
@@ -944,6 +966,7 @@ export default function VenueDetailPage() {
               <Trash2 size={14} aria-hidden /> Delete venue
             </button>
           </div>
+          ) : null}
         </div>
       </div>
 
@@ -1156,7 +1179,8 @@ function SignPackPanel({
   emptyHint = "No sign pack",
   clientLogos,
   logosConfigured,
-  busy
+  busy,
+  canEdit
 }: {
   /** Drag handle and "Move to…" menu, shown once there's a pack. */
   mover: ReactNode;
@@ -1173,7 +1197,18 @@ function SignPackPanel({
   clientLogos: LogoPickerItem[];
   logosConfigured: boolean;
   busy: boolean;
+  /** Viewers see the pack and can print it, but not set one up, change or move it. */
+  canEdit: boolean;
 }) {
+  if (!pack && !canEdit) {
+    return (
+      <div className="venue-room-pack">
+        <span className="field-hint venue-room-noplan">
+          <Signpost size={14} aria-hidden /> No sign pack
+        </span>
+      </div>
+    );
+  }
   if (!pack) {
     return (
       <div className="venue-room-pack">
@@ -1207,27 +1242,30 @@ function SignPackPanel({
           </span>
         </span>
         <span className="row venue-room-plan-btn" style={{ gap: 6 }}>
-          {mover}
+          {canEdit ? mover : null}
           {stored && unchanged ? (
             <Link className="btn btn-sm" href={printHref}>
               <Printer size={14} aria-hidden /> Print
             </Link>
           ) : null}
           <button type="button" className="btn-sm" aria-expanded={open} onClick={() => onOpen(!open)}>
-            {open ? "Done" : "Edit"}
+            {open ? (canEdit ? "Done" : "Close") : canEdit ? "Edit" : "Show"}
           </button>
         </span>
       </div>
       {open ? (
         <div className="stack venue-room-pack-body">
-          <SignPackEditor
-            pack={pack}
-            roomName={roomName}
-            onChange={(fn) => onChange(fn(pack))}
-            clientLogos={clientLogos}
-            logosConfigured={logosConfigured}
-            busy={busy}
-          />
+          <fieldset className="fieldset-plain" disabled={!canEdit}>
+            <SignPackEditor
+              pack={pack}
+              roomName={roomName}
+              onChange={(fn) => onChange(fn(pack))}
+              clientLogos={clientLogos}
+              logosConfigured={logosConfigured}
+              busy={busy}
+            />
+          </fieldset>
+          {canEdit ? (
           <div className="row row--end">
             <button
               type="button"
@@ -1239,6 +1277,7 @@ function SignPackPanel({
               <Trash2 size={14} aria-hidden /> Remove sign pack
             </button>
           </div>
+          ) : null}
         </div>
       ) : null}
     </div>

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { z } from "zod";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { PAPER_SIZE_VALUES } from "@/lib/paperSizes";
@@ -49,7 +50,7 @@ async function resolveLogo(key: string | undefined, dataUrl: string | undefined)
   return null;
 }
 
-export async function POST(request: Request) {
+export const POST = logged(async (request: Request) => {
   try {
     const body = generalSignSchema.parse(await request.json());
     const [venueBytes, clientBytes, poster] = await Promise.all([
@@ -85,7 +86,7 @@ export async function POST(request: Request) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Generation failed.") }, { status: 400 });
   }
-}
+});
 
 function sanitizeFilename(name: string): string {
   return name.normalize("NFKD").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "general";

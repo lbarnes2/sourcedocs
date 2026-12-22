@@ -3,9 +3,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { ImagePlus, SquareDashed, Star, Trash2 } from "lucide-react";
 import { Callout, Disclosure, Field, PageHeader, Section, Switch, Toasts } from "@/app/components/ui";
+import { useAccess } from "@/app/components/CurrentUser";
 import { useLeaveGuard } from "@/app/components/useLeaveGuard";
 import { ChairSettings } from "@/app/settings/ChairSettings";
 import { FurnitureSettings } from "@/app/settings/FurnitureSettings";
+import { ActivitySection } from "@/app/settings/ActivitySection";
+import { UsersSection } from "@/app/settings/UsersSection";
 import { VenueDetailSettings } from "@/app/settings/VenueDetailSettings";
 import { PosterMarginsEditor, clearAreaStyle } from "@/app/settings/PosterMarginsEditor";
 import { type PosterMargins, isDefaultPosterMargins, posterMarginsFor } from "@/lib/displayBackgrounds/margins";
@@ -43,6 +46,7 @@ function SaveRow({
 }
 
 export default function SettingsPage() {
+  const { user, isAdmin } = useAccess();
   const [app, setApp] = useState<AppSettings | null>(null);
   const [savedApp, setSavedApp] = useState<AppSettings | null>(null);
   const [buffet, setBuffet] = useState<BuffetMenuSettings>({ allergenStatement: "", showAllergenStatement: false });
@@ -361,6 +365,15 @@ export default function SettingsPage() {
     <main className="page">
       <PageHeader title="Settings" description="Shared settings used by every tool. Changes apply to everything printed from now on." />
 
+      {user && !isAdmin ? (
+        <Callout tone="info" className="readonly-note">
+          Only admins can change these settings.
+        </Callout>
+      ) : null}
+
+      {/* Locked (until the account loads, and for non-admins) so nobody edits what they can't save. */}
+      <fieldset className="fieldset-plain" disabled={!isAdmin}>
+
       <Section
         title="Menu card contact details"
         description="Printed on the back cover of banqueting menu cards. Leave a line blank to leave it off."
@@ -644,6 +657,10 @@ export default function SettingsPage() {
       <FurnitureSettings saved={savedApp ? savedApp.furniture : undefined} onSave={saveFurniture} onDirtyChange={reportDirty} />
 
       <ChairSettings saved={savedApp ? savedApp.chairs : undefined} onSave={saveChairs} onDirtyChange={reportDirty} />
+      </fieldset>
+
+      {user && isAdmin ? <UsersSection currentUserId={user.id} onError={setError} /> : null}
+      {user && isAdmin ? <ActivitySection onError={setError} /> : null}
 
       {editingMargins && savedApp ? (
         <PosterMarginsEditor

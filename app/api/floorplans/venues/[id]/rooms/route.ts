@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { deleteUnusedTraceImages } from "@/lib/floorplans/traceImages";
 import { floorplanVenueOf, withRoomTemplate } from "@/lib/floorplans/venueRooms";
@@ -11,7 +12,7 @@ type Ctx = { params: Promise<{ id: string }> };
  * Save one room's floor plan template, adding the room to the venue if it's new. Returns the venue as
  * the plan editor sees it, with the room's new version.
  */
-export async function PUT(request: Request, context: Ctx) {
+export const PUT = logged(async (request: Request, context: Ctx) => {
   const { id } = await context.params;
   const parsed = floorplanRoomTemplateSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
@@ -31,4 +32,4 @@ export async function PUT(request: Request, context: Ctx) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Failed to save the room.") }, { status: 400 });
   }
-}
+});

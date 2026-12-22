@@ -1,3 +1,4 @@
+import type { SavedBy } from "@/types/auth";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import {
@@ -77,6 +78,7 @@ export interface BuffetMenuListItem {
   key: string;
   name: string;
   savedAt: string;
+  savedBy?: SavedBy;
 }
 
 export async function listSavedBuffetMenus(): Promise<BuffetMenuListItem[]> {
@@ -89,7 +91,7 @@ export async function listSavedBuffetMenus(): Promise<BuffetMenuListItem[]> {
         if (!raw) return null;
         const doc = buffetMenuSavedFileSchema.safeParse(JSON.parse(raw) as unknown);
         if (!doc.success) return null;
-        return { id: idFromKey(key), key, name: doc.data.name, savedAt: doc.data.savedAt };
+        return { id: idFromKey(key), key, name: doc.data.name, savedAt: doc.data.savedAt, savedBy: doc.data.savedBy };
       } catch {
         return null;
       }

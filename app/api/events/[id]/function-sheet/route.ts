@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { getEvent } from "@/lib/events/store";
 import { loadFunctionSheet } from "@/lib/events/functionSheet";
 import { headerFileName } from "@/lib/fileNames";
@@ -8,7 +9,7 @@ import { renderFunctionSheetPdf } from "@/lib/pdf/functionSheetPdf";
 type Ctx = { params: Promise<{ id: string }> };
 
 /** The event's function sheet PDF, from the event and its documents as saved now. */
-export async function GET(_request: Request, context: Ctx) {
+export const GET = logged(async (_request: Request, context: Ctx) => {
   try {
     const event = await getEvent((await context.params).id);
     if (!event) return NextResponse.json({ error: "Event not found." }, { status: 404 });
@@ -25,4 +26,4 @@ export async function GET(_request: Request, context: Ctx) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Couldn't make the function sheet.") }, { status: 400 });
   }
-}
+});

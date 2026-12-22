@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { getBuffetMenuSettings, saveBuffetMenuSettings } from "@/lib/buffetMenu/settingsStore";
 import { buffetMenuSettingsSchema } from "@/lib/validation/buffetMenuSchemas";
@@ -11,7 +12,7 @@ export async function GET() {
   }
 }
 
-export async function PUT(request: Request) {
+export const PUT = logged(async (request: Request) => {
   let body: unknown;
   try {
     body = await request.json();
@@ -28,4 +29,4 @@ export async function PUT(request: Request) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Could not save buffet settings.") }, { status: 500 });
   }
-}
+});

@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { getAppSettings } from "@/lib/appSettings/store";
 import { resolveDisplayBackground } from "@/lib/displayBackgrounds/store";
 import { BarMenuTooLongError, renderBarMenuPdf } from "@/lib/pdf/barMenuPdf";
 import { barMenuGenerateBodySchema } from "@/lib/validation/barMenuSchemas";
 
-export async function POST(request: Request) {
+export const POST = logged(async (request: Request) => {
   let body: unknown;
   try {
     body = await request.json();
@@ -37,4 +38,4 @@ export async function POST(request: Request) {
     if (error instanceof BarMenuTooLongError) return NextResponse.json({ error: error.message }, { status: 422 });
     return NextResponse.json({ error: errorMessage(error, "Could not make the menu.") }, { status: 500 });
   }
-}
+});

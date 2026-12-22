@@ -1,5 +1,6 @@
 "use client";
 
+import { useAccess } from "@/app/components/CurrentUser";
 import { SignBackgroundPicker, type SignPosters } from "./SignBackgroundPicker";
 import { posterFitsSign } from "@/lib/displayBackgrounds/margins";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -87,6 +88,7 @@ export function GeneralSignTab({
   logosConfigured: boolean;
   posters: SignPosters;
 }) {
+  const { canEdit } = useAccess();
   const [templates, setTemplates] = useState<GeneralSignTemplate[] | null>(null);
   const [templateId, setTemplateId] = useState<string | null>(null);
   const [templateBusy, setTemplateBusy] = useState(false);
@@ -498,15 +500,17 @@ export function GeneralSignTab({
           {error ? <Callout tone="error">{error}</Callout> : null}
           <div className="card-foot card-foot--inset">
             <Segmented value={format} options={FORMAT_OPTIONS} onChange={setFormat} aria-label="Output format" />
-            <button
-              type="button"
-              disabled={busy}
-              title={paper === "16:9" ? "Add this sign to a TV's slides" : "Add this sign to a TV's slides (drawn as a 16:9 display sign)"}
-              onClick={sendToScreen}
-            >
-              <MonitorPlay size={16} aria-hidden />
-              Add to screen
-            </button>
+            {canEdit ? (
+              <button
+                type="button"
+                disabled={busy}
+                title={paper === "16:9" ? "Add this sign to a TV's slides" : "Add this sign to a TV's slides (drawn as a 16:9 display sign)"}
+                onClick={sendToScreen}
+              >
+                <MonitorPlay size={16} aria-hidden />
+                Add to screen
+              </button>
+            ) : null}
             <button type="button" className="btn-primary" disabled={busy} onClick={() => void download()}>
               <Download size={16} aria-hidden />
               {busy ? "Working…" : "Download sign"}
@@ -521,7 +525,9 @@ export function GeneralSignTab({
           {previewLoading ? <span className="general-sign-preview-status">Updating…</span> : null}
         </div>
         <div className="template-bar">
-          {selectedTemplate && templateDirty ? (
+          {!canEdit ? (
+            selectedTemplate ? <p className="text-muted">Using the <strong>{selectedTemplate.label}</strong> template.</p> : null
+          ) : selectedTemplate && templateDirty ? (
             <>
               <p className="text-muted">
                 Changed from the <strong>{selectedTemplate.label}</strong> template.

@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { parseStoredEventProjectFile } from "@/lib/projects/parseProjectPayload";
 import { assertValidProjectId } from "@/lib/projects/projectKeys";
 import { deleteProject, getProject } from "@/lib/projects/store";
 
-export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+export const GET = logged(async (_request: Request, context: { params: Promise<{ id: string }> }) => {
   try {
     const { id } = await context.params;
     assertValidProjectId(id);
@@ -18,9 +19,9 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     const message = errorMessage(error, "Failed to load project.");
     return NextResponse.json({ error: message }, { status: 400 });
   }
-}
+});
 
-export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }) {
+export const DELETE = logged(async (_request: Request, context: { params: Promise<{ id: string }> }) => {
   try {
     const { id } = await context.params;
     assertValidProjectId(id);
@@ -30,4 +31,4 @@ export async function DELETE(_request: Request, context: { params: Promise<{ id:
     const message = errorMessage(error, "Failed to delete project.");
     return NextResponse.json({ error: message }, { status: 400 });
   }
-}
+});

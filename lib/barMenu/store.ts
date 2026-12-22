@@ -1,3 +1,4 @@
+import type { SavedBy } from "@/types/auth";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { emptyBarBank } from "@/lib/barMenu/menu";
@@ -70,7 +71,7 @@ export function safeBarMenuId(id: string): string {
   return id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 200) || "menu";
 }
 
-export type BarMenuListItem = { id: string; name: string; savedAt: string; tierName: string };
+export type BarMenuListItem = { id: string; name: string; savedAt: string; savedBy?: SavedBy; tierName: string };
 
 async function listMenuIds(): Promise<string[]> {
   let names: string[];
@@ -96,7 +97,7 @@ export async function listSavedBarMenus(): Promise<BarMenuListItem[]> {
     ids.map(async (id) => {
       try {
         const doc = await getSavedBarMenu(id);
-        return doc ? { id, name: doc.name, savedAt: doc.savedAt, tierName: doc.tierName } : null;
+        return doc ? ({ id, name: doc.name, savedAt: doc.savedAt, savedBy: doc.savedBy, tierName: doc.tierName } as BarMenuListItem) : null;
       } catch {
         return null;
       }

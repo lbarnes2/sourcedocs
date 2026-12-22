@@ -1,5 +1,6 @@
 "use client";
 
+import { useAccess } from "@/app/components/CurrentUser";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { CalendarDays, Download, MonitorPlay, Plus, Signpost, X } from "lucide-react";
@@ -203,6 +204,7 @@ function AddSecondEventButton({ onClick, disabled }: { onClick: () => void; disa
 /* -------------------------------------------------------------------------- */
 
 export default function SignagePage() {
+  const { canEdit } = useAccess();
   const [tab, setTab] = useState<SignageTab>("pack");
   const [profiles, setProfiles] = useState<VenueSignageProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -802,19 +804,21 @@ export default function SignagePage() {
         </div>
         <div className="card-foot card-foot--inset">
           <Segmented value={packOutputFormat} options={FORMAT_OPTIONS} onChange={setPackOutputFormat} aria-label="Output format" />
-          <button
-            type="button"
-            disabled={busy || !selectedId || !packScreenPages.length}
-            title={
-              selectedId && !packScreenPages.length
-                ? "This pack has no 16:9 display signs. Add one in Venues to show it on a screen."
-                : "Add this pack's 16:9 signs to a TV's slides"
-            }
-            onClick={sendPackToScreen}
-          >
-            <MonitorPlay size={16} aria-hidden />
-            Add to screen
-          </button>
+          {canEdit ? (
+            <button
+              type="button"
+              disabled={busy || !selectedId || !packScreenPages.length}
+              title={
+                selectedId && !packScreenPages.length
+                  ? "This pack has no 16:9 display signs. Add one in Venues to show it on a screen."
+                  : "Add this pack's 16:9 signs to a TV's slides"
+              }
+              onClick={sendPackToScreen}
+            >
+              <MonitorPlay size={16} aria-hidden />
+              Add to screen
+            </button>
+          ) : null}
           <button type="button" className="btn-primary" disabled={busy || !selectedId} onClick={() => void generatePack()}>
             <Download size={16} aria-hidden />
             {busy ? "Working…" : "Download sign pack"}
@@ -960,15 +964,17 @@ export default function SignagePage() {
           </div>
           <div className="card-foot card-foot--inset">
             <Segmented value={adhocOutputFormat} options={FORMAT_OPTIONS} onChange={setAdhocOutputFormat} aria-label="Output format" />
-            <button
-              type="button"
-              disabled={busy}
-              title={adhocPaper === "16:9" ? "Add this sign to a TV's slides" : "Add this sign to a TV's slides (drawn as a 16:9 display sign)"}
-              onClick={sendAdhocToScreen}
-            >
-              <MonitorPlay size={16} aria-hidden />
-              Add to screen
-            </button>
+            {canEdit ? (
+              <button
+                type="button"
+                disabled={busy}
+                title={adhocPaper === "16:9" ? "Add this sign to a TV's slides" : "Add this sign to a TV's slides (drawn as a 16:9 display sign)"}
+                onClick={sendAdhocToScreen}
+              >
+                <MonitorPlay size={16} aria-hidden />
+                Add to screen
+              </button>
+            ) : null}
             <button type="button" className="btn-primary" disabled={busy} onClick={() => void generateAdhoc()}>
               <Download size={16} aria-hidden />
               {busy ? "Working…" : "Download sign"}

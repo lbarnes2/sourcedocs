@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { deleteFloorplan, getFloorplan } from "@/lib/floorplans/store";
 import { assertValidFloorplanId } from "@/lib/floorplans/floorplanKeys";
@@ -20,7 +21,7 @@ export async function GET(_request: Request, context: Ctx) {
   }
 }
 
-export async function DELETE(_request: Request, context: Ctx) {
+export const DELETE = logged(async (_request: Request, context: Ctx) => {
   try {
     const { id } = await context.params;
     assertValidFloorplanId(id);
@@ -30,5 +31,5 @@ export async function DELETE(_request: Request, context: Ctx) {
     const message = errorMessage(error, "Failed to delete floorplan.");
     return NextResponse.json({ error: message }, { status: 400 });
   }
-}
+});
 

@@ -1,5 +1,6 @@
 import JSZip from "jszip";
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { getAppSettings } from "@/lib/appSettings/store";
 import { resolveDisplayBackground } from "@/lib/displayBackgrounds/store";
@@ -24,7 +25,7 @@ async function resolveVenueLogo(
   return null;
 }
 
-export async function POST(request: Request) {
+export const POST = logged(async (request: Request) => {
   let body: unknown;
   try {
     body = await request.json();
@@ -97,4 +98,4 @@ export async function POST(request: Request) {
       "Content-Disposition": `attachment; filename="${pdfFiles[kind]}"`
     }
   });
-}
+});

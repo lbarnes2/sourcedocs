@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
+import { currentSavedBy } from "@/lib/auth/savedBy";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { listSavedBarMenus, putSavedBarMenu, safeBarMenuId } from "@/lib/barMenu/store";
 import { isR2Configured } from "@/lib/storage/r2";
@@ -14,7 +16,7 @@ export async function GET() {
   }
 }
 
-export async function PUT(request: Request) {
+export const PUT = logged(async (request: Request) => {
   let body: unknown;
   try {
     body = await request.json();
@@ -31,6 +33,7 @@ export async function PUT(request: Request) {
     ...rest,
     schemaVersion: BAR_MENU_JSON_SCHEMA_VERSION,
     savedAt: new Date().toISOString(),
+    savedBy: await currentSavedBy(),
     name: name.trim() || "Untitled bar menu"
   };
   try {
@@ -39,4 +42,4 @@ export async function PUT(request: Request) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Save failed.") }, { status: 400 });
   }
-}
+});

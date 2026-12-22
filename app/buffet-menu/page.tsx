@@ -1,5 +1,8 @@
 "use client";
 
+import { useAccess } from "@/app/components/CurrentUser";
+import type { SavedBy } from "@/types/auth";
+import { savedLabel } from "@/lib/format/savedLabel";
 import {
   type CollisionDetection,
   DndContext,
@@ -421,7 +424,7 @@ export default function BuffetMenuPage() {
   const [venueLogoKey, setVenueLogoKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [savedList, setSavedList] = useState<{ id: string; name: string; savedAt: string }[]>([]);
+  const [savedList, setSavedList] = useState<{ id: string; name: string; savedAt: string; savedBy?: SavedBy }[]>([]);
   const [r2SaveEnabled, setR2SaveEnabled] = useState(false);
   const [savedStorage, setSavedStorage] = useState<"r2" | "local" | "">("");
   /** What the editor looked like when last saved, opened or cleared — anything else is an unsaved change. */
@@ -439,6 +442,9 @@ export default function BuffetMenuPage() {
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
+  /* Viewers print the menu as it was saved: nothing to drag. */
+  const noSensors = useSensors();
+  const { canEdit } = useAccess();
 
   const refreshSaved = useCallback(async () => {
     try {
@@ -446,7 +452,7 @@ export default function BuffetMenuPage() {
       const data = (await res.json()) as {
         configured?: boolean;
         storage?: "r2" | "local";
-        items?: { id: string; name: string; savedAt: string }[];
+        items?: { id: string; name: string; savedAt: string; savedBy?: SavedBy }[];
       };
       setR2SaveEnabled(Boolean(data.configured));
       setSavedStorage(data.storage ?? "");
@@ -742,33 +748,39 @@ export default function BuffetMenuPage() {
         description="Build the menu once with allergens, then print the display menu, allergen matrix and buffet labels."
         actions={
           <>
-            <input
-              className="header-input"
-              value={savedName}
-              onChange={(e) => setSavedName(e.target.value)}
-              maxLength={200}
-              aria-label="Menu name"
-              placeholder="Menu name"
-            />
-            <button
-              type="button"
-              onClick={saveToCloud}
-              disabled={busy || !r2SaveEnabled}
-              title={!r2SaveEnabled ? "Saving isn't available" : undefined}
-            >
-              <Save size={15} aria-hidden /> Save
-            </button>
+            {canEdit ? (
+              <>
+                <input
+                  className="header-input"
+                  value={savedName}
+                  onChange={(e) => setSavedName(e.target.value)}
+                  maxLength={200}
+                  aria-label="Menu name"
+                  placeholder="Menu name"
+                />
+                <button
+                  type="button"
+                  onClick={saveToCloud}
+                  disabled={busy || !r2SaveEnabled}
+                  title={!r2SaveEnabled ? "Saving isn't available" : undefined}
+                >
+                  <Save size={15} aria-hidden /> Save
+                </button>
+              </>
+            ) : null}
             <button type="button" onClick={() => setSavedOpen(true)}>
               <FolderOpen size={15} aria-hidden /> Open
             </button>
-            <button type="button" className="icon-btn icon-btn--bordered" onClick={newMenu} disabled={busy} aria-label="New menu" title="New menu">
-              <FilePlus size={16} />
-            </button>
+            {canEdit ? (
+              <button type="button" className="icon-btn icon-btn--bordered" onClick={newMenu} disabled={busy} aria-label="New menu" title="New menu">
+                <FilePlus size={16} />
+              </button>
+            ) : null}
           </>
         }
       />
 
-      {dirty || savedNotice ? (
+      {canEdit && (dirty || savedNotice) ? (
         <p className="text-muted header-note">{dirty ? "Unsaved changes." : `${savedNotice}.`}</p>
       ) : null}
 
@@ -800,7 +812,7 @@ export default function BuffetMenuPage() {
                     >
                       {s.name}
                     </button>
-                    <span className="list-item-meta">{new Date(s.savedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</span>
+                    <span className="list-item-meta">{savedLabel(s.savedAt, s.savedBy)}</span>
                   </div>
                   <button
                     type="button"
@@ -810,14 +822,16 @@ export default function BuffetMenuPage() {
                   >
                     Open
                   </button>
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn--sm btn-danger"
-                    aria-label={`Delete ${s.name}`}
-                    onClick={() => void deleteSaved(s.id, s.name)}
-                  >
-                    <Trash2 size={15} />
-                  </button>
+                  {canEdit ? (
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn--sm btn-danger"
+                      aria-label={`Delete ${s.name}`}
+                      onClick={() => void deleteSaved(s.id, s.name)}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -827,9 +841,14 @@ export default function BuffetMenuPage() {
 
       <Section
         title="Menu"
-        description="Drag the handles to reorder categories and dishes, or to move a dish between categories. Tick the allergens each dish contains."
+        description={
+          canEdit
+            ? "Drag the handles to reorder categories and dishes, or to move a dish between categories. Tick the allergens each dish contains."
+            : "The menu as it was saved. Open another from Open, then print it below."
+        }
       >
-        <DndContext sensors={sensors} collisionDetection={collisionDetection} onDragEnd={onDragEnd}>
+        <fieldset className="fieldset-plain buffet-menu-lock" disabled={!canEdit}>
+        <DndContext sensors={canEdit ? sensors : noSensors} collisionDetection={collisionDetection} onDragEnd={onDragEnd}>
           <div className="stack">
             <div className="menu-cat menu-cat--uncat">
               <div className="menu-cat-head">
@@ -845,9 +864,11 @@ export default function BuffetMenuPage() {
                   {renderItems(uncatIds)}
                 </SortableContext>
               </ItemColumnDrop>
-              <button type="button" className="btn-ghost btn-sm menu-add-item" onClick={() => addItemTo(BUFFET_UNCAT_CONTAINER)}>
-                <Plus size={14} aria-hidden /> Add dish
-              </button>
+              {canEdit ? (
+                <button type="button" className="btn-ghost btn-sm menu-add-item" onClick={() => addItemTo(BUFFET_UNCAT_CONTAINER)}>
+                  <Plus size={14} aria-hidden /> Add dish
+                </button>
+              ) : null}
             </div>
 
             <SortableContext items={categoryIds} strategy={verticalListSortingStrategy}>
@@ -870,19 +891,24 @@ export default function BuffetMenuPage() {
                         {renderItems(ids)}
                       </SortableContext>
                     </ItemColumnDrop>
-                    <button type="button" className="btn-ghost btn-sm menu-add-item" onClick={() => addItemTo(c.id)}>
-                      <Plus size={14} aria-hidden /> Add dish
-                    </button>
+                    {canEdit ? (
+                      <button type="button" className="btn-ghost btn-sm menu-add-item" onClick={() => addItemTo(c.id)}>
+                        <Plus size={14} aria-hidden /> Add dish
+                      </button>
+                    ) : null}
                   </SortableCategoryBlock>
                 );
               })}
             </SortableContext>
 
-            <button type="button" className="btn-dashed" onClick={addCategory}>
-              <Plus size={15} aria-hidden /> Add category
-            </button>
+            {canEdit ? (
+              <button type="button" className="btn-dashed" onClick={addCategory}>
+                <Plus size={15} aria-hidden /> Add category
+              </button>
+            ) : null}
           </div>
         </DndContext>
+        </fieldset>
       </Section>
 
       <Section

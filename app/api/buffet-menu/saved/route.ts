@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
+import { currentSavedBy } from "@/lib/auth/savedBy";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { listSavedBuffetMenus, putSavedBuffetMenu } from "@/lib/buffetMenu/savedR2";
 import { isR2Configured } from "@/lib/storage/r2";
@@ -16,7 +18,7 @@ export async function GET() {
   }
 }
 
-export async function PUT(request: Request) {
+export const PUT = logged(async (request: Request) => {
   let body: unknown;
   try {
     body = await request.json();
@@ -36,6 +38,7 @@ export async function PUT(request: Request) {
   const doc: BuffetMenuSavedFile = {
     schemaVersion: BUFFET_MENU_JSON_SCHEMA_VERSION,
     savedAt,
+    savedBy: await currentSavedBy(),
     name: name.trim(),
     venueLogoKey: venueLogoKey !== undefined && venueLogoKey !== null ? venueLogoKey : null,
     displayBackgroundKey: displayBackgroundKey ?? null,
@@ -48,4 +51,4 @@ export async function PUT(request: Request) {
     const message = errorMessage(error, "Save failed.");
     return NextResponse.json({ error: message }, { status: 400 });
   }
-}
+});

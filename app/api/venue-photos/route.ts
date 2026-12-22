@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
+import { logged } from "@/lib/audit/logged";
 import { errorMessage } from "@/lib/http/errorMessage";
 import { saveVenuePhoto } from "@/lib/venues/photos";
 
 /** Upload a photo of a venue or room (already shrunk by the browser). It's kept when the venue is saved. */
-export async function POST(request: Request) {
+export const POST = logged(async (request: Request) => {
   try {
     const form = await request.formData();
     const file = form.get("file");
@@ -15,4 +16,4 @@ export async function POST(request: Request) {
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error, "Upload failed.") }, { status: 400 });
   }
-}
+});

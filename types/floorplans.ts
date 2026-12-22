@@ -1,3 +1,4 @@
+import type { SavedBy } from "./auth";
 import type { PaperOrientation, PaperSize } from "./paper";
 import type { ThemeSettings } from "./index";
 import type { RoomOriginMove, VenueFloor, VenueMapPosition } from "./venues";
@@ -354,6 +355,8 @@ export interface FloorplanDocument {
   id: string;
   name: string;
   savedAt: string;
+  /** Absent on saves made before accounts existed. */
+  savedBy?: SavedBy;
   metadata: FloorplanMetadata;
   canvas: FloorplanCanvasSettings;
   objects: FloorplanCanvasObject[];
@@ -371,6 +374,7 @@ export interface FloorplanListItem {
   id: string;
   name: string;
   savedAt: string;
+  savedBy?: SavedBy;
   title: string;
 }
 

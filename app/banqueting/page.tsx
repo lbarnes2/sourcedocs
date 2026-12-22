@@ -1,5 +1,8 @@
 "use client";
 
+import { useAccess } from "@/app/components/CurrentUser";
+import type { SavedBy } from "@/types/auth";
+import { savedLabel } from "@/lib/format/savedLabel";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Papa from "papaparse";
@@ -286,6 +289,8 @@ export default function HomePage() {
   /** Bumped per upload so per-file UI (the column mapping disclosure) starts fresh. */
   const [guestFileVersion, setGuestFileVersion] = useState(0);
   const [savedAt, setSavedAt] = useState<string | null>(null);
+  const [savedBy, setSavedBy] = useState<SavedBy | null>(null);
+  const { user, canEdit } = useAccess();
 
   /** True after user has used Preview and Validate at least once this session (shows mapping + report UI). */
   const [hasAttemptedPreviewValidate, setHasAttemptedPreviewValidate] = useState(false);
@@ -445,6 +450,7 @@ export default function HomePage() {
     setCurrentProjectId(file.id);
     setProjectLibraryName(file.name);
     setSavedAt(file.savedAt ?? null);
+    setSavedBy(file.savedBy ?? null);
     markCleanSoon();
     setGuestFileName("");
     setGuestFileVersion((version) => version + 1);
@@ -523,6 +529,7 @@ export default function HomePage() {
       cleanRef.current = { settings: settingsSnapshot, guests, csvText, name };
       setCleanTick((tick) => tick + 1);
       setSavedAt(typeof data.savedAt === "string" ? data.savedAt : new Date().toISOString());
+      setSavedBy(user ? { id: user.id, name: user.name } : null);
       await eventLink.saved(data.id as string, name);
       await refreshProjectList();
     } catch (err) {
@@ -1210,17 +1217,21 @@ export default function HomePage() {
         description="Upload a guest list, check it, then print table plans, place cards, menus and service plans."
         actions={
           <>
-            <input
-              className="header-input"
-              value={projectLibraryName}
-              onChange={(event) => setProjectLibraryName(event.target.value)}
-              placeholder="Project name"
-              aria-label="Project name"
-            />
-            <button type="button" disabled={projectBusy} onClick={() => void saveProjectToLibrary()}>
-              <Save size={15} aria-hidden />
-              {projectBusy ? "Saving…" : "Save"}
-            </button>
+            {canEdit ? (
+              <>
+                <input
+                  className="header-input"
+                  value={projectLibraryName}
+                  onChange={(event) => setProjectLibraryName(event.target.value)}
+                  placeholder="Project name"
+                  aria-label="Project name"
+                />
+                <button type="button" disabled={projectBusy} onClick={() => void saveProjectToLibrary()}>
+                  <Save size={15} aria-hidden />
+                  {projectBusy ? "Saving…" : "Save"}
+                </button>
+              </>
+            ) : null}
             <button
               type="button"
               onClick={() => {
@@ -1244,15 +1255,15 @@ export default function HomePage() {
           </>
         }
       />
-      {!currentProjectId && dirty ? <p className="text-muted header-note">Unsaved changes — not saved as a project yet.</p> : null}
+      {!currentProjectId && dirty && canEdit ? <p className="text-muted header-note">Unsaved changes — not saved as a project yet.</p> : null}
       {currentProjectId ? (
         <p className="text-muted header-note">
-          {dirty
+          {dirty && canEdit
             ? "Unsaved changes. "
             : savedAt
-              ? `Saved ${new Date(savedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}. `
+              ? `Saved ${savedLabel(savedAt, savedBy)}. `
               : ""}
-          Saving updates the open project.{" "}
+          {canEdit ? <>Saving updates the open project.{" "}
           <button
             type="button"
             className="text-button"
@@ -1264,7 +1275,7 @@ export default function HomePage() {
             }}
           >
             Save as a new project instead
-          </button>
+          </button></> : null}
         </p>
       ) : null}
 
@@ -1307,21 +1318,23 @@ export default function HomePage() {
                     </button>
                     <span className="list-item-meta">
                       {item.eventName ? `${item.eventName} · ` : ""}
-                      {new Date(item.savedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+                      {savedLabel(item.savedAt, item.savedBy)}
                     </span>
                   </div>
                   <button type="button" className="btn-sm" disabled={projectBusy} onClick={() => void loadSelectedProject(item.id)}>
                     Open
                   </button>
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn--sm btn-danger"
-                    aria-label={`Delete ${item.name}`}
-                    disabled={projectBusy}
-                    onClick={() => void deleteSelectedProject(item.id, item.name)}
-                  >
-                    <Trash2 size={15} />
-                  </button>
+                  {canEdit ? (
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn--sm btn-danger"
+                      aria-label={`Delete ${item.name}`}
+                      disabled={projectBusy}
+                      onClick={() => void deleteSelectedProject(item.id, item.name)}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -1731,9 +1744,11 @@ export default function HomePage() {
                 </option>
               ))}
             </select>
-            <button type="button" className="btn-sm" onClick={() => setProfileSaveOpen(true)}>
-              Save as profile
-            </button>
+            {canEdit ? (
+              <button type="button" className="btn-sm" onClick={() => setProfileSaveOpen(true)}>
+                Save as profile
+              </button>
+            ) : null}
           </>
         }
       >

@@ -1,5 +1,6 @@
 "use client";
 
+import { useAccess } from "@/app/components/CurrentUser";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { guardHistory } from "./historyGuard";
@@ -29,7 +30,10 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * without saving. Without it, OK leaves without saving. A link opened in a new tab is left alone.
  * Back and Forward need the browser's Navigation API; one without it leaves without asking, as before.
  */
-export function useLeaveGuard(dirty: boolean, message: string, options: LeaveGuardOptions = {}) {
+export function useLeaveGuard(dirtyIn: boolean, message: string, options: LeaveGuardOptions = {}) {
+  /* Viewers can't save, so there's nothing to warn them about losing. */
+  const { viewOnly } = useAccess();
+  const dirty = dirtyIn && !viewOnly;
   const router = useRouter();
   const latest = useRef({ dirty, message, ...options });
   latest.current = { dirty, message, ...options };
