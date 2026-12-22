@@ -90,7 +90,7 @@ sign templates and settings are saved as JSON under `data/` on the server. Only 
 
 ## Sign-in
 
-Every page and API route needs a signed-in account, except the sign-in page and digital signage
+Every page and API route needs a signed-in account, except the sign-in and setup pages and digital signage
 screen links (see above), which TVs open without signing in. Accounts live in R2 at `auth/users.json`
 (or `data/users.json` when R2 is not configured), with passwords hashed using scrypt. Each account
 belongs to an organisation; there is only one for now.
@@ -111,6 +111,12 @@ Setup:
    ```
 
    Running it again for an existing email resets that account's password and makes it an admin, which is the way back in if every admin is locked out. With R2 configured in `.env.local`, this writes to the same bucket the live site uses.
+
+   To choose the password in a browser instead (on a phone, say), add `--link` and the site's address. It prints a link to `/setup` that works once, for that account only, within 30 minutes; making another replaces it. Anyone who has the link can become that admin, so keep it private:
+
+   ```bash
+   npm run create-admin -- you@example.com "Your Name" --link https://your-site.example
+   ```
 
 Admins add and manage everyone else under **Settings → Users**. A new account, or a password reset, gets a temporary password that's shown once; the user must replace it when they first sign in. Admins can change roles, deactivate, reactivate or delete accounts, but not their own, and there is always at least one active admin. Anyone can change their own password from their name in the sidebar.
 

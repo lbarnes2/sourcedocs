@@ -5,10 +5,14 @@
  *
  *   npm run create-admin -- you@example.com "Your Name"
  *
+ * With --link, prints a one-time link for choosing the password in a browser instead of asking for it here:
+ *
+ *   npm run create-admin -- you@example.com "Your Name" --link https://your-site.example
+ *
  * Uses the R2 bucket from .env.local when R2 is configured, otherwise data/users.json.
  * Must match lib/auth/password.ts (hash format) and lib/auth/userStore.ts (storage locations).
  */
-import { randomBytes, randomUUID, scrypt as scryptCb } from "node:crypto";
+import { createHash, randomBytes, randomUUID, scrypt as scryptCb } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
@@ -17,6 +21,10 @@ import { z } from "zod";
 
 const R2_KEY = "auth/users.json";
 const FS_PATH = path.join(process.cwd(), "data", "users.json");
+/** The one-time link: must match lib/auth/setupLink.ts. */
+const LINK_R2_KEY = "auth/setup-link.json";
+const LINK_FS_PATH = path.join(process.cwd(), "data", "setup-link.json");
+const LINK_MINUTES = 30;
 const MIN_PASSWORD_LENGTH = 12;
 /** Must match storedUserSchema in lib/validation/userSchemas.ts: one account it rejects stops the app reading any. */
 const emailSchema = z.string().email();
@@ -145,8 +153,50 @@ function applyAdmin(file, { email, name, passwordHash }) {
   return false;
 }
 
+/** The site a link should open, or null if it isn't one that keeps the password private on the way. */
+function siteOrigin(value) {
+  try {
+    const url = new URL(value);
+    const local = ["localhost", "127.0.0.1"].includes(url.hostname);
+    return url.protocol === "https:" || (local && url.protocol === "http:") ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Stores a new link (replacing any earlier one) and prints it. Only a hash of its code is stored. */
+async function createLink(store, { email, name, origin }) {
+  const code = randomBytes(32).toString("base64url");
+  const body = JSON.stringify(
+    {
+      codeHash: createHash("sha256").update(code).digest("hex"),
+      email,
+      name,
+      expiresAt: new Date(Date.now() + LINK_MINUTES * 60_000).toISOString(),
+      usedAt: null
+    },
+    null,
+    2
+  );
+  if (store) {
+    await store.client.send(
+      new PutObjectCommand({ Bucket: store.bucket, Key: LINK_R2_KEY, Body: body, ContentType: "application/json; charset=utf-8" })
+    );
+  } else {
+    await fs.mkdir(path.dirname(LINK_FS_PATH), { recursive: true });
+    await fs.writeFile(LINK_FS_PATH, body, "utf8");
+  }
+  console.log(`Setup link for ${email}, saved in ${store ? `R2 bucket "${store.bucket}"` : LINK_FS_PATH}.`);
+  console.log(`It works once, within ${LINK_MINUTES} minutes. Anyone who has it can become this admin, so keep it private:\n`);
+  console.log(`${origin}/setup#code=${code}&email=${encodeURIComponent(email)}`);
+}
+
 async function main() {
-  const [emailArg, ...nameParts] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const linkAt = args.indexOf("--link");
+  const wantsLink = linkAt >= 0;
+  const origin = wantsLink ? siteOrigin(args.splice(linkAt, 2)[1]) : null;
+  const [emailArg, ...nameParts] = args;
   const email = emailArg?.trim().toLowerCase();
   const name = nameParts.join(" ").trim();
   if (!email || !name) {
@@ -160,6 +210,15 @@ async function main() {
   if (!nameSchema.safeParse(name).success) {
     console.error("The name must be 120 characters or fewer.");
     process.exit(1);
+  }
+
+  if (wantsLink) {
+    if (!origin) {
+      console.error("After --link, give the site's address, starting https:// (or http://localhost).");
+      process.exit(1);
+    }
+    await createLink(r2(), { email, name, origin });
+    return;
   }
 
   const prompter = createPrompter();

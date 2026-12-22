@@ -49,7 +49,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   // (their scripts would ask a TV that can't sign in for the app's password, and would count a
   // screen left on all day as visits).
   if (pathname?.startsWith("/screen/")) return <>{children}</>;
-  if (pathname === "/login") return <>{children}</>;
+  if (pathname === "/login" || pathname === "/setup") return <>{children}</>;
 
   return (
     <CurrentUserProvider>

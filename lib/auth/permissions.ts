@@ -8,7 +8,7 @@
 import type { Role } from "@/lib/auth/roles";
 
 /** Routes reachable without a session. */
-const PUBLIC_PATHS = new Set(["/login", "/api/auth/login", "/api/auth/logout"]);
+const PUBLIC_PATHS = new Set(["/login", "/setup", "/api/auth/login", "/api/auth/logout", "/api/auth/setup"]);
 
 /**
  * Digital signage screens are opened by TVs that can't sign in. Their secret link code is what

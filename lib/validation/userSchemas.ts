@@ -40,6 +40,12 @@ export const changePasswordBodySchema = z.object({
     .max(1000)
 });
 
+/** Choosing an admin's password from a one-time setup link. */
+export const setupBodySchema = z.object({
+  code: z.string().min(1, "Enter your setup code.").max(200),
+  password: z.string().min(MIN_PASSWORD_LENGTH, `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`).max(1000)
+});
+
 const nameField = z.string().trim().min(1, "Name is required.").max(120);
 
 export const createUserBodySchema = z.object({
